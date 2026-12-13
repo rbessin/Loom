@@ -238,6 +238,28 @@ export class EditorSession {
     }
   }
 
+  /** The script file was deleted: forget it. Nodes keep running their current code until replaced. Returns paths of nodes still using it. */
+  unloadScript(path: string): string[] {
+    this.registry.unregisterScript(path);
+    delete this.scriptModules[path];
+    this.scriptErrors.delete(path);
+    const users: string[] = [];
+    if (this.hasScene) walk(this.sceneRoot, (n) => {
+      if (n._scriptPath === path) users.push(n.getPath());
+    });
+    return users;
+  }
+
+  /** The open scene's file was deleted on disk: keep it open but unsaved, so save_scene recreates it. */
+  markSceneFileDeleted(path: string): boolean {
+    this.scenes.delete(path);
+    if (this.hasScene && this.scenePath === path) {
+      this.savedVersion = -1;
+      return true;
+    }
+    return false;
+  }
+
   setScriptError(path: string, message: string): void {
     this.scriptErrors.set(path, message);
   }

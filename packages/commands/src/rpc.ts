@@ -85,8 +85,17 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       return { text: `Registered ${path}.` };
     },
     remove_scene_file: (p) => {
-      session.scenes.delete(str(p, "path"));
-      return { text: "ok" };
+      const path = str(p, "path");
+      const wasOpen = session.markSceneFileDeleted(path);
+      return { text: wasOpen ? `${path} was deleted on disk. It's still open with unsaved changes: save_scene recreates it, or open another scene.` : `Forgot ${path}.`, data: { wasOpen } };
+    },
+    unload_script: (p) => {
+      const path = str(p, "path");
+      const users = session.unloadScript(path);
+      return {
+        text: `Unloaded ${path}.${users.length ? ` Nodes still using it (they keep their current code until the scene reloads; attach another script or delete them): ${users.join(", ")}.` : ""}`,
+        data: { users },
+      };
     },
     open_scene: (p) => {
       const path = str(p, "path");

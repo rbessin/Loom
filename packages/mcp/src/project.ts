@@ -111,7 +111,7 @@ export class Project {
   }
 
   /** Watches the project folder; ignores changes made through write(). */
-  watch(onChange: (resPath: string) => void): void {
+  watch(onChange: (resPath: string, deleted?: boolean) => void): void {
     const pending = new Map<string, NodeJS.Timeout>();
     try {
       this.watcher = watch(this.root, { recursive: true }, (_event, file) => {
@@ -123,7 +123,12 @@ export class Project {
           fsPath,
           setTimeout(() => {
             pending.delete(fsPath);
-            if (!existsSync(fsPath) || statSync(fsPath).isDirectory()) return;
+            if (!existsSync(fsPath)) {
+              this.recentWrites.delete(fsPath);
+              onChange(this.fromFs(fsPath), true);
+              return;
+            }
+            if (statSync(fsPath).isDirectory()) return;
             const h = hash(readFileSync(fsPath, "utf8"));
             if (this.recentWrites.get(fsPath) === h) return;
             this.recentWrites.set(fsPath, h);

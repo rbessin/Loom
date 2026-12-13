@@ -91,7 +91,7 @@ export class Bridge {
       }
     }
     if (this.options.serve !== false) await this.listen(this.options.port ?? 7357);
-    if (this.options.watch !== false) this.project.watch((p) => void this.onFileChanged(p));
+    if (this.options.watch !== false) this.project.watch((p, deleted) => void (deleted ? this.onFileDeleted(p) : this.onFileChanged(p)));
     // Type-check existing scripts in the background so get_status can list problems.
     setTimeout(() => {
       for (const s of this.project.scripts()) {
@@ -254,6 +254,28 @@ export class Bridge {
   }
 
   // ------------------------------------------------------------------ file changes
+
+  private async onFileDeleted(resPath: string): Promise<void> {
+    try {
+      if (resPath.endsWith(".ts") && !resPath.endsWith(".d.ts")) {
+        this.compiled.delete(resPath);
+        this.typeErrors.delete(resPath);
+        this.typeChecker?.touch(resPath);
+        const r = await this.host.call("unload_script", { path: resPath });
+        this.notices.push(`${resPath} was deleted on disk. ${r.text}`);
+        this.log(r.text);
+      } else if (resPath.endsWith(".scene.json")) {
+        const r = await this.host.call("remove_scene_file", { path: resPath });
+        if ((r.data as { wasOpen?: boolean }).wasOpen) {
+          this.notices.push(r.text);
+          await this.refreshSnapshot();
+        }
+        this.log(r.text);
+      }
+    } catch (e) {
+      this.log(`${resPath}: ${(e as Error).message}`);
+    }
+  }
 
   private async onFileChanged(resPath: string): Promise<void> {
     try {
