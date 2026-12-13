@@ -103,6 +103,23 @@ describe("editing", () => {
     expect(session.sceneRoot.getChildCount()).toBe(0);
   });
 
+  test("undoing back to the saved state is not dirty", async () => {
+    await call("new_scene", { rootType: "Node2D", name: "Level", path: "res://scenes/A.scene.json" });
+    expect(session.isDirty).toBe(true);
+    await call("add_node", { parent: ".", type: "Node2D", name: "A" });
+    session.markSaved("res://scenes/A.scene.json", session.serialize());
+    expect(session.isDirty).toBe(false);
+    await call("set_prop", { path: "A", prop: "position", value: [1, 2] });
+    expect(session.isDirty).toBe(true);
+    await call("undo");
+    expect(session.isDirty).toBe(false);
+    await call("redo");
+    expect(session.isDirty).toBe(true);
+    await call("undo");
+    await call("undo");
+    expect(session.isDirty).toBe(true);
+  });
+
   test("errors are specific and suggest fixes", async () => {
     await call("new_scene", { rootType: "Node2D", name: "Level" });
     await call("add_node", { parent: ".", type: "Node2D", name: "Player" });

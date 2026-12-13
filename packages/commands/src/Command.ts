@@ -24,6 +24,16 @@ export class CommandStack {
   mergeWindowMs = 600;
   /** Increments on every change; compare with a saved value to know if the scene is dirty. */
   version = 0;
+  private serial = 0;
+  private readonly serials = new WeakMap<Command, number>();
+  /**
+   * Identifies the current edit state: equal values mean identical scene content (undoing back to a
+   * saved state gives the saved state's id again). Use for dirty tracking.
+   */
+  get stateId(): number {
+    const top = this.done[this.done.length - 1];
+    return top ? (this.serials.get(top) ?? -2) : 0;
+  }
 
   constructor(private readonly session: EditorSession) {}
 
@@ -31,7 +41,12 @@ export class CommandStack {
     cmd.do(this.session);
     const now = Date.now();
     const last = this.done[this.done.length - 1];
-    if (!(last && now - this.lastExecTime < this.mergeWindowMs && last.merge?.(cmd))) this.done.push(cmd);
+    if (last && now - this.lastExecTime < this.mergeWindowMs && last.merge?.(cmd)) {
+      this.serials.set(last, ++this.serial);
+    } else {
+      this.done.push(cmd);
+      this.serials.set(cmd, ++this.serial);
+    }
     this.lastExecTime = now;
     this.undone = [];
     this.version++;

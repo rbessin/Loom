@@ -135,7 +135,7 @@ export class EditorSession {
   }
 
   get isDirty(): boolean {
-    return this.stack.version !== this.savedVersion;
+    return this.stack.stateId !== this.savedVersion;
   }
 
   sceneContext(editMode: boolean): SceneContext {
@@ -165,7 +165,7 @@ export class EditorSession {
     this.scenePath = path;
     this.connections = connections.map((c) => ({ ...c }));
     this.stack.clear();
-    this.savedVersion = this.stack.version;
+    this.savedVersion = this.stack.stateId;
     for (const w of warnings) this.logger.warn(w, path ?? "scene");
     this.editTree.emitChange({ type: "reset" });
     return warnings;
@@ -194,7 +194,7 @@ export class EditorSession {
   markSaved(path: string, file: SceneFile): void {
     this.scenePath = path;
     this.scenes.set(path, file);
-    this.savedVersion = this.stack.version;
+    this.savedVersion = this.stack.stateId;
   }
 
   // ------------------------------------------------------------------ scripts
