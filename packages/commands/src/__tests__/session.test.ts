@@ -79,6 +79,30 @@ describe("editing", () => {
     expect(session.resolve("Floor/Shape").getPath()).toBe("/Level/Floor/Shape");
   });
 
+  test("add_node with children builds a subtree in one undo step", async () => {
+    await call("new_scene", { rootType: "Node2D", name: "Level" });
+    const out = await call("add_node", {
+      parent: ".",
+      type: "StaticBody2D",
+      name: "Wall",
+      props: { position: [100, 200], bounce: 1 },
+      children: [
+        { type: "CollisionShape2D", props: { size: [40, 400] } },
+        { type: "ColorRect", name: "Look", props: { size: [40, 400], color: "#445566" } },
+        { type: "Node2D", children: [{ type: "Node2D" }, { type: "Node2D" }] },
+      ],
+    });
+    expect(out).toContain("Wall (StaticBody2D)");
+    expect(out).toContain("Look (ColorRect)");
+    expect(out).toContain("Node2D2");
+    expect(session.resolve("Wall/Node2D").getChildCount()).toBe(2);
+    expect(await fail("add_node", { parent: ".", type: "Node2D", children: [{ type: "ColorRec" }] })).toMatch(/Did you mean "ColorRect"/);
+    expect(await fail("add_node", { parent: ".", type: "Node2D", children: [{ type: "ColorRect", props: { sise: [1, 1] } }] })).toMatch(/Did you mean "size"/);
+    expect(session.sceneRoot.getChildCount()).toBe(1);
+    await call("undo");
+    expect(session.sceneRoot.getChildCount()).toBe(0);
+  });
+
   test("errors are specific and suggest fixes", async () => {
     await call("new_scene", { rootType: "Node2D", name: "Level" });
     await call("add_node", { parent: ".", type: "Node2D", name: "Player" });

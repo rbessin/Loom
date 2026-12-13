@@ -1,5 +1,6 @@
 import { LoomError, parseSceneFile, type LogLevel, type ProjectConfig } from "@loom/runtime";
-import type { EditorSession, Source } from "./EditorSession";
+import type { EditorSession, NodeSpec, Source } from "./EditorSession";
+import { formatTree } from "./format";
 
 export interface RpcRequest {
   id: number;
@@ -137,7 +138,9 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       const n = session.addNode(str(p, "parent"), str(p, "type"), optStr(p, "name"), (p.props as Params) ?? {}, {
         ...(optNum(p, "index") === undefined ? {} : { index: optNum(p, "index")! }),
         ...(optStr(p, "script") ? { script: optStr(p, "script")! } : {}),
+        ...(p.children !== undefined ? { children: p.children as NodeSpec[] } : {}),
       });
+      if (p.children !== undefined) return { text: `Added:\n${formatTree(n, session.registry, { connections: [] })}` };
       return { text: `Added ${n.getPath()} (${n.nativeTypeName}${n.scriptPath ? `, script ${n.scriptPath}` : ""}).` };
     },
     set_prop: (p) => {

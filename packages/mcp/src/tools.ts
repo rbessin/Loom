@@ -100,6 +100,15 @@ export function createMcpServer(bridge: Bridge): McpServer {
     (a) => bridge.writeScript(a.path as string, a.source as string),
   );
   tool(
+    "edit_file",
+    "Changes part of a project file with exact find/replace edits (each find must match exactly once), then saves it like write_file: scripts recompile, type-check and hot-reload. Cheaper and safer than rewriting a whole script for a small fix.",
+    {
+      path: z.string().describe('e.g. "res://scripts/Player.ts"'),
+      edits: z.array(z.object({ find: z.string(), replace: z.string() })).min(1),
+    },
+    (a) => bridge.editFile(a.path as string, a.edits as { find: string; replace: string }[]),
+  );
+  tool(
     "write_file",
     "Writes any project file. .ts files are compiled and loaded like write_script; .scene.json files are validated; loom.project.json is applied (e.g. to add input actions).",
     { path: z.string(), content: z.string() },
@@ -125,7 +134,7 @@ export function createMcpServer(bridge: Bridge): McpServer {
   // ---------------------------------------------------------------- edits
   tool(
     "add_node",
-    "Adds a node. props are JSON values validated against the type (see list_node_types). Pass script to create it with a script attached.",
+    "Adds a node. props are JSON values validated against the type (see list_node_types). Pass script to create it with a script attached. Pass children to build a whole subtree in one call and one undo step (a wall = body + shape + look).",
     {
       parent: pathArg,
       type: z.string().describe('Built-in type, e.g. "CharacterBody2D"'),
@@ -133,6 +142,10 @@ export function createMcpServer(bridge: Bridge): McpServer {
       props: z.record(z.any()).optional().describe('e.g. {"position": [100, 200]}'),
       script: z.string().optional().describe('e.g. "res://scripts/Player.ts" (must extend the same type)'),
       index: z.number().int().optional().describe("Position among siblings (default: last)"),
+      children: z
+        .array(z.any())
+        .optional()
+        .describe('Nodes to create under it, each {type, name?, props?, script?, children?}. e.g. [{"type":"CollisionShape2D","props":{"size":[40,400]}},{"type":"ColorRect","props":{"size":[40,400]}}]'),
     },
     (a) => call("add_node", strip(a), true),
   );

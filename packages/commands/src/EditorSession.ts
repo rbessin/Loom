@@ -34,6 +34,7 @@ import {
   type Renderer,
   type SceneContext,
   type SceneFile,
+  type SceneNodeData,
   type LogLevel,
 } from "@loom/runtime";
 import { CommandStack, type Command } from "./Command";
@@ -69,6 +70,15 @@ export type Source = "scene" | "game";
  * The browser player, the headless MCP host and the React editor all wrap one of these.
  * Every mutation goes through `stack.execute(command)`.
  */
+/** A node to create: used by add_node's children for building small subtrees in one undo step. */
+export interface NodeSpec {
+  type: string;
+  name?: string;
+  props?: Record<string, unknown>;
+  script?: string;
+  children?: NodeSpec[];
+}
+
 export class EditorSession {
   readonly registry: NodeRegistry;
   readonly logger: Logger;
@@ -441,33 +451,66 @@ export class EditorSession {
     type: string,
     name: string | undefined,
     props: Record<string, unknown> = {},
-    options: { index?: number; script?: string } = {},
+    options: { index?: number; script?: string; children?: NodeSpec[] } = {},
   ): Node {
     const parent = this.resolve(parentPath);
     this.assertEditable(parent, "add children to");
     if (parent._instanceOf && parent !== this.sceneRoot) {
       throw new LoomError(`Can't add children to instance ${parent.getPath()} (${parent._instanceOf}). Add them in ${parent._instanceOf} instead.`);
     }
-    const native = this.checkType(type);
-    const probe = options.script ? this.registry.createScripted(options.script) : this.registry.create(native);
-    const nativeCtor = this.registry.getClass(native);
-    if (options.script && !Object.prototype.isPrototypeOf.call(nativeCtor.prototype, probe)) {
-      const actual = probe.nativeTypeName;
-      throw new LoomError(`Script ${options.script} extends ${actual}, so it can't run on a ${native}. Use type "${actual}".`);
-    }
-    const nodeName = name ?? (options.script ? this.registry.infoForNode(probe).name : native);
-    validateName(nodeName);
-    const encoded = this.validateProps(probe, props, `${parent.getPath()}/${nodeName}`);
-    probe.free();
-    const id = newId();
-    const snapshot: SceneFile = {
-      format: SCENE_FORMAT,
-      version: SCENE_VERSION,
-      nodes: [{ id, name: nodeName, type: native, ...(options.script ? { script: options.script } : {}), ...(Object.keys(encoded).length ? { props: encoded } : {}) }],
-      connections: [],
-    };
-    this.execute(new AddNodeCommand(parent.id, snapshot, options.index, `Add ${nodeName} (${type})`));
+    const nodes: SceneNodeData[] = [];
+    const rootSpec: NodeSpec = { type, props, ...(name === undefined ? {} : { name }), ...(options.script ? { script: options.script } : {}), ...(options.children ? { children: options.children } : {}) };
+    const id = this.buildNodeData(rootSpec, null, parent.getPath(), nodes);
+    const snapshot: SceneFile = { format: SCENE_FORMAT, version: SCENE_VERSION, nodes, connections: [] };
+    const label = nodes.length > 1 ? `Add ${nodes[0]!.name} (${type}) with ${nodes.length - 1} child node(s)` : `Add ${nodes[0]!.name} (${type})`;
+    this.execute(new AddNodeCommand(parent.id, snapshot, options.index, label));
     return this.nodeById(id);
+  }
+
+  /** Validates a node spec (and its children) into flat scene-file entries. Returns the new node's id. */
+  private buildNodeData(spec: NodeSpec, parentId: string | null, parentPath: string, out: SceneNodeData[], siblingNames?: Set<string>): string {
+    if (!spec || typeof spec !== "object" || typeof spec.type !== "string") {
+      throw new LoomError(`Each child needs a "type" (e.g. {"type": "CollisionShape2D", "props": {"size": [32, 32]}}) under ${parentPath}.`);
+    }
+    const native = this.checkType(spec.type);
+    const probe = spec.script ? this.registry.createScripted(spec.script) : this.registry.create(native);
+    const nativeCtor = this.registry.getClass(native);
+    if (spec.script && !Object.prototype.isPrototypeOf.call(nativeCtor.prototype, probe)) {
+      const actual = probe.nativeTypeName;
+      probe.free();
+      throw new LoomError(`Script ${spec.script} extends ${actual}, so it can't run on a ${native}. Use type "${actual}".`);
+    }
+    let nodeName = spec.name ?? (spec.script ? this.registry.infoForNode(probe).name : native);
+    validateName(nodeName);
+    if (siblingNames) {
+      if (siblingNames.has(nodeName)) {
+        if (spec.name) throw new LoomError(`Two children of ${parentPath} are named "${nodeName}". Sibling names must be unique.`);
+        let i = 2;
+        while (siblingNames.has(`${nodeName}${i}`)) i++;
+        nodeName = `${nodeName}${i}`;
+      }
+      siblingNames.add(nodeName);
+    }
+    const path = `${parentPath}/${nodeName}`;
+    let encoded: Record<string, unknown>;
+    try {
+      encoded = this.validateProps(probe, spec.props ?? {}, path);
+    } finally {
+      probe.free();
+    }
+    const id = newId();
+    out.push({
+      id,
+      name: nodeName,
+      type: native,
+      ...(parentId ? { parent: parentId } : {}),
+      ...(spec.script ? { script: spec.script } : {}),
+      ...(Object.keys(encoded).length ? { props: encoded } : {}),
+    });
+    if (spec.children !== undefined && !Array.isArray(spec.children)) throw new LoomError(`"children" of ${path} must be a list of node specs.`);
+    const names = new Set<string>();
+    for (const c of spec.children ?? []) this.buildNodeData(c, id, path, out, names);
+    return id;
   }
 
   instanceScene(parentPath: string, scenePath: string, name?: string, overrides: Record<string, unknown> = {}, index?: number): Node {
