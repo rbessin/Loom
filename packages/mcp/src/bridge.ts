@@ -1,3 +1,4 @@
+import { ScriptTypeChecker } from "./typecheck";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
@@ -55,6 +56,8 @@ export class Bridge {
   private compiled = new Map<string, string>();
   private ready: Promise<void>;
   private portWarnings: string[] = [];
+  private typeChecker: ScriptTypeChecker | null = null;
+  private readonly typeErrors = new Map<string, string[]>();
   private readonly startedAt = new Date().toISOString();
   private log = (msg: string) => process.stderr.write(`[loom] ${msg}\n`);
 
@@ -84,6 +87,13 @@ export class Bridge {
     }
     if (this.options.serve !== false) await this.listen(this.options.port ?? 7357);
     if (this.options.watch !== false) this.project.watch((p) => void this.onFileChanged(p));
+    // Type-check existing scripts in the background so get_status can list problems.
+    setTimeout(() => {
+      for (const s of this.project.scripts()) {
+        const r = this.typeCheckReport(s);
+        if (this.typeErrors.has(s)) this.log(`${s}:${r}`);
+      }
+    }, 0).unref?.();
   }
 
   whenReady(): Promise<void> {
@@ -251,7 +261,7 @@ export class Bridge {
         this.log(`Reloaded ${PROJECT_FILE}.`);
       } else if (resPath.endsWith(".ts") && !resPath.endsWith(".d.ts")) {
         await this.reloadScript(resPath, this.project.read(resPath));
-        this.log(`Reloaded ${resPath}.`);
+        this.log(`Reloaded ${resPath}.${this.typeCheckReport(resPath)}`);
       } else if (resPath.endsWith(".scene.json")) {
         const file = parseSceneFile(this.project.read(resPath), resPath);
         await this.host.call("set_scene_file", { path: resPath, file });
@@ -300,6 +310,11 @@ export class Bridge {
       `Active engine: ${this.host.label}`,
       st.text,
     ];
+    if (this.typeErrors.size) {
+      const all = [...this.typeErrors.values()].flat();
+      lines.push(`Type errors (${all.length}):`, ...all.slice(0, 5).map((e) => e.split("\n")[0]!));
+      if (all.length > 5) lines.push(`…and ${all.length - 5} more.`);
+    }
     return lines.join("\n");
   }
 
@@ -320,7 +335,27 @@ export class Bridge {
     }
     this.compiled.set(resPath, code);
     const r = await this.call("load_script", { path: resPath, code }, true);
-    return `Saved ${resPath}. ${r.text}`;
+    return `Saved ${resPath}. ${r.text}${this.typeCheckReport(resPath)}`;
+  }
+
+  /** Type-checks a script and returns text to append to a tool result ("" when clean). */
+  private typeCheckReport(resPath: string): string {
+    this.typeChecker ??= new ScriptTypeChecker(this.project);
+    this.typeChecker.touch(resPath);
+    let errors: string[];
+    try {
+      errors = this.typeChecker.check(resPath);
+    } catch (e) {
+      return `\n(Type check failed to run: ${(e as Error).message})`;
+    }
+    if (!errors.length) {
+      this.typeErrors.delete(resPath);
+      return this.typeChecker.available ? " Type check: OK." : "";
+    }
+    this.typeErrors.set(resPath, errors);
+    const shown = errors.slice(0, 10).join("\n");
+    const more = errors.length > 10 ? `\n…and ${errors.length - 10} more.` : "";
+    return `\nBut it has ${errors.length} type error(s). It loaded, but this code will likely fail or misbehave when it runs. Fix with write_script:\n${shown}${more}`;
   }
 
   async writeFile(resPathIn: string, content: string): Promise<string> {

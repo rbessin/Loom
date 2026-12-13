@@ -103,7 +103,9 @@ describe("M1 done-check: an agent builds a platformer through MCP alone", () => 
     await tool("add_node", { parent: "Ledge", type: "ColorRect", props: { size: [200, 24], color: "#5e81ac" } });
 
     // Player with a script.
-    expect(await tool("write_script", { path: "res://scripts/Player.ts", source: PLAYER })).toContain("class Player extends CharacterBody2D");
+    const written = await tool("write_script", { path: "res://scripts/Player.ts", source: PLAYER });
+    expect(written).toContain("class Player extends CharacterBody2D");
+    expect(written).toContain("Type check: OK.");
     await tool("add_node", { parent: ".", type: "CharacterBody2D", name: "Player", script: "res://scripts/Player.ts", props: { position: [200, 540] } });
     await tool("add_node", { parent: "Player", type: "CollisionShape2D", props: { size: [28, 48] } });
     await tool("add_node", { parent: "Player", type: "ColorRect", props: { size: [28, 48], color: "#ebcb8b" } });
@@ -162,5 +164,23 @@ describe("M1 done-check: an agent builds a platformer through MCP alone", () => 
     expect(await toolError("open_scene", { path: "res://scenes/Nope.scene.json" })).toContain("doesn't exist");
     expect(await toolError("screenshot")).toContain("browser player");
     expect(await tool("get_status")).toContain("res://scripts/Broken.ts");
+
+    const typo = await tool("write_script", {
+      path: "res://scripts/Typo.ts",
+      source: [
+        `import { Node2D } from "@loom/runtime";`,
+        `export class Typo extends Node2D {`,
+        `  override ready() {`,
+        `    this.getTree().getNodesInGrop("enemies");`,
+        `    const n: number = "hello";`,
+        `  }`,
+        `}`,
+      ].join("\n"),
+    });
+    expect(typo).toContain("class Typo extends Node2D");
+    expect(typo).toContain("2 type error(s)");
+    expect(typo).toMatch(/res:\/\/scripts\/Typo.ts:4:20: Property 'getNodesInGrop' does not exist on type 'SceneTree'. Did you mean 'getNodesInGroup'\?/);
+    expect(typo).toMatch(/Typo.ts:5:11: Type 'string' is not assignable to type 'number'/);
+    expect(await tool("get_status")).toContain("Type errors (2):");
   });
 });
