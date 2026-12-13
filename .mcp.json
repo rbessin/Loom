@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "loom": { "command": "node", "args": ["packages/mcp/dist/cli.js", "--project", "examples/platformer"] }
+  }
+}

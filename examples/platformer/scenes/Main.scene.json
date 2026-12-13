@@ -1,0 +1,386 @@
+{
+  "connections": [
+    {
+      "from": "bfoqOmM9",
+      "method": "onCoinCollected",
+      "signal": "coinCollected",
+      "to": "wMa8tVTr"
+    },
+    {
+      "from": "bfoqOmM9",
+      "method": "onPlayerDied",
+      "signal": "died",
+      "to": "wMa8tVTr"
+    }
+  ],
+  "format": "loom.scene",
+  "nodes": [
+    {
+      "id": "wMa8tVTr",
+      "name": "Level",
+      "script": "res://scripts/Level.ts",
+      "type": "Node2D"
+    },
+    {
+      "id": "7mApqv2D",
+      "name": "Ground",
+      "parent": "wMa8tVTr",
+      "props": {
+        "position": [1200, 640]
+      },
+      "type": "StaticBody2D"
+    },
+    {
+      "id": "C1Ap4d5w",
+      "name": "CollisionShape2D",
+      "parent": "7mApqv2D",
+      "props": {
+        "size": [2400, 64]
+      },
+      "type": "CollisionShape2D"
+    },
+    {
+      "id": "O7NAbIED",
+      "name": "Look",
+      "parent": "7mApqv2D",
+      "props": {
+        "color": "#4c566aff",
+        "size": [2400, 64]
+      },
+      "type": "ColorRect"
+    },
+    {
+      "id": "FzNTfbP6",
+      "name": "WallLeft",
+      "parent": "wMa8tVTr",
+      "props": {
+        "position": [-16, 320]
+      },
+      "type": "StaticBody2D"
+    },
+    {
+      "id": "MbhhTDWr",
+      "name": "CollisionShape2D",
+      "parent": "FzNTfbP6",
+      "props": {
+        "size": [32, 700]
+      },
+      "type": "CollisionShape2D"
+    },
+    {
+      "id": "bgdt4fiD",
+      "name": "Look",
+      "parent": "FzNTfbP6",
+      "props": {
+        "color": "#4c566aff",
+        "size": [32, 700]
+      },
+      "type": "ColorRect"
+    },
+    {
+      "id": "rKHA41RV",
+      "name": "WallRight",
+      "parent": "wMa8tVTr",
+      "props": {
+        "position": [2416, 320]
+      },
+      "type": "StaticBody2D"
+    },
+    {
+      "id": "6KqGGtdA",
+      "name": "CollisionShape2D",
+      "parent": "rKHA41RV",
+      "props": {
+        "size": [32, 700]
+      },
+      "type": "CollisionShape2D"
+    },
+    {
+      "id": "V81Mkwlx",
+      "name": "Look",
+      "parent": "rKHA41RV",
+      "props": {
+        "color": "#4c566aff",
+        "size": [32, 700]
+      },
+      "type": "ColorRect"
+    },
+    {
+      "id": "viPrU7R9",
+      "name": "Ledge1",
+      "parent": "wMa8tVTr",
+      "props": {
+        "position": [520, 500]
+      },
+      "type": "StaticBody2D"
+    },
+    {
+      "id": "zkI9K3Cy",
+      "name": "CollisionShape2D",
+      "parent": "viPrU7R9",
+      "props": {
+        "size": [200, 24]
+      },
+      "type": "CollisionShape2D"
+    },
+    {
+      "id": "fNZgHSVi",
+      "name": "Look",
+      "parent": "viPrU7R9",
+      "props": {
+        "color": "#5e81acff",
+        "size": [200, 24]
+      },
+      "type": "ColorRect"
+    },
+    {
+      "id": "cT3CfYrd",
+      "name": "Ledge2",
+      "parent": "wMa8tVTr",
+      "props": {
+        "position": [860, 400]
+      },
+      "type": "StaticBody2D"
+    },
+    {
+      "id": "f4EDJnka",
+      "name": "CollisionShape2D",
+      "parent": "cT3CfYrd",
+      "props": {
+        "size": [180, 24]
+      },
+      "type": "CollisionShape2D"
+    },
+    {
+      "id": "rVBpml9T",
+      "name": "Look",
+      "parent": "cT3CfYrd",
+      "props": {
+        "color": "#5e81acff",
+        "size": [180, 24]
+      },
+      "type": "ColorRect"
+    },
+    {
+      "id": "8O5sIzlb",
+      "name": "Ledge3",
+      "parent": "wMa8tVTr",
+      "props": {
+        "position": [1250, 470]
+      },
+      "type": "StaticBody2D"
+    },
+    {
+      "id": "Cu4Cf4dA",
+      "name": "CollisionShape2D",
+      "parent": "8O5sIzlb",
+      "props": {
+        "size": [220, 24]
+      },
+      "type": "CollisionShape2D"
+    },
+    {
+      "id": "gFl2dukf",
+      "name": "Look",
+      "parent": "8O5sIzlb",
+      "props": {
+        "color": "#5e81acff",
+        "size": [220, 24]
+      },
+      "type": "ColorRect"
+    },
+    {
+      "id": "aknRkAF1",
+      "name": "Block",
+      "parent": "wMa8tVTr",
+      "props": {
+        "position": [1650, 580]
+      },
+      "type": "StaticBody2D"
+    },
+    {
+      "id": "3UWLE0RV",
+      "name": "CollisionShape2D",
+      "parent": "aknRkAF1",
+      "props": {
+        "size": [64, 56]
+      },
+      "type": "CollisionShape2D"
+    },
+    {
+      "id": "rpCmMxG6",
+      "name": "Look",
+      "parent": "aknRkAF1",
+      "props": {
+        "color": "#4c566aff",
+        "size": [64, 56]
+      },
+      "type": "ColorRect"
+    },
+    {
+      "groups": ["player"],
+      "id": "bfoqOmM9",
+      "name": "Player",
+      "parent": "wMa8tVTr",
+      "props": {
+        "position": [120, 560]
+      },
+      "script": "res://scripts/Player.ts",
+      "type": "CharacterBody2D"
+    },
+    {
+      "id": "oF3SjTdu",
+      "name": "CollisionShape2D",
+      "parent": "bfoqOmM9",
+      "props": {
+        "size": [28, 48]
+      },
+      "type": "CollisionShape2D"
+    },
+    {
+      "id": "I2OEO9ou",
+      "name": "Look",
+      "parent": "bfoqOmM9",
+      "props": {
+        "color": "#ebcb8bff",
+        "size": [28, 48]
+      },
+      "type": "ColorRect"
+    },
+    {
+      "id": "C0tRwKD6",
+      "name": "Hitbox",
+      "parent": "bfoqOmM9",
+      "type": "Area2D"
+    },
+    {
+      "id": "xKYXYIgm",
+      "name": "CollisionShape2D",
+      "parent": "C0tRwKD6",
+      "props": {
+        "size": [30, 50]
+      },
+      "type": "CollisionShape2D"
+    },
+    {
+      "id": "cXbScD8e",
+      "name": "Camera2D",
+      "parent": "bfoqOmM9",
+      "props": {
+        "limitBottom": 672,
+        "limitLeft": -32,
+        "limitRight": 2432,
+        "limitTop": -200,
+        "positionSmoothingEnabled": true
+      },
+      "type": "Camera2D"
+    },
+    {
+      "id": "0iNIxRFK",
+      "name": "Hud",
+      "parent": "wMa8tVTr",
+      "type": "CanvasLayer"
+    },
+    {
+      "id": "0LA1Qa90",
+      "name": "Score",
+      "parent": "0iNIxRFK",
+      "props": {
+        "fontSize": 22,
+        "position": [24, 18],
+        "text": "Coins: 0   Deaths: 0"
+      },
+      "type": "Label"
+    },
+    {
+      "id": "IaYX6lsO",
+      "instance": "res://scenes/Coin.scene.json",
+      "name": "Coin1",
+      "overrides": {
+        ".": {
+          "position": [420, 590]
+        }
+      },
+      "parent": "wMa8tVTr"
+    },
+    {
+      "id": "k3maet3V",
+      "instance": "res://scenes/Coin.scene.json",
+      "name": "Coin2",
+      "overrides": {
+        ".": {
+          "position": [520, 460]
+        }
+      },
+      "parent": "wMa8tVTr"
+    },
+    {
+      "id": "19xgMhes",
+      "instance": "res://scenes/Coin.scene.json",
+      "name": "Coin3",
+      "overrides": {
+        ".": {
+          "position": [860, 360]
+        }
+      },
+      "parent": "wMa8tVTr"
+    },
+    {
+      "id": "nZplQ0Eb",
+      "instance": "res://scenes/Coin.scene.json",
+      "name": "Coin4",
+      "overrides": {
+        ".": {
+          "position": [1250, 430]
+        }
+      },
+      "parent": "wMa8tVTr"
+    },
+    {
+      "id": "h3AoPK2P",
+      "instance": "res://scenes/Coin.scene.json",
+      "name": "Coin5",
+      "overrides": {
+        ".": {
+          "position": [1450, 590]
+        }
+      },
+      "parent": "wMa8tVTr"
+    },
+    {
+      "id": "Hg1FmmcE",
+      "instance": "res://scenes/Coin.scene.json",
+      "name": "Coin6",
+      "overrides": {
+        ".": {
+          "position": [2000, 590]
+        }
+      },
+      "parent": "wMa8tVTr"
+    },
+    {
+      "id": "TkwkN1pn",
+      "instance": "res://scenes/Enemy.scene.json",
+      "name": "Enemy1",
+      "overrides": {
+        ".": {
+          "position": [1100, 590]
+        }
+      },
+      "parent": "wMa8tVTr"
+    },
+    {
+      "id": "eFuOv9Og",
+      "instance": "res://scenes/Enemy.scene.json",
+      "name": "Enemy2",
+      "overrides": {
+        ".": {
+          "position": [2100, 590],
+          "startDirection": "right"
+        }
+      },
+      "parent": "wMa8tVTr"
+    }
+  ],
+  "version": 1
+}

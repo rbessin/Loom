@@ -1,0 +1,34 @@
+{
+  "connections": [],
+  "format": "loom.scene",
+  "nodes": [
+    {
+      "id": "GX61NVy0",
+      "name": "Coin",
+      "script": "res://scripts/Coin.ts",
+      "type": "Area2D"
+    },
+    {
+      "id": "96EJN6py",
+      "name": "CollisionShape2D",
+      "parent": "GX61NVy0",
+      "props": {
+        "radius": 10,
+        "shape": "circle"
+      },
+      "type": "CollisionShape2D"
+    },
+    {
+      "id": "4OuNmpUx",
+      "name": "Look",
+      "parent": "GX61NVy0",
+      "props": {
+        "color": "#f1c40fff",
+        "rotation": 0.785398,
+        "size": [16, 16]
+      },
+      "type": "ColorRect"
+    }
+  ],
+  "version": 1
+}

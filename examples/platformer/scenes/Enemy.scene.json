@@ -1,0 +1,32 @@
+{
+  "connections": [],
+  "format": "loom.scene",
+  "nodes": [
+    {
+      "id": "YJnFcL6e",
+      "name": "Enemy",
+      "script": "res://scripts/Enemy.ts",
+      "type": "CharacterBody2D"
+    },
+    {
+      "id": "Xrb0n5K2",
+      "name": "CollisionShape2D",
+      "parent": "YJnFcL6e",
+      "props": {
+        "size": [32, 28]
+      },
+      "type": "CollisionShape2D"
+    },
+    {
+      "id": "ium8VNI8",
+      "name": "Look",
+      "parent": "YJnFcL6e",
+      "props": {
+        "color": "#bf616aff",
+        "size": [32, 28]
+      },
+      "type": "ColorRect"
+    }
+  ],
+  "version": 1
+}
