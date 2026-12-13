@@ -424,6 +424,26 @@ export class Bridge {
     return `\nBut it has ${errors.length} type error(s). It loaded, but this code will likely fail or misbehave when it runs. Fix with write_script:\n${shown}${more}`;
   }
 
+  /** Applies exact find/replace edits to a project file, then saves it like write_file (scripts compile and reload). */
+  async editFile(resPathIn: string, edits: { find: string; replace: string }[]): Promise<string> {
+    const resPath = this.project.toRes(resPathIn);
+    let text = this.project.read(resPath);
+    edits.forEach((e, i) => {
+      if (!e.find) throw new ProjectError(`Edit ${i + 1}: "find" is empty.`);
+      const count = text.split(e.find).length - 1;
+      if (count === 0) {
+        const first = e.find.split("\n")[0]!.trim();
+        const line = first ? text.split("\n").findIndex((l) => l.includes(first)) : -1;
+        const hint = line >= 0 ? ` Its first line appears at line ${line + 1}: "${text.split("\n")[line]!.trim()}"; check whitespace and the following lines.` : " Use read_file to see the current text.";
+        throw new ProjectError(`Edit ${i + 1}: the find text isn't in ${resPath} (nothing was changed).${hint}`);
+      }
+      if (count > 1) throw new ProjectError(`Edit ${i + 1}: the find text appears ${count} times in ${resPath}; include more surrounding text so it matches once (nothing was changed).`);
+      text = text.replace(e.find, () => e.replace);
+    });
+    const r = await this.writeFile(resPath, text);
+    return `Applied ${edits.length} edit(s). ${r}`;
+  }
+
   async writeFile(resPathIn: string, content: string): Promise<string> {
     const resPath = this.project.toRes(resPathIn);
     if (resPath.endsWith(".ts")) return this.writeScript(resPath, content);

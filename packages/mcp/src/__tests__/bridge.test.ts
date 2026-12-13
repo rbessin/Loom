@@ -182,5 +182,16 @@ describe("M1 done-check: an agent builds a platformer through MCP alone", () => 
     expect(typo).toMatch(/res:\/\/scripts\/Typo.ts:4:20: Property 'getNodesInGrop' does not exist on type 'SceneTree'. Did you mean 'getNodesInGroup'\?/);
     expect(typo).toMatch(/Typo.ts:5:11: Type 'string' is not assignable to type 'number'/);
     expect(await tool("get_status")).toContain("Type errors (2):");
+    const fixed = await tool("edit_file", {
+      path: "res://scripts/Typo.ts",
+      edits: [
+        { find: "getNodesInGrop", replace: "getNodesInGroup" },
+        { find: `const n: number = "hello";`, replace: "const n: number = 1;" },
+      ],
+    });
+    expect(fixed).toContain("Applied 2 edit(s).");
+    expect(fixed).toContain("Type check: OK.");
+    expect(await toolError("edit_file", { path: "res://scripts/Typo.ts", edits: [{ find: "nope()", replace: "x" }] })).toContain("isn't in res://scripts/Typo.ts");
+    expect(await toolError("edit_file", { path: "res://scripts/Typo.ts", edits: [{ find: "n", replace: "x" }] })).toMatch(/appears \d+ times/);
   });
 });
