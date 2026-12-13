@@ -8,7 +8,7 @@ import { Label } from "./nodes/Label";
 import { Node2D } from "./nodes/Node2D";
 import { Sprite2D } from "./nodes/Sprite2D";
 import { Timer } from "./nodes/Timer";
-import { Area2D, CharacterBody2D, RigidBody2D, StaticBody2D } from "./physics/bodies";
+import { AnimatableBody2D, Area2D, CharacterBody2D, RigidBody2D, StaticBody2D } from "./physics/bodies";
 import { CollisionObject2D } from "./physics/CollisionObject2D";
 import { CollisionShape2D } from "./physics/CollisionShape2D";
 
@@ -25,7 +25,8 @@ export function registerBuiltins(registry: NodeRegistry): NodeRegistry {
   registry.register(Timer, { description: "Emits timeout after waitTime seconds (optionally repeating)." });
   registry.register(CollisionObject2D, { abstract: true, description: "Base of physics bodies and areas." });
   registry.register(CollisionShape2D, { description: "Gives its parent body/area a rectangle, circle or capsule shape." });
-  registry.register(StaticBody2D, { description: "Immovable physics body (floors, walls, platforms)." });
+  registry.register(StaticBody2D, { description: "Physics body that doesn't move by itself (floors, walls). friction/bounce set its surface; constantLinearVelocity makes a conveyor." });
+  registry.register(AnimatableBody2D, { description: "Body you move from code (moving platforms, doors, elevators). Set position in physicsProcess; CharacterBody2Ds standing on it ride along." });
   registry.register(RigidBody2D, { description: "Body simulated by physics (gravity, impulses, collisions)." });
   registry.register(CharacterBody2D, { description: "Body moved by code: set velocity, call moveAndSlide(). Use for players and enemies." });
   registry.register(Area2D, { description: "Detects overlapping bodies/areas (bodyEntered, areaEntered). Doesn't block movement." });

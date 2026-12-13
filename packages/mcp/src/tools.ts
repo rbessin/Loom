@@ -11,7 +11,10 @@ Key facts:
 - Y points down, units are pixels, rotation is radians. Gravity defaults to (0, 980).
 - Props are a node's saved configuration. JSON values: numbers, strings, booleans, vectors as [x, y], colors as "#rrggbb".
 - Physics bodies need CollisionShape2D children (shape "rectangle" | "circle" | "capsule", size/radius/height).
-- CharacterBody2D: set velocity, call this.moveAndSlide() in physicsProcess; isOnFloor() etc.
+- CharacterBody2D: set velocity, call this.moveAndSlide() in physicsProcess; isOnFloor(), getFloorCollider(), getPlatformVelocity(), getRealVelocity(), getSlideCollision(i).
+- Moving platforms: AnimatableBody2D, moved by setting position in its physicsProcess; characters standing on it ride along. Conveyors: StaticBody2D.constantLinearVelocity.
+- Bouncy walls: StaticBody2D and RigidBody2D have bounce (0..1, larger of the two wins) and friction (smaller wins).
+- Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
 - The game only advances when you call step (play defaults to manual stepping), so runs are deterministic.

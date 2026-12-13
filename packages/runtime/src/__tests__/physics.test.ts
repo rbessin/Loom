@@ -10,6 +10,7 @@ import {
   RigidBody2D,
   SceneTree,
   StaticBody2D,
+  AnimatableBody2D,
   Vector2,
   initRapier,
   type CollisionObject2D,
@@ -173,5 +174,111 @@ describe("physics", () => {
       return level.getChildren().map((c) => (c as Node2D).position.toArray().map((v) => v.toFixed(6)));
     };
     expect(await run()).toEqual(await run());
+  });
+
+  test("CharacterBody2D rides an AnimatableBody2D (sideways and up/down) and knows its floor", async () => {
+    const { tree, level } = await world();
+    class Platform extends AnimatableBody2D {
+      t = 0;
+      override physicsProcess(dt: number) {
+        this.t += dt;
+        this.position.x = 100 * Math.sin(this.t);
+        this.position.y = 300 + 40 * Math.sin(this.t * 2);
+      }
+    }
+    const plat = box(new Platform(), 120, 20) as Platform;
+    plat.name = "Platform";
+    plat.position.set(0, 300);
+    level.addChild(plat);
+    class Rider extends CharacterBody2D {
+      override physicsProcess(dt: number) {
+        if (!this.isOnFloor()) this.velocity.y += 980 * dt;
+        this.velocity.x = 0;
+        this.moveAndSlide();
+      }
+    }
+    const r = box(new Rider(), 20, 20) as Rider;
+    r.position.set(0, 270);
+    level.addChild(r);
+    tree.changeSceneToNode(level);
+    tree.step(30);
+    expect(r.isOnFloor()).toBe(true);
+    expect(r.getFloorCollider()).toBe(plat);
+    const offset = r.position.x - plat.position.x;
+    for (let i = 0; i < 6; i++) {
+      tree.step(20);
+      // Stays where it landed on the platform and rests on its top edge.
+      expect(Math.abs(r.position.x - plat.position.x - offset)).toBeLessThan(2);
+      expect(Math.abs(r.position.y - (plat.position.y - 20))).toBeLessThan(3);
+      expect(r.getFloorCollider()).toBe(plat);
+    }
+    expect(r.getPlatformVelocity().length()).toBeGreaterThan(0);
+  });
+
+  test("conveyor: StaticBody2D.constantLinearVelocity carries characters", async () => {
+    const { tree, level } = await world();
+    (level.getNode("Floor") as StaticBody2D).constantLinearVelocity = new Vector2(60, 0);
+    class Idle extends CharacterBody2D {
+      override physicsProcess(dt: number) {
+        if (!this.isOnFloor()) this.velocity.y += 980 * dt;
+        this.velocity.x = 0;
+        this.moveAndSlide();
+      }
+    }
+    const c = box(new Idle(), 20, 20) as Idle;
+    c.position.set(0, 360);
+    level.addChild(c);
+    tree.changeSceneToNode(level);
+    tree.step(60);
+    expect(c.position.x).toBeGreaterThan(50);
+    expect(c.position.x).toBeLessThan(62);
+  });
+
+  test("bounce 1 on a ball and the walls keeps its speed", async () => {
+    const { tree, level } = await world();
+    tree.physics!.gravity = new Vector2(0, 0);
+    const wall = box(new StaticBody2D(), 40, 400) as StaticBody2D;
+    wall.bounce = 1;
+    wall.friction = 0;
+    wall.position.set(300, 200);
+    level.addChild(wall);
+    const ball = new RigidBody2D();
+    const sh = new CollisionShape2D();
+    sh.shape = "circle";
+    sh.radius = 10;
+    ball.addChild(sh);
+    ball.bounce = 1;
+    ball.friction = 0;
+    ball.initialVelocity = new Vector2(300, 0);
+    ball.position.set(0, 200);
+    level.addChild(ball);
+    tree.changeSceneToNode(level);
+    tree.step(90);
+    expect(ball.linearVelocity.x).toBeLessThan(-290);
+  });
+
+  test("stomp recipe: landing on an enemy shows up as a slide collision with an upward normal", async () => {
+    const { tree, level } = await world();
+    const enemy = box(new CharacterBody2D(), 30, 30) as CharacterBody2D;
+    enemy.name = "Enemy";
+    enemy.position.set(0, 365);
+    level.addChild(enemy);
+    let stomped: string | null = null;
+    class Jumper extends CharacterBody2D {
+      override physicsProcess(dt: number) {
+        this.velocity.y += 980 * dt;
+        this.moveAndSlide();
+        for (let i = 0; i < this.getSlideCollisionCount(); i++) {
+          const c = this.getSlideCollision(i);
+          if (c.getCollider() === enemy && c.getNormal().y < -0.7) stomped ??= c.getCollider()!.name;
+        }
+      }
+    }
+    const j = box(new Jumper(), 20, 20) as Jumper;
+    j.position.set(0, 200);
+    level.addChild(j);
+    tree.changeSceneToNode(level);
+    tree.step(60);
+    expect(stomped).toBe("Enemy");
   });
 });

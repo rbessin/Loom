@@ -5,11 +5,77 @@ import { Vector2 } from "../math/Vector2";
 import { CollisionObject2D } from "./CollisionObject2D";
 import type { BodyKind, CharacterCollision } from "./PhysicsServer2D";
 
-/** A body that doesn't move (floors, walls). Moving it in code teleports it. */
+/**
+ * A body that doesn't move on its own (floors, walls). Moving it in code teleports it; use
+ * AnimatableBody2D for moving platforms. `constantLinearVelocity` makes it a conveyor belt.
+ */
 export class StaticBody2D extends CollisionObject2D {
   static override readonly typeName: string = "StaticBody2D";
+
+  /** Surface friction (combined with the other body's: the smaller wins). */
+  @prop({ min: 0 }) friction = 1;
+  /** Bounciness 0..1 (combined with the other body's: the larger wins). */
+  @prop({ min: 0, max: 1 }) bounce = 0;
+  /** Carries characters standing on it at this velocity without moving itself (conveyor belts). */
+  @prop constantLinearVelocity = new Vector2(0, 0);
+
   protected _bodyKind(): BodyKind {
     return "static";
+  }
+
+  override _internalEnterTree(): void {
+    super._internalEnterTree();
+    this.updatePhysicsParams();
+  }
+
+  /** Re-applies friction/bounce after changing them at runtime. */
+  updatePhysicsParams(): void {
+    const s = this.physicsServer;
+    if (s && this._body !== null) s.setStaticParams(this._body, { friction: this.friction, bounce: this.bounce });
+  }
+
+  override _getPlatformMotion(): Vector2 {
+    return this.constantLinearVelocity.mul(this._tree?.physicsDelta ?? 0);
+  }
+}
+
+/**
+ * A static body you move from code (moving platforms, doors, elevators). Unlike StaticBody2D it
+ * moves smoothly through the physics world, and CharacterBody2Ds standing on it ride along.
+ * Move it by setting `position` in physicsProcess.
+ */
+export class AnimatableBody2D extends StaticBody2D {
+  static override readonly typeName: string = "AnimatableBody2D";
+
+  private _motion = new Vector2();
+  private _prev: Vector2 | null = null;
+
+  protected override _bodyKind(): BodyKind {
+    return "kinematic";
+  }
+
+  override _syncToPhysics(force = false): void {
+    const pos = this.globalPosition;
+    if (this._prev && !force) this._motion = pos.sub(this._prev);
+    else this._motion = new Vector2();
+    this._prev = pos;
+    super._syncToPhysics(force);
+  }
+
+  override _internalExitTree(): void {
+    super._internalExitTree();
+    this._prev = null;
+    this._motion = new Vector2();
+  }
+
+  /** Velocity of the platform during the last physics step (pixels/second). */
+  getPlatformVelocity(): Vector2 {
+    const dt = this._tree?.physicsDelta ?? 0;
+    return dt > 0 ? this._motion.div(dt) : new Vector2();
+  }
+
+  override _getPlatformMotion(): Vector2 {
+    return this._motion.add(this.constantLinearVelocity.mul(this._tree?.physicsDelta ?? 0));
   }
 }
 
@@ -86,6 +152,10 @@ export class RigidBody2D extends CollisionObject2D {
     if (s && this._body !== null) s.setRigidParams(this._body, this.rigidParams());
   }
 
+  override _getPlatformMotion(): Vector2 {
+    return this.linearVelocity.mul(this._tree?.physicsDelta ?? 0);
+  }
+
   override _syncFromPhysics(): void {
     const s = this.physicsServer;
     if (!s || this._body === null) return;
@@ -135,6 +205,8 @@ export class CharacterBody2D extends CollisionObject2D {
   private wallNormal = new Vector2();
   private slideCollisions: KinematicCollision2D[] = [];
   private lastMotion = new Vector2();
+  private floorCollider: CollisionObject2D | null = null;
+  private platformVelocity = new Vector2();
 
   protected _bodyKind(): BodyKind {
     return "kinematic";
@@ -150,7 +222,10 @@ export class CharacterBody2D extends CollisionObject2D {
     const delta = tree.physicsDelta;
     const motion = this.velocity.mul(delta);
     const s = this.physicsServer;
+    const wasOnFloor = this.onFloor;
+    const leavingPlatformVelocity = this.platformVelocity.clone();
     this.onFloor = this.onWall = this.onCeiling = false;
+    this.floorCollider = null;
     this.slideCollisions = [];
     if (!s || this._body === null) {
       this.globalPosition = this.globalPosition.add(motion);
@@ -175,14 +250,31 @@ export class CharacterBody2D extends CollisionObject2D {
       this.onFloor = true;
       this.floorNormal = up.clone();
     }
+    if (this.onFloor && !this.floorCollider) {
+      // Standing within Rapier's tolerance has no contact; look below to know what we stand on.
+      const hit = s.findFloor(this._body, up, this.floorSnapLength + 2);
+      if (hit) this.floorCollider = hit.collider;
+    }
+    this.platformVelocity = this.floorCollider && !this.floorCollider._freed ? this.floorCollider._getPlatformMotion().div(delta) : new Vector2();
     // Remove velocity that pushes into the surfaces we touched.
     let v = this.velocity.clone();
     for (const c of this.slideCollisions) {
       const d = v.dot(c.normal);
       if (d < 0) v = v.sub(c.normal.mul(d));
     }
+    // Leaving a moving platform (jumping or walking off) keeps its momentum, as in Godot.
+    if (wasOnFloor && !this.onFloor) v = v.add(leavingPlatformVelocity);
     this.velocity = v;
     return this.slideCollisions.length > 0;
+  }
+
+  /** @internal Rides the floor's motion (moving platforms, conveyors) after the physics step. */
+  override _afterPhysicsStep(): void {
+    if (!this.onFloor || !this.floorCollider || this.floorCollider._freed || !this.floorCollider.isInsideTree()) return;
+    const m = this.floorCollider._getPlatformMotion();
+    if (m.x === 0 && m.y === 0) return;
+    this.globalPosition = this.globalPosition.add(m);
+    this._syncToPhysics();
   }
 
   private classify(c: CharacterCollision, up: Vector2, cosMax: number): void {
@@ -203,6 +295,7 @@ export class CharacterBody2D extends CollisionObject2D {
     if (d >= cosMax) {
       this.onFloor = true;
       this.floorNormal = n.clone();
+      this.floorCollider = c.collider;
     } else if (d <= -cosMax) {
       this.onCeiling = true;
     } else {
@@ -245,6 +338,23 @@ export class CharacterBody2D extends CollisionObject2D {
     return this.slideCollisions[this.slideCollisions.length - 1] ?? null;
   }
   getLastMotion(): Vector2 {
+    return this.lastMotion.clone();
+  }
+  /** The body this character stands on (after moveAndSlide), or null. */
+  getFloorCollider(): CollisionObject2D | null {
+    return this.onFloor ? this.floorCollider : null;
+  }
+  /** Velocity of what the character stands on (moving platform, conveyor), pixels/second. */
+  getPlatformVelocity(): Vector2 {
+    return this.platformVelocity.clone();
+  }
+  /** How fast the character actually moved during the last moveAndSlide (after collisions), pixels/second. */
+  getRealVelocity(): Vector2 {
+    const dt = this._tree?.physicsDelta ?? 0;
+    return dt > 0 ? this.lastMotion.div(dt) : new Vector2();
+  }
+  /** Character's own motion only: CharacterBody2Ds standing on this one ride along with it. */
+  override _getPlatformMotion(): Vector2 {
     return this.lastMotion.clone();
   }
 }

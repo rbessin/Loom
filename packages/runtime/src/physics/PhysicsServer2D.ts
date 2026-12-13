@@ -17,6 +17,11 @@ export interface ShapeInstance {
   rotation: number;
 }
 
+export interface StaticParams {
+  friction: number;
+  bounce: number;
+}
+
 export interface RigidParams {
   mass: number;
   gravityScale: number;
@@ -67,12 +72,16 @@ export interface PhysicsServer2D {
   setBodyTransform(body: number, x: number, y: number, rotation: number, teleport?: boolean): void;
   getBodyTransform(body: number): { x: number; y: number; rotation: number };
   setRigidParams(body: number, params: RigidParams): void;
+  /** Surface material of a static/kinematic body (what rigid bodies bounce off and slide on). */
+  setStaticParams(body: number, params: StaticParams): void;
   getLinearVelocity(body: number): Vector2;
   setLinearVelocity(body: number, v: Vector2): void;
   getAngularVelocity(body: number): number;
   setAngularVelocity(body: number, w: number): void;
   applyImpulse(body: number, impulse: Vector2, atGlobalPoint?: Vector2): void;
   moveCharacter(body: number, motion: Vector2, options: CharacterMoveOptions): CharacterMoveResult;
+  /** What a character's first shape would hit within `distance` pixels along -up (its floor), if anything. */
+  findFloor(body: number, up: Vector2, distance: number): CharacterCollision | null;
   /** Bodies and areas currently overlapping a sensor body. */
   getOverlaps(sensorBody: number): CollisionObject2D[];
 

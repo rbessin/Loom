@@ -11,6 +11,8 @@ import type {
   PhysicsServer2D,
   RigidParams,
   ShapeInstance,
+  StaticParams,
+  CharacterCollision,
 } from "./PhysicsServer2D";
 
 /** Pixels per Rapier unit. Rapier is tuned for meter-scale objects. */
@@ -33,6 +35,7 @@ interface BodyRecord {
   overlaps: Set<CollisionObject2D>;
   controller: RAPIER.KinematicCharacterController | null;
   rigid: RigidParams | null;
+  material: StaticParams | null;
 }
 
 type PendingSignal = { area: Area2D; other: CollisionObject2D; entered: boolean };
@@ -95,6 +98,7 @@ export class RapierPhysicsServer2D implements PhysicsServer2D {
       overlaps: new Set(),
       controller: null,
       rigid: null,
+      material: null,
     };
     this.bodies.set(rec.id, rec);
     return rec.id;
@@ -154,9 +158,13 @@ export class RapierPhysicsServer2D implements PhysicsServer2D {
         desc.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
         if (rec.kind === "kinematic") desc.setActiveCollisionTypes(RAPIER.ActiveCollisionTypes.ALL);
       }
+      // Godot-like combining: bounce takes the larger value, friction the smaller.
+      desc.setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Max).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min);
       if (rec.rigid) {
         desc.setFriction(rec.rigid.friction).setRestitution(rec.rigid.bounce);
         desc.setMass(rec.rigid.mass / Math.max(1, shapes.length));
+      } else if (rec.material) {
+        desc.setFriction(rec.material.friction).setRestitution(rec.material.bounce);
       }
       const col = this.world.createCollider(desc, rec.rb);
       rec.colliders.push(col);
@@ -197,6 +205,15 @@ export class RapierPhysicsServer2D implements PhysicsServer2D {
       c.setFriction(p.friction);
       c.setRestitution(p.bounce);
       c.setMass(p.mass / Math.max(1, rec.colliders.length));
+    }
+  }
+
+  setStaticParams(body: number, p: StaticParams): void {
+    const rec = this.rec(body);
+    rec.material = { ...p };
+    for (const c of rec.colliders) {
+      c.setFriction(p.friction);
+      c.setRestitution(p.bounce);
     }
   }
 
@@ -270,6 +287,32 @@ export class RapierPhysicsServer2D implements PhysicsServer2D {
     return { motion: new Vector2(m.x * SCALE, m.y * SCALE), collisions, grounded: ctl.computedGrounded() };
   }
 
+  findFloor(body: number, up: Vector2, distance: number): CharacterCollision | null {
+    const rec = this.rec(body);
+    const collider = rec.colliders[0];
+    if (!collider) return null;
+    const hit = this.world.castShape(
+      collider.translation(),
+      collider.rotation(),
+      { x: -up.x, y: -up.y },
+      collider.shape,
+      0,
+      distance / SCALE,
+      true,
+      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+      collider.collisionGroups(),
+      collider,
+      rec.rb,
+    );
+    if (!hit) return null;
+    const owner = this.byCollider.get(hit.collider.handle)?.owner ?? null;
+    return {
+      normal: new Vector2(hit.normal2.x, hit.normal2.y).normalized(),
+      position: new Vector2(hit.witness2.x * SCALE, hit.witness2.y * SCALE),
+      collider: owner,
+    };
+  }
+
   getOverlaps(sensorBody: number): CollisionObject2D[] {
     const rec = this.bodies.get(sensorBody);
     return rec ? [...rec.overlaps].filter((o) => !o._freed) : [];
@@ -280,6 +323,7 @@ export class RapierPhysicsServer2D implements PhysicsServer2D {
     this.world.timestep = delta;
     this.world.step(this.events);
     for (const rec of this.bodies.values()) if (rec.kind === "rigid") rec.owner._syncFromPhysics();
+    for (const rec of this.bodies.values()) if (rec.kind === "kinematic" && !rec.sensor) rec.owner._afterPhysicsStep();
 
     this.events.drainCollisionEvents((h1, h2, started) => {
       const a = this.byCollider.get(h1);

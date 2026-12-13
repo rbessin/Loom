@@ -1,5 +1,6 @@
 import { prop } from "../core/props";
 import { Node2D } from "../nodes/Node2D";
+import { Vector2 } from "../math/Vector2";
 import type { BodyKind, PhysicsServer2D, ShapeInstance } from "./PhysicsServer2D";
 import { CollisionShape2D } from "./CollisionShape2D";
 
@@ -91,4 +92,16 @@ export abstract class CollisionObject2D extends Node2D {
 
   /** @internal Called by the physics server after each step (rigid bodies override). */
   _syncFromPhysics(): void {}
+
+  /** @internal Called by the physics server after each step, after rigid bodies synced (characters ride platforms here). */
+  _afterPhysicsStep(): void {}
+
+  /**
+   * How far this body moved (or carries what stands on it) during the last physics step, in pixels.
+   * Characters standing on it move by this much. Zero for bodies that don't move.
+   * @internal
+   */
+  _getPlatformMotion(): Vector2 {
+    return new Vector2(0, 0);
+  }
 }

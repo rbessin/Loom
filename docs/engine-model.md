@@ -50,6 +50,7 @@ Built-in node types for the MVP (Godot names):
 | `Camera2D`                                                 | `enabled` + `makeCurrent()`, `zoom`, `offset`, limits, position smoothing.                                     |
 | `CollisionShape2D`                                         | Inline shape: rectangle (`size`), circle (`radius`), capsule (`radius`, `height`). Child of a body or area.    |
 | `StaticBody2D`, `RigidBody2D`, `CharacterBody2D`, `Area2D` | Physics, backed by Rapier (§8).                                                                                |
+| `AnimatableBody2D`                                         | Static body moved from code (moving platforms, doors). Characters standing on it ride along.                   |
 | `Timer`                                                    | `waitTime`, `oneShot`, `autostart`, `timeout` signal.                                                          |
 
 Planned but not in M1: `AnimatedSprite2D`, `AudioStreamPlayer`, tweens.
@@ -153,7 +154,9 @@ Rules:
 
 - Rapier 2D (wasm, `@dimforge/rapier2d-compat`) behind a `PhysicsServer2D` interface, so the backend can be replaced.
 - `StaticBody2D`, `RigidBody2D`, `CharacterBody2D` and `Area2D` own Rapier bodies/colliders; `CollisionShape2D` children define their colliders.
-- `CharacterBody2D.moveAndSlide()` uses Rapier's kinematic character controller and exposes `velocity`, `isOnFloor()`, `isOnWall()`, `isOnCeiling()`, `getSlideCollision(i)`, `floorMaxAngle`, `upDirection`.
+- `CharacterBody2D.moveAndSlide()` uses Rapier's kinematic character controller and exposes `velocity`, `isOnFloor()`, `isOnWall()`, `isOnCeiling()`, `getSlideCollision(i)`, `getFloorCollider()`, `getPlatformVelocity()`, `getRealVelocity()`, `floorMaxAngle`, `upDirection`.
+- Moving platforms: after each physics step, a character on the floor moves by its floor body's motion (`AnimatableBody2D` displacement, `StaticBody2D.constantLinearVelocity`, a rigid body's velocity, another character's motion). Leaving the floor adds the platform velocity, as in Godot.
+- Surfaces: `StaticBody2D` and `RigidBody2D` have `friction` and `bounce`. Contacts use the larger bounce and the smaller friction.
 - `Area2D` emits `bodyEntered`, `bodyExited`, `areaEntered`, `areaExited`.
 - `collisionLayer` and `collisionMask` are 16-bit masks (Rapier's interaction groups). Two objects interact only if each one's layer is in the other's mask (Rapier's symmetric rule; Godot checks one direction).
 - Units are pixels. Rapier gets a fixed internal scale (e.g. 1 m = 100 px) hidden inside the server.

@@ -48,7 +48,7 @@ export { Camera2D, screenToWorld } from "./nodes/Camera2D";
 
 export { CollisionObject2D } from "./physics/CollisionObject2D";
 export { CollisionShape2D } from "./physics/CollisionShape2D";
-export { StaticBody2D, RigidBody2D, CharacterBody2D, Area2D, type KinematicCollision2D } from "./physics/bodies";
+export { StaticBody2D, AnimatableBody2D, RigidBody2D, CharacterBody2D, Area2D, type KinematicCollision2D } from "./physics/bodies";
 export type * from "./physics/PhysicsServer2D";
 export { RapierPhysicsServer2D, initRapier } from "./physics/RapierPhysicsServer2D";
 
