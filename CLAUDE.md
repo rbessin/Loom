@@ -1,0 +1,74 @@
+# Loom
+
+Loom is a browser-based 2D game engine built to be driven by AI agents (over MCP) as well as humans (web editor). The architecture is defined in `docs/engine-model.md`. Read it before any design or structural change; it wins over anything you infer from the code.
+
+## Rules that are not negotiable
+
+1. **Godot as reference, not template.** Default to Godot 4 semantics and names in camelCase (lifecycle order, signals, groups, `moveAndSlide`); if unsure how something should behave, start from what Godot does. Diverge when a different design is clearer for agents and humans, deliberately, and list it in `docs/engine-model.md` §13. One name per concept everywhere.
+2. **Runtime purity.** `packages/runtime` has no React, no DOM and no `pixi.js` imports. It must run in Node with the null renderer. If you need a platform capability, add it to an adapter interface.
+3. **No engine state in React.** The editor subscribes to `CommandStack`/tree events. Entity transforms never go through React state.
+4. **All edits go through commands.** Editor UI, MCP tools and tests that edit scenes use `EditorSession` → `Command` → `CommandStack`. Never mutate the edited tree directly from the editor or the MCP bridge.
+5. **Stable IDs in files, paths everywhere else.** Scene files reference nodes by `id`. Every message a human or agent reads uses node paths.
+6. **Errors are UX.** Every thrown or returned error says what failed, what exists instead (closest match by edit distance, sibling list, valid values) and what to do. Example: `No node at "/Level/Plyer". Did you mean "/Level/Player"?`
+7. **No allocation in the hot loop.** Frame-loop, transform propagation and physics sync code use in-place math and pooled temporaries.
+8. **Determinism.** Engine code uses `tree.rng`, never `Math.random`. `step(n)` must give identical results for identical seed and inputs. There must be a test for this.
+9. **Scope.** Do not start anything on the MVP deferral list in `docs/engine-model.md` §12 unless asked. If a task seems to need one, stop and say so. Do keep the seams listed there intact.
+10. **Git.** Never commit, amend, push or create branches. Leave changes in the working tree; Raphael commits.
+
+## Stack
+
+- TypeScript (strict, `exactOptionalPropertyTypes`, ES2022 target), pnpm workspaces.
+- Vite for the player and editor, Vitest for tests, ESLint + Prettier.
+- PixiJS v8 (only in `packages/render-pixi`), Rapier 2D (`@dimforge/rapier2d-compat`) behind `PhysicsServer2D`.
+- React for `apps/editor`.
+- MCP via the official TypeScript SDK (`@modelcontextprotocol/sdk`), WebSocket via `ws`.
+- Before adding any other dependency, say why.
+
+## Layout
+
+```
+packages/runtime       @loom/runtime      node tree, loop, signals, math, physics server, scene I/O, null renderer
+packages/render-pixi   @loom/render-pixi  Renderer implementation
+packages/commands      @loom/commands     Command, CommandStack, EditorSession, JSON-RPC handler
+packages/mcp           @loom/mcp          MCP server + WebSocket bridge + headless host
+packages/player        @loom/player       browser host page, export template
+apps/editor            React editor
+examples/              sample projects (each a valid Loom project folder)
+docs/                  engine-model.md and other design docs
+```
+
+## Conventions
+
+- `@prop` declares a prop (Godot's `@export`): saved, per-instance overridable, in the type schema. Use "prop" for this concept everywhere; never call props "exports", "exposed fields" or "properties".
+- Public API names: Godot names in camelCase (`physicsProcess`, `moveAndSlide`, `globalPosition`, `queueFree`).
+- One node type per file in `packages/runtime/src/nodes/`, registered with its prop schema in the `NodeRegistry`.
+- Value types (`Vector2`, `Rect2`, `Transform2D`, `Color`) are classes with Godot method names plus `InPlace` variants for internal use.
+- Scene JSON is written with sorted keys, 2-space indent and a trailing newline. Only non-default props are saved.
+- Tests live beside source as `*.test.ts`. Every node type gets lifecycle and serialization round-trip tests. Every MCP tool gets a test that checks its success output and at least one error message.
+- Prefer small, explicit code over clever abstractions. No `any` in public APIs.
+
+## Commands
+
+```
+pnpm install
+pnpm build         # player page + MCP bridge bundle (needed before pnpm mcp / .mcp.json)
+pnpm test          # all Vitest suites (runtime, commands, bridge done-check)
+pnpm test:browser  # E2E in headless Chrome (needs a Chrome install, see tools/e2e-browser.mts)
+pnpm typecheck
+pnpm lint
+pnpm dev           # player dev server (Vite)
+pnpm mcp           # MCP bridge on stdio for examples/platformer, serves http://localhost:7357
+```
+
+Decorators: Vite 8/Vitest use Oxc, which only lowers legacy decorators, so `tools/esbuild-decorators.ts` pre-transforms files that use `@prop` with esbuild. Keep it in any new Vite/Vitest config.
+
+`examples/platformer` is generated through MCP by `tools/make-example.mts`; regenerate it rather than hand-editing when the API changes.
+
+## Milestones
+
+- **M0:** this file and `docs/engine-model.md`.
+- **M1:** runtime, null + Pixi renderers, Rapier physics, scene I/O, commands, player page, MCP bridge with headless mode. Done when an agent can build a small platformer through MCP alone.
+- **M2:** React editor (hierarchy, inspector from schemas, viewport + gizmos, undo/redo, File System Access project folders). MCP edits show live.
+- **M3:** play/stop via snapshot, in-browser esbuild-wasm scripting with hot reload, asset import, static export, Electron wrapper.
+
+Work on the current milestone only. When a milestone's done-check passes, stop and report.

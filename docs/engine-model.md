@@ -1,0 +1,294 @@
+# Loom engine model
+
+Status: M1 implemented (runtime, headless + browser hosts, MCP bridge). This document is the source of truth for Loom's architecture. When code and this document disagree, one of them is a bug; fix the code or update this document deliberately, never silently.
+
+Loom is a browser-based 2D game engine designed to be driven by AI agents as well as humans. Agents build and test games through an MCP server; humans use a web editor; both go through the same command layer and see the same state.
+
+## 1. Guiding principles
+
+1. **Familiar by default, designed on purpose.** Godot 4 is the reference, not the template. Where its semantics and names are good (node tree, lifecycle order, signals, groups, `moveAndSlide`), keep them: agents have seen a lot of Godot code and will write correct Loom code with little prompting. Where a different design is clearer for agents and humans, choose it deliberately and list it in §13. One name per concept everywhere (API, scene files, MCP tools, docs).
+2. **The structure you see is the structure that runs.** A scene is a tree of nodes addressed by path. Behavior lives in the script attached to a node. No hidden systems act on nodes by query.
+3. **One door for mutations.** Every change to an open scene, from the editor UI, an MCP tool or a test, is a `Command` executed through the `CommandStack`. Nothing mutates the edited tree through a side door.
+4. **Files are the truth.** A project is a real folder of plain text files (scenes, scripts) plus assets. The editor is one view of that folder; Claude Code editing files on disk is another.
+5. **Errors are agent UX.** Every error names what was wrong, what exists instead and what to do next.
+6. **MVP deferrals are not constraints.** The MVP is 2D and small. The architecture must not assume it stays that way (§12).
+
+## 2. Packages and boundaries
+
+```
+packages/
+  runtime/   @loom/runtime   Pure TS. Node tree, loop, signals, physics, scene I/O. No React, no DOM except via the renderer/input adapters.
+  render-pixi/ @loom/render-pixi  PixiJS v8 implementation of the Renderer interface.
+  commands/  @loom/commands  Command pattern, CommandStack, the edit API used by editor and MCP.
+  mcp/       @loom/mcp       Node process: MCP server (stdio/HTTP) <-> WebSocket <-> host (player or editor).
+  player/    @loom/player    Minimal browser page that hosts a runtime + WebSocket client. Also the export template.
+apps/
+  editor/    React editor. Hosts runtime + commands. Never owns engine state.
+```
+
+Rules:
+
+- `runtime` must run in Node with the null renderer and no DOM. Tests and headless MCP sessions depend on this.
+- `runtime` never imports `pixi.js`, React or any editor code. Pixi types never appear in the public node API.
+- Engine state never lives in React state. The editor subscribes to `CommandStack` and tree change events and re-renders panels from them; the viewport is drawn by the renderer, not React.
+
+## 3. Object model
+
+A **scene tree** (`SceneTree`) owns a root `Node` and runs the frame loop. Each `Node` has a `name` (unique among siblings), an ordered list of children, an optional script, a set of groups and a process mode.
+
+Built-in node types for the MVP (Godot names):
+
+| Type                                                       | Purpose                                                                                                        |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `Node`                                                     | Base. No transform. Dimension-agnostic.                                                                        |
+| `CanvasItem`                                               | Abstract base for anything drawn in 2D: `visible`, `modulate`, `zIndex`.                                       |
+| `Node2D`                                                   | 2D transform: `position`, `rotation`, `scale`, `skew`, `globalPosition`, `toLocal`, `toGlobal`.                |
+| `Sprite2D`                                                 | Texture, `frame`, `hframes`/`vframes`, `flipH`/`flipV`, `offset`, `centered`.                                  |
+| `ColorRect`                                                | Solid rectangle (`size`, `color`, `centered`). A `Node2D` here, for art-free prototypes.                       |
+| `Label`                                                    | Text: `text`, `fontSize`, `color`, `horizontalAlignment`, `font`.                                              |
+| `CanvasLayer`                                              | Draws its descendants in screen space, ignoring the camera (`layer`, `offset`, `visible`). For HUDs and menus. |
+| `Camera2D`                                                 | `enabled` + `makeCurrent()`, `zoom`, `offset`, limits, position smoothing.                                     |
+| `CollisionShape2D`                                         | Inline shape: rectangle (`size`), circle (`radius`), capsule (`radius`, `height`). Child of a body or area.    |
+| `StaticBody2D`, `RigidBody2D`, `CharacterBody2D`, `Area2D` | Physics, backed by Rapier (§8).                                                                                |
+| `Timer`                                                    | `waitTime`, `oneShot`, `autostart`, `timeout` signal.                                                          |
+
+Planned but not in M1: `AnimatedSprite2D`, `AudioStreamPlayer`, tweens.
+
+Each node has **at most one script**. A script is a TypeScript class that extends the node's type (§6). Composition means children, not multiple components.
+
+Node types are registered in a `NodeRegistry` with a prop schema (name, type, default, hints). The inspector, the MCP `list_node_types` tool, scene serialization and validation all read the registry. Built-in and user/plugin types register the same way.
+
+### Identity and addressing
+
+- Every node has a stable short random `id` (8 chars, base62), assigned at creation and preserved through save/load and rename.
+- Public and agent-facing APIs address nodes by **path**: absolute `/Level/Player/Hitbox` from the scene root, or relative `Hitbox`, `../Enemy`, `%UniqueName` from a node.
+- Files store references by `id`. Everything a human or agent reads (tree dumps, errors, inspector) shows paths.
+
+## 4. Lifecycle
+
+Mirrors Godot exactly.
+
+| Hook                                     | When                                                  | Order                                                                     |
+| ---------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------- |
+| `enterTree()`                            | Node added to an active tree                          | Top-down (parent before children)                                         |
+| `ready()`                                | First time the node and all its children have entered | Bottom-up (children before parent). Once per node unless `requestReady()` |
+| `process(delta)`                         | Every rendered frame                                  | Tree order (pre-order), then by `processPriority`                         |
+| `physicsProcess(delta)`                  | Every fixed physics step                              | Tree order, then by `processPhysicsPriority`                              |
+| `input(event)` / `unhandledInput(event)` | Input events                                          | Reverse tree order; `setInputAsHandled()` stops propagation               |
+| `exitTree()`                             | Node removed from tree                                | Bottom-up                                                                 |
+
+`queueFree()` defers removal to the end of the frame. `free()` is immediate but disallowed while the tree is iterating. A freed node's signal connections are disconnected automatically, in both directions.
+
+**Process mode** per node: `inherit` (default), `pausable`, `whenPaused`, `always`, `disabled`. `tree.paused = true` stops `pausable` nodes.
+
+## 5. Frame loop and time
+
+- Fixed physics rate: 60 Hz by default (`physicsTicksPerSecond`).
+- Accumulator capped at 8 steps per frame to avoid a spiral of death.
+- Per frame, in order:
+  1. Gather input, dispatch `input` / `unhandledInput`.
+  2. For each physics step: `physicsProcess` on all nodes → Rapier world step → body/area signals emitted.
+  3. `process(delta)` on all nodes.
+  4. Flush deferred calls (`callDeferred`), then `queueFree` deletions.
+  5. Propagate global transforms (dirty-flagged).
+  6. Render.
+- No render interpolation in the MVP.
+- `SceneTree.step(n)` advances exactly `n` physics steps and the frames they belong to, with a fixed delta, independent of wall clock. Used by headless runs, tests and the MCP `step` tool.
+- Randomness: `tree.rng` is a seeded PRNG (and `randf()`, `randi()`, `randfRange()` helpers use it). Same seed + same inputs + same `step(n)` gives identical results. `Math.random` in user code is allowed but documented as non-deterministic.
+
+## 6. Scripting contract
+
+A script is a `.ts` file in the project exporting one class that extends a node type. Its file name and class name match. This is the canonical example and the acceptance test for the architecture:
+
+```ts
+import { CharacterBody2D, Area2D, Node2D, Vector2, Input, prop, signal } from "@loom/runtime";
+
+export class Player extends CharacterBody2D {
+  @prop speed = 200;
+  @prop({ min: 0, max: 2000 }) jumpVelocity = 400;
+  @prop gravity = 980;
+
+  died = signal<[cause: string]>();
+
+  ready() {
+    this.$<Area2D>("Hitbox").bodyEntered.connect(this.onHit);
+    this.addToGroup("player");
+  }
+
+  physicsProcess(delta: number) {
+    if (!this.isOnFloor()) this.velocity.y += this.gravity * delta;
+    if (Input.isActionJustPressed("jump") && this.isOnFloor()) this.velocity.y = -this.jumpVelocity;
+    this.velocity.x = Input.getAxis("move_left", "move_right") * this.speed;
+    this.moveAndSlide();
+  }
+
+  onHit = (body: Node2D) => {
+    if (body.isInGroup("enemies")) this.died.emit("enemy");
+  };
+}
+```
+
+`@prop` marks a field as a **prop**: part of the node's configuration rather than its runtime state. Props are saved in scene files, can be overridden per instance, appear in the node type's schema (so the editor shows them and agents can discover and set them), are type-checked against their hints, and survive hot reload. Plain fields are runtime state: not saved, not settable from outside. Built-in values such as `position` and `texture` are props too; "prop" is the one name for this concept in code, scene files (`"props"`), MCP (`set_prop`), the editor and docs.
+
+Rules:
+
+- Props are declared with the TC39 standard decorator `@prop`. Type is inferred from the initializer; hints are optional (`min`, `max`, `step`, `enum`, `resource: "Texture"`, `multiline`). Prop values are serialized in the scene.
+- Signals are fields created with `signal<[...args]>()`. Their names are discovered at registration for the editor and MCP.
+- Lifecycle hooks are plain methods; there's no need to call `super` for them.
+- Methods used as signal targets from the editor are arrow-function fields or regular methods; the editor/MCP connection stores the method name.
+- `this.$<T>(path)` returns the node at a relative path or throws an error naming the path and the closest match. `this.getNodeOrNull<T>(path)` returns `null` instead.
+- Scripts compile in the browser with esbuild-wasm (M3). Before that, scripts are compiled by Vite in the player/editor dev server.
+- Hot reload on script save keeps current prop values.
+
+## 7. Signals and groups
+
+- `signal<Args>()` creates a typed signal. `connect(fn, flags?)`, `disconnect(fn)`, `isConnected(fn)`, `emit(...args)`.
+- Emission is synchronous. The listener list is snapshotted before calling, so connecting or disconnecting during emit is safe.
+- Flags: `oneShot`, `deferred` (call at end of frame).
+- Connections made in the editor or via MCP are serialized as `{ from, signal, to, method }` with node ids. Code connections are not serialized.
+- When either end is freed, its connections are removed.
+- Groups are the broadcast mechanism. `addToGroup`, `removeFromGroup`, `isInGroup`, `tree.getNodesInGroup(name)`, `tree.callGroup(name, method, ...args)`. Groups set in the editor are serialized. There is no global event bus.
+
+## 8. Physics
+
+- Rapier 2D (wasm, `@dimforge/rapier2d-compat`) behind a `PhysicsServer2D` interface, so the backend can be replaced.
+- `StaticBody2D`, `RigidBody2D`, `CharacterBody2D` and `Area2D` own Rapier bodies/colliders; `CollisionShape2D` children define their colliders.
+- `CharacterBody2D.moveAndSlide()` uses Rapier's kinematic character controller and exposes `velocity`, `isOnFloor()`, `isOnWall()`, `isOnCeiling()`, `getSlideCollision(i)`, `floorMaxAngle`, `upDirection`.
+- `Area2D` emits `bodyEntered`, `bodyExited`, `areaEntered`, `areaExited`.
+- `collisionLayer` and `collisionMask` are 16-bit masks (Rapier's interaction groups). Two objects interact only if each one's layer is in the other's mask (Rapier's symmetric rule; Godot checks one direction).
+- Units are pixels. Rapier gets a fixed internal scale (e.g. 1 m = 100 px) hidden inside the server.
+
+## 9. Coordinates and math
+
+- Y-down, pixels, radians in code, degrees in the inspector.
+- `Vector2`, `Rect2`, `Transform2D`, `Color` value types with Godot method names (`length`, `normalized`, `lerp`, `angleTo`, `rotated`, ...).
+- Hot paths avoid allocation: internal code uses in-place variants (`addInPlace`, `copyFrom`) and pooled temporaries. User-facing methods may allocate.
+
+## 10. Scenes and resources
+
+### Scene file (`.scene.json`)
+
+```json
+{
+  "format": "loom.scene",
+  "version": 1,
+  "nodes": [
+    { "id": "a1B2c3D4", "name": "Level", "type": "Node2D" },
+    {
+      "id": "e5F6g7H8",
+      "name": "Player",
+      "type": "CharacterBody2D",
+      "parent": "a1B2c3D4",
+      "script": "res://scripts/Player.ts",
+      "groups": ["player"],
+      "props": { "position": [64, 320], "speed": 240 }
+    },
+    {
+      "id": "k9L0m1N2",
+      "name": "Goblin",
+      "parent": "a1B2c3D4",
+      "instance": "res://scenes/Enemy.scene.json",
+      "overrides": { ".": { "position": [512, 320] }, "Sprite": { "flipH": true } }
+    }
+  ],
+  "connections": [{ "from": "e5F6g7H8", "signal": "died", "to": "a1B2c3D4", "method": "onPlayerDied" }]
+}
+```
+
+- Nodes are listed flat, in tree pre-order. Keys are sorted. Only non-default props are stored. Two-space indentation and a trailing newline give stable, readable git diffs.
+- Values: numbers, strings, booleans, `[x, y]` for vectors, `"#rrggbbaa"` for colors, `"res://..."` for resources.
+- `version` is the format version. Loading an older version runs migrations in order; saving always writes the current version.
+- Instancing: a node with `instance` loads that scene as its subtree. `overrides` is a diff keyed by path relative to the instance root. Instances do not expose editable children in the MVP, and there is no scene inheritance yet.
+
+### Project layout
+
+```
+my-game/
+  loom.project.json   name, main scene, input map, physics settings, display size
+  scenes/  scripts/  assets/
+```
+
+`res://` resolves to the project root. The input map defines named actions (`jump`, `move_left`) bound to keys, mouse buttons or gamepad buttons.
+
+## 11. Commands, editor and MCP
+
+### Command layer (`@loom/commands`)
+
+- Every edit is a `Command` with `do()`, `undo()`, a label, and optional `merge()` (so dragging a gizmo is one undo step).
+- Core commands: `AddNode`, `DeleteNode`, `RenameNode`, `ReparentNode`, `SetProp`, `AttachScript`, `DetachScript`, `ConnectSignal`, `DisconnectSignal`, `AddToGroup`, `RemoveFromGroup`, `InstanceScene`, `Batch`.
+- `CommandStack` emits change events. The editor UI, the browser player, the headless host and the MCP bridge all go through `EditorSession` (the edit API), which resolves paths, builds commands, validates input against the `NodeRegistry`, and returns agent-quality errors. It also owns play/stop/step, input injection, logs and script hot reload. `rpc.ts` exposes it as JSON-RPC methods so any host speaks the same protocol.
+
+### Play mode
+
+Play serializes the edited scene, instantiates a fresh runtime tree from it and runs it. Stop discards the runtime tree. Runtime mutations are never diffed back into the edited scene. For agents, play is manual by default: the game only advances on `step(n)`, so runs are deterministic. `play({ realtime: true })` runs it live in the browser player for a human.
+
+### MCP bridge (`@loom/mcp`)
+
+The browser cannot host an MCP server, so `@loom/mcp` is a Node process: MCP over stdio (Claude Code) or Streamable HTTP to the agent, WebSocket to the host page (player or editor). In Electron, the main process hosts the same module. Started in the browser workflow with `npx loom-mcp` (or `pnpm mcp` in the repo).
+
+When no browser host is connected, the bridge runs a headless runtime in-process (null renderer), so agents can edit and step scenes without a browser; `screenshot` then returns an error that says a host is needed. The bridge forwards calls to the most recently connected browser host, and hands the current scene snapshot over when a host connects or disconnects. It also serves the player page and project files on `http://localhost:7357` (next free port), compiles scripts with esbuild, and watches the project folder so edits made on disk (e.g. by Claude Code) reload live.
+
+Tool surface (path-based, small):
+
+| Tool                                                                                        | Purpose                                                                        |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `get_status`                                                                                | Project, open scene, dirty flag, host (headless or browser), play state        |
+| `get_tree(path?, depth?, source?)`                                                          | Compact indented text tree; `source: "game"` shows the running game            |
+| `get_node(path)`                                                                            | All props, signals, connections, groups                                        |
+| `list_node_types(type?)`                                                                    | All types, or one type's props and signals (script classes too)                |
+| `list_files`, `read_file`, `write_file`, `write_script(path, source)`                       | Project files. Scripts compile and hot-reload; compile errors give line:column |
+| `new_scene(path, rootType, rootName, main?)`, `open_scene(path)`, `save_scene(path?)`       |                                                                                |
+| `add_node(parent, type, name, props?, script?)`                                             |                                                                                |
+| `set_prop(path, prop, value)` or `set_prop(path, props)`                                    | Overrides when the node is inside an instance                                  |
+| `delete_node`, `rename_node`, `reparent_node`                                               |                                                                                |
+| `instance_scene(parent, scene, name, props?)`                                               |                                                                                |
+| `attach_script(path, script)`                                                               | Script's base type must match the node type; `null` detaches                   |
+| `connect_signal(from, signal, to, method)`, `disconnect_signal`                             | Saved with the scene                                                           |
+| `add_to_group`, `remove_from_group`                                                         |                                                                                |
+| `play(scene?, realtime?)`, `stop()`, `step(frames, watch?)`, `send_input(action, pressed?)` | Deterministic when stepped; `watch` returns live state of listed nodes         |
+| `get_logs(since?)`                                                                          | `print` output and errors with node paths                                      |
+| `screenshot(collisions?)`                                                                   | PNG of the browser player                                                      |
+| `undo()`, `redo()`                                                                          |                                                                                |
+
+Example tree output:
+
+```
+/Level (Node2D)
+  Player (CharacterBody2D) script=res://scripts/Player.ts pos=(64,320) groups=[player]
+    Sprite (Sprite2D) texture=res://assets/player.png
+    Hitbox (Area2D)
+      Shape (CollisionShape2D) rect 24x40
+  Goblin (instance res://scenes/Enemy.scene.json) pos=(512,320)
+connections: Player.died -> Level.onPlayerDied
+```
+
+Example error: `No node at "/Level/Plyer". Did you mean "/Level/Player"? Children of /Level: Player, Goblin, Camera.`
+
+## 12. Scope
+
+### MVP deferrals (not built yet, and the design must not block them)
+
+3D, tilemap editor, animation timeline, particle editor, shader editor, audio buses, networking/multiplayer, plugin system, collaborative editing, mobile/touch editor, scene inheritance and editable instance children, render interpolation, script sandboxing, single-file HTML export.
+
+### Seams that keep them possible
+
+- `Node` has no transform and no 2D assumptions. `Node2D`/`CanvasItem` hold the 2D parts, so a `Node3D` branch can be added beside them.
+- The renderer is an interface (`Renderer`, render-object handles per node). Pixi is one implementation; a 3D renderer (e.g. three.js) would be another.
+- Physics is behind `PhysicsServer2D`; a `PhysicsServer3D` can sit next to it.
+- `NodeRegistry` accepts registrations from outside `runtime`, which is what a plugin system will use.
+- Scene files are versioned with migrations, so the format can grow.
+- The MCP tool set is generated from `EditAPI` and the registry where possible, so new node types and commands show up for agents without extra work.
+
+## 13. Deliberate divergences from Godot
+
+- camelCase instead of snake_case (`physicsProcess`, `moveAndSlide`, `bodyEntered`).
+- `this.$<T>("Path")` instead of `$Path`.
+- Signals are typed fields (`died = signal<[string]>()`) instead of `signal died(cause)`.
+- Scene files are JSON with a flat node list instead of `.tscn`.
+- `@prop` instead of `@export`. Names the concept (configuration vs runtime state) and matches `props` in scene files and `set_prop` in MCP.
+- `CollisionShape2D` holds its shape inline (`shape: "rectangle" | "circle" | "capsule"` plus size/radius/height) instead of a separate `Shape2D` resource. Shape resources can come later with resources in general.
+- `ColorRect` is a `Node2D` (not a `Control`) and centered by default. There is no `Control`/anchor layout system yet; `CanvasLayer` + positioned nodes cover HUDs.
+- Collision layers and masks are 16 bits, and the layer/mask test is symmetric (§8).
+- A `CharacterBody2D` uses only its first `CollisionShape2D` for `moveAndSlide`.
+- A script's base class must be exactly the node's type (a `CharacterBody2D` script on a `CharacterBody2D`), so props and methods always exist. Godot allows a less derived base.
+- Play is manually stepped by default for agents (§11).
