@@ -142,14 +142,20 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
     },
     set_prop: (p) => {
       const path = str(p, "path");
+      if (p.source === "game") {
+        const values = p.props !== undefined ? (p.props as Params) : { [str(p, "prop")]: p.value };
+        const set = session.setGameValues(path, values);
+        return { text: `Set in the running game only (no undo, not saved, gone on stop): ${session.resolve(path, "game").getPath()} ${set.join(" ")}` };
+      }
+      const playingNote = session.isPlaying ? ` (Edited the scene; the running game isn't affected. Use source "game" to change it live.)` : "";
       if (p.props !== undefined) {
         session.setProps(path, p.props as Params);
-        return { text: `Set ${Object.keys(p.props as Params).join(", ")} on ${session.resolve(path).getPath()}.` };
+        return { text: `Set ${Object.keys(p.props as Params).join(", ")} on ${session.resolve(path).getPath()}.${playingNote}` };
       }
       session.setProp(path, str(p, "prop"), p.value);
       const node = session.resolve(path);
       const def = session.registry.getPropDef(node, str(p, "prop"));
-      return { text: `${node.getPath()}.${def.name} = ${JSON.stringify(session.getNodeInfo(path).props && (session.getNodeInfo(path).props as Params)[def.name])}` };
+      return { text: `${node.getPath()}.${def.name} = ${JSON.stringify(session.getNodeInfo(path).props && (session.getNodeInfo(path).props as Params)[def.name])}${playingNote}` };
     },
     delete_node: (p) => {
       const path = session.resolve(str(p, "path")).getPath();
@@ -218,13 +224,22 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       const tree = session.step(frames);
       const lines = [`Advanced ${frames} frame(s): now frame ${tree.physicsFrames}, t=${tree.time.toFixed(2)}s.`];
       const watch = (p.watch as string[] | undefined) ?? [];
+      const r = (v: unknown) => JSON.stringify(v, (_k, x) => (typeof x === "number" ? Math.round(x * 100) / 100 : x));
       for (const w of watch) {
         try {
+          // "Hud/Score.text": one value. A node path: a summary of its state.
+          const last = w.split("/").pop() ?? "";
+          if (last.includes(".") && last !== "." && last !== "..") {
+            lines.push(`${w} = ${r(session.readGameValue(w))}`);
+            continue;
+          }
           const info = session.getNodeInfo(w, "game");
           const props = info.props as Params;
-          const r = (v: unknown) => JSON.stringify(v, (_k, x) => (typeof x === "number" ? Math.round(x * 100) / 100 : x));
-          const bits = [`pos=${r(props.position ?? null)}`];
+          const bits: string[] = [];
+          if (props.position !== undefined) bits.push(`pos=${r(props.position)}`);
           if (props.velocity) bits.push(`velocity=${r(props.velocity)}`);
+          if (props.text !== undefined) bits.push(`text=${r(props.text)}`);
+          if (props.visible === false) bits.push("visible=false");
           if (info.live) bits.push(Object.entries(info.live as Params).map(([k, v]) => `${k}=${r(v)}`).join(" "));
           lines.push(`${info.path}: ${bits.join(" ")}`);
         } catch (e) {

@@ -285,6 +285,23 @@ export class EditorSession {
    * "Player" (relative to the scene root) or "." (the root).
    */
   resolve(path: string, source: Source = "scene"): Node {
+    if (source === "game") {
+      try {
+        return this.resolveIn(path, source);
+      } catch (e) {
+        const tree = this.treeFor(source);
+        const root = tree.currentScene;
+        const p = path.trim();
+        const abs = root && !p.startsWith("/") ? `${root.getPath()}/${p}` : p;
+        const frame = tree.freedLog.get(abs);
+        if (frame !== undefined) throw new LoomError(`${abs} was freed (queueFree) at frame ${frame}; it no longer exists in the running game.`);
+        throw e;
+      }
+    }
+    return this.resolveIn(path, source);
+  }
+
+  private resolveIn(path: string, source: Source): Node {
     const tree = this.treeFor(source);
     const root = tree.currentScene;
     if (!root) throw new LoomError("No scene is open. Use open_scene or new_scene first.");
@@ -357,6 +374,10 @@ export class EditorSession {
       if ("linearVelocity" in node) {
         const v = (node as unknown as { linearVelocity: Vector2 }).linearVelocity;
         live.linearVelocity = [round(v.x), round(v.y)];
+      }
+      if (typeof n.getFloorCollider === "function" && live.isOnFloor) {
+        const f = (n.getFloorCollider as () => Node | null).call(node);
+        if (f) live.floor = f.getPath();
       }
       if (Object.keys(live).length) result.live = live;
     }
@@ -497,6 +518,59 @@ export class EditorSession {
       return new SetPropCommand(node.id, prop, encodeCurrent(this, node, prop), json);
     });
     this.execute(new BatchCommand(`Set ${Object.keys(props).join(", ")}`, cmds));
+  }
+
+  /**
+   * Changes the running game directly (no undo, not saved; gone on stop). Accepts props and script
+   * fields (numbers, strings, booleans, [x, y] for vectors). For setting up test situations.
+   */
+  setGameValues(path: string, values: Record<string, unknown>): string[] {
+    if (!this.game) throw new LoomError(`The game isn't running. Call play first, or leave out source "game" to edit the scene.`);
+    const node = this.resolve(path, "game");
+    const target = node as unknown as Record<string, unknown>;
+    const out: string[] = [];
+    for (const [key, value] of Object.entries(values)) {
+      const def = this.registry.infoForNode(node).props.find((d) => d.name === key);
+      if (def) {
+        target[key] = decodePropValue(def, value, `${node.getPath()}.${key}`);
+      } else if (key === "globalPosition" && node instanceof Node2D && Array.isArray(value)) {
+        node.globalPosition = new Vector2(Number(value[0]), Number(value[1]));
+      } else if (key in target && typeof target[key] !== "function" && !key.startsWith("_")) {
+        const cur = target[key];
+        if (cur instanceof Vector2 && Array.isArray(value)) target[key] = new Vector2(Number(value[0]), Number(value[1]));
+        else if (cur === null || ["number", "string", "boolean"].includes(typeof cur)) target[key] = value;
+        else throw new LoomError(`${node.getPath()}.${key} holds a ${cur?.constructor?.name ?? typeof cur}; only numbers, strings, booleans and vectors can be set from outside.`);
+      } else if ("linearVelocity" in node && key === "linearVelocity" && Array.isArray(value)) {
+        (node as unknown as { linearVelocity: Vector2 }).linearVelocity = new Vector2(Number(value[0]), Number(value[1]));
+      } else {
+        const names = [...this.registry.infoForNode(node).props.map((d) => d.name), ...Object.keys(target).filter((k) => !k.startsWith("_") && typeof target[k] !== "function")];
+        throw new LoomError(`${node.getPath()} has no prop or field "${key}".${didYouMean(key, names)}`);
+      }
+      out.push(`${key}=${JSON.stringify(value)}`);
+    }
+    return out;
+  }
+
+  /** Reads "Path.member" from the running game (props, script fields, getters, zero-argument is/get/has methods). */
+  readGameValue(spec: string): unknown {
+    const dot = spec.lastIndexOf(".");
+    const path = spec.slice(0, dot);
+    const key = spec.slice(dot + 1);
+    const node = this.resolve(path, "game");
+    const n = node as unknown as Record<string, unknown>;
+    if (!(key in n)) {
+      const names = Object.keys(n).concat(this.registry.infoForNode(node).props.map((d) => d.name)).filter((k) => !k.startsWith("_"));
+      throw new LoomError(`${node.getPath()} has no "${key}".${didYouMean(key, names)}`);
+    }
+    let v = n[key];
+    if (typeof v === "function") {
+      if ((v as (...a: unknown[]) => unknown).length > 0 || !/^(is|get|has)[A-Z]/.test(key)) throw new LoomError(`${node.getPath()}.${key} is a method; watch only reads values and is*/get*/has* methods without arguments.`);
+      v = (v as () => unknown).call(node);
+    }
+    if (v instanceof Node) return v.getPath();
+    if (v instanceof Vector2) return [round(v.x), round(v.y)];
+    if (v && typeof v === "object" && "toHtml" in v) return (v as { toHtml(): string }).toHtml();
+    return v;
   }
 
   deleteNode(path: string): void {

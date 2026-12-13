@@ -187,6 +187,30 @@ describe("play mode", () => {
     expect(live.position.x - x0).toBeCloseTo(200, 0);
   });
 
+  test("set values in the running game, watch members, freed nodes", async () => {
+    await call("new_scene", { rootType: "Node2D", name: "Level" });
+    await call("load_script", { path: "res://scripts/Player.ts", code: compile(PLAYER) });
+    await call("add_node", { parent: ".", type: "StaticBody2D", name: "Floor", props: { position: [0, 400] } });
+    await call("add_node", { parent: "Floor", type: "CollisionShape2D", props: { size: [2000, 40] } });
+    await call("add_node", { parent: ".", type: "CharacterBody2D", name: "Player", script: "res://scripts/Player.ts", props: { position: [0, 300] } });
+    await call("add_node", { parent: "Player", type: "CollisionShape2D", props: { size: [24, 40] } });
+    await call("add_node", { parent: ".", type: "Label", name: "Score", props: { text: "0" } });
+    await call("play");
+    expect(await call("set_prop", { path: "Player", prop: "speed", value: 999 })).toMatch(/running game isn't affected/);
+    expect(await call("set_prop", { path: "Player", props: { globalPosition: [500, 300], coins: 7 }, source: "game" })).toMatch(/running game only/);
+    expect(await fail("set_prop", { path: "Player", prop: "coinz", value: 1, source: "game" })).toMatch(/Did you mean "coins"/);
+    const out = await call("step", { frames: 60, watch: ["Player", "Player.coins", "Score.text", "Player.isOnFloor"] });
+    expect(out).toMatch(/\/Level\/Player: pos=\[500,359.5\].*floor="\/Level\/Floor"/);
+    expect(out).toContain("Player.coins = 7");
+    expect(out).toContain('Score.text = "0"');
+    expect(out).toContain("Player.isOnFloor = true");
+    session.gameTree!.currentScene!.getNode("Score").queueFree();
+    await call("step", { frames: 1 });
+    expect(await call("step", { frames: 0, watch: ["Score"] })).toMatch(/\/Level\/Score was freed \(queueFree\) at frame 6\d/);
+    await call("stop");
+    expect((session.resolve("Player") as Loom.Node2D).position.toArray()).toEqual([0, 300]);
+  });
+
   test("script runtime errors show up in step output with node path", async () => {
     await call("new_scene", { rootType: "Node2D", name: "Level" });
     await call("load_script", {

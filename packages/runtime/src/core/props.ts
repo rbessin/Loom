@@ -89,12 +89,14 @@ export function getPropDecls(ctor: abstract new (...args: never[]) => unknown): 
   for (const c of chain) {
     const md = (c as unknown as Record<symbol, Record<string, unknown> | undefined>)[Symbol.metadata!];
     if (!md || !Object.hasOwn(md, PROPS_KEY)) continue;
+    // Built-in types carry their name in a static typeName (class names get minified in bundles).
+    const ownerName = Object.hasOwn(c, "typeName") ? String((c as unknown as { typeName: string }).typeName) : c.name;
     for (const decl of md[PROPS_KEY] as PropDecl[]) {
       const existing = seen.get(decl.name);
-      if (existing !== undefined) out[existing] = { decl, owner: c.name };
+      if (existing !== undefined) out[existing] = { decl, owner: ownerName };
       else {
         seen.set(decl.name, out.length);
-        out.push({ decl, owner: c.name });
+        out.push({ decl, owner: ownerName });
       }
     }
   }

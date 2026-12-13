@@ -59,6 +59,8 @@ export class SceneTree {
   private accumulator = 0;
   private deferred: (() => void)[] = [];
   private freeQueue: Node[] = [];
+  /** Paths of nodes removed with queueFree, and the physics frame it happened (for agent-facing errors). */
+  readonly freedLog = new Map<string, number>();
   private groups = new Map<string, Set<Node>>();
   private byId = new Map<string, Node>();
   private listeners = new Set<(e: TreeChangeEvent) => void>();
@@ -335,6 +337,7 @@ export class SceneTree {
       this.freeQueue = [];
       for (const n of frees) {
         if (n === this._currentScene) this._currentScene = null;
+        if (!n._freed && n.isInsideTree()) this.freedLog.set(n.getPath(), this.physicsFrames);
         n.free();
       }
     }

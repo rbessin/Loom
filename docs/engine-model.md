@@ -233,25 +233,25 @@ When no browser host is connected, the bridge runs a headless runtime in-process
 
 Tool surface (path-based, small):
 
-| Tool                                                                                        | Purpose                                                                        |
-| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `get_status`                                                                                | Project, open scene, dirty flag, host (headless or browser), play state        |
-| `get_tree(path?, depth?, source?)`                                                          | Compact indented text tree; `source: "game"` shows the running game            |
-| `get_node(path)`                                                                            | All props, signals, connections, groups                                        |
-| `list_node_types(type?)`                                                                    | All types, or one type's props and signals (script classes too)                |
-| `list_files`, `read_file`, `write_file`, `write_script(path, source)`                       | Project files. Scripts compile and hot-reload; compile errors give line:column |
-| `new_scene(path, rootType, rootName, main?)`, `open_scene(path)`, `save_scene(path?)`       |                                                                                |
-| `add_node(parent, type, name, props?, script?)`                                             |                                                                                |
-| `set_prop(path, prop, value)` or `set_prop(path, props)`                                    | Overrides when the node is inside an instance                                  |
-| `delete_node`, `rename_node`, `reparent_node`                                               |                                                                                |
-| `instance_scene(parent, scene, name, props?)`                                               |                                                                                |
-| `attach_script(path, script)`                                                               | Script's base type must match the node type; `null` detaches                   |
-| `connect_signal(from, signal, to, method)`, `disconnect_signal`                             | Saved with the scene                                                           |
-| `add_to_group`, `remove_from_group`                                                         |                                                                                |
-| `play(scene?, realtime?)`, `stop()`, `step(frames, watch?)`, `send_input(action, pressed?)` | Deterministic when stepped; `watch` returns live state of listed nodes         |
-| `get_logs(since?)`                                                                          | `print` output and errors with node paths                                      |
-| `screenshot(collisions?)`                                                                   | PNG of the browser player                                                      |
-| `undo()`, `redo()`                                                                          |                                                                                |
+| Tool                                                                                        | Purpose                                                                                            |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `get_status`                                                                                | Project, open scene, dirty flag, host (headless or browser), play state                            |
+| `get_tree(path?, depth?, source?)`                                                          | Compact indented text tree; `source: "game"` shows the running game                                |
+| `get_node(path)`                                                                            | All props, signals, connections, groups                                                            |
+| `list_node_types(type?)`                                                                    | All types, or one type's props and signals (script classes too)                                    |
+| `list_files`, `read_file`, `write_file`, `write_script(path, source)`                       | Project files. Scripts compile and hot-reload; compile errors give line:column                     |
+| `new_scene(path, rootType, rootName, main?)`, `open_scene(path)`, `save_scene(path?)`       |                                                                                                    |
+| `add_node(parent, type, name, props?, script?)`                                             |                                                                                                    |
+| `set_prop(path, prop, value)` or `set_prop(path, props)`                                    | Overrides when the node is inside an instance; `source: "game"` changes the running game (no undo) |
+| `delete_node`, `rename_node`, `reparent_node`                                               |                                                                                                    |
+| `instance_scene(parent, scene, name, props?)`                                               |                                                                                                    |
+| `attach_script(path, script)`                                                               | Script's base type must match the node type; `null` detaches                                       |
+| `connect_signal(from, signal, to, method)`, `disconnect_signal`                             | Saved with the scene                                                                               |
+| `add_to_group`, `remove_from_group`                                                         |                                                                                                    |
+| `play(scene?, realtime?)`, `stop()`, `step(frames, watch?)`, `send_input(action, pressed?)` | Deterministic when stepped; `watch` takes node paths or `Path.member`                              |
+| `get_logs(since?)`                                                                          | `print` output and errors with node paths                                                          |
+| `screenshot(collisions?)`                                                                   | PNG of the browser player                                                                          |
+| `undo()`, `redo()`                                                                          |                                                                                                    |
 
 Example tree output:
 

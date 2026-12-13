@@ -17,6 +17,7 @@ Key facts:
 - Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
+- Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").
 - The game only advances when you call step (play defaults to manual stepping), so runs are deterministic.
 - Input actions come from loom.project.json: move_left, move_right, move_up, move_down, jump, ui_accept, ...
 
@@ -137,9 +138,9 @@ export function createMcpServer(bridge: Bridge): McpServer {
   );
   tool(
     "set_prop",
-    "Sets one prop (prop + value) or several at once (props). On nodes inside an instance this stores an override.",
-    { path: pathArg, prop: z.string().optional(), value: z.any().optional(), props: z.record(z.any()).optional() },
-    (a) => call("set_prop", strip(a), true),
+    'Sets one prop (prop + value) or several at once (props). On nodes inside an instance this stores an override. With source "game" it changes the running game instead (no undo, not saved): props, script fields like coins, globalPosition or linearVelocity. Use that to set up test situations (e.g. put the player above an enemy) without editing the scene.',
+    { path: pathArg, prop: z.string().optional(), value: z.any().optional(), props: z.record(z.any()).optional(), source: sourceArg },
+    (a) => call("set_prop", strip(a), a.source !== "game"),
   );
   tool("delete_node", "Deletes a node and its children (and connections involving them).", { path: pathArg }, (a) => call("delete_node", a, true));
   tool("rename_node", "Renames a node.", { path: pathArg, name: z.string() }, (a) => call("rename_node", a, true));
@@ -187,7 +188,10 @@ export function createMcpServer(bridge: Bridge): McpServer {
   tool(
     "step",
     "Advances the running game by N physics frames (60 per second). Returns new log lines (prints, errors) and the state of any watched nodes.",
-    { frames: z.number().int().min(0).max(36000).default(1), watch: z.array(z.string()).optional().describe("Node paths to report after stepping") },
+    { frames: z.number().int().min(0).max(36000).default(1), watch: z
+        .array(z.string())
+        .optional()
+        .describe('Reported after stepping. A node path ("Player") gives position, velocity, floor, text...; "Path.member" gives one value ("Hud/Score.text", "Player.coins", "Player.isOnFloor").') },
     (a) => call("step", strip(a)),
   );
   tool(
