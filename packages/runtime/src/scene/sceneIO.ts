@@ -301,3 +301,33 @@ export function replaceNode(oldNode: Node, newNode: Node, registry: NodeRegistry
   oldNode.free();
   return newNode;
 }
+
+/**
+ * Hot-swaps the script class of a live (running) node in place, keeping its runtime state.
+ * Methods come from the new class right away. Props still at the old class default take the new default.
+ * Fields the new class added are initialized. Arrow-function fields (e.g. signal handlers) keep their old
+ * code until the next play, since they are bound to the old instance.
+ */
+export function hotSwapLiveNode(node: Node, oldFresh: Node, newFresh: Node, registry: NodeRegistry): void {
+  const target = node as unknown as Record<string, unknown>;
+  const oldVals = oldFresh as unknown as Record<string, unknown>;
+  const newVals = newFresh as unknown as Record<string, unknown>;
+  const defs = registry.infoForNode(newFresh).props;
+  for (const def of defs) {
+    const k = def.name;
+    if (!(k in target)) {
+      target[k] = clonePropValue(newVals[k]);
+      continue;
+    }
+    if (!(k in oldVals)) continue;
+    try {
+      if (propValuesEqual(def, target[k], oldVals[k]) && !propValuesEqual(def, oldVals[k], newVals[k])) target[k] = clonePropValue(newVals[k]);
+    } catch {
+      // Prop type changed in an incompatible way; keep the live value.
+    }
+  }
+  for (const k of Object.keys(newVals)) {
+    if (!(k in target)) target[k] = newVals[k];
+  }
+  Object.setPrototypeOf(node, Object.getPrototypeOf(newFresh));
+}

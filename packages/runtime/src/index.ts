@@ -67,6 +67,7 @@ export {
   diffProps,
   copyProps,
   replaceNode,
+  hotSwapLiveNode,
   type SceneContext,
   type InstantiateResult,
 } from "./scene/sceneIO";

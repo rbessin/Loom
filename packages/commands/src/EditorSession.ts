@@ -19,6 +19,7 @@ import {
   normalizeProjectConfig,
   registerBuiltins,
   replaceNode,
+  hotSwapLiveNode,
   SCENE_FORMAT,
   SCENE_VERSION,
   SceneTree,
@@ -189,8 +190,14 @@ export class EditorSession {
   // ------------------------------------------------------------------ scripts
 
   /** Loads compiled script code and hot-swaps nodes in the edited scene that use it. */
-  loadScript(path: string, compiledCjs: string): { className: string; base: string; replaced: number } {
+  loadScript(path: string, compiledCjs: string): { className: string; base: string; replaced: number; live: number } {
     try {
+      let oldCtor: (new () => Node) | null = null;
+      try {
+        oldCtor = this.registry.getScript(path) as unknown as new () => Node;
+      } catch {
+        // First load of this script.
+      }
       const { ctor, exports } = loadScriptModule(this.registry, path, compiledCjs, { ...this.scriptModules, ...this.options.modules });
       this.scriptModules[path] = exports;
       this.scriptErrors.delete(path);
@@ -206,8 +213,25 @@ export class EditorSession {
         }
         if (replaced) this.editTree.emitChange({ type: "reset" });
       }
+      // The running game keeps its state: swap the class of live nodes in place.
+      let live = 0;
+      if (this.game && oldCtor) {
+        const liveTargets: Node[] = [];
+        const root = this.game.tree.currentScene;
+        if (root) walk(root, (n) => {
+          if (n._scriptPath === path) liveTargets.push(n);
+        });
+        if (liveTargets.length) {
+          const oldFresh = new oldCtor();
+          const newFresh = this.registry.createScripted(path);
+          for (const n of liveTargets) hotSwapLiveNode(n, oldFresh, newFresh, this.registry);
+          oldFresh.free();
+          newFresh.free();
+          live = liveTargets.length;
+        }
+      }
       const info = this.registry.infoForClass(ctor);
-      return { className: info.name, base: info.base ?? "Node", replaced };
+      return { className: info.name, base: info.base ?? "Node", replaced, live };
     } catch (e) {
       this.scriptErrors.set(path, (e as Error).message);
       throw e;

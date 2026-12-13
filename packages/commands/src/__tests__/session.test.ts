@@ -157,6 +157,29 @@ describe("play mode", () => {
     expect((session.resolve("Player") as Loom.Node2D).position.toArray()).toEqual([0, 300]);
   });
 
+  test("hot reload while playing swaps code in place and keeps runtime state", async () => {
+    await call("new_scene", { rootType: "Node2D", name: "Level" });
+    await call("load_script", { path: "res://scripts/Player.ts", code: compile(PLAYER) });
+    await call("add_node", { parent: ".", type: "StaticBody2D", name: "Floor", props: { position: [0, 400] } });
+    await call("add_node", { parent: "Floor", type: "CollisionShape2D", props: { size: [2000, 40] } });
+    await call("add_node", { parent: ".", type: "CharacterBody2D", name: "Player", script: "res://scripts/Player.ts", props: { position: [0, 300], jumpVelocity: 450 } });
+    await call("add_node", { parent: "Player", type: "CollisionShape2D", props: { size: [24, 40] } });
+    await call("play");
+    await call("send_input", { action: "move_right" });
+    await call("step", { frames: 30 });
+    const live = session.gameTree!.currentScene!.getNode("Player") as Loom.CharacterBody2D & { speed: number; coins: number };
+    live.coins = 3;
+    const x0 = live.position.x;
+    const r = await call("load_script", { path: "res://scripts/Player.ts", code: compile(PLAYER.replace("speed = 200", "speed = 400").replace("coins = 0;", "coins = 0;\n  lives = 3;")) });
+    expect(r).toMatch(/Updated 1 node\(s\) in the running game/);
+    expect(session.gameTree!.currentScene!.getNode("Player")).toBe(live);
+    expect(live.speed).toBe(400);
+    expect(live.coins).toBe(3);
+    expect((live as unknown as { lives: number }).lives).toBe(3);
+    await call("step", { frames: 30 });
+    expect(live.position.x - x0).toBeCloseTo(200, 0);
+  });
+
   test("script runtime errors show up in step output with node path", async () => {
     await call("new_scene", { rootType: "Node2D", name: "Level" });
     await call("load_script", {
