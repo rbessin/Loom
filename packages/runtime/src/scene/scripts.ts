@@ -1,3 +1,4 @@
+import { registerScriptSourceMap } from "../core/scriptErrors";
 import { LoomError } from "../core/errors";
 import { Node } from "../core/Node";
 import type { NodeClass, NodeRegistry } from "../core/NodeRegistry";
@@ -30,6 +31,7 @@ export function loadScriptModule(
     }
     throw new LoomError(`${resPath} imports "${spec}", which isn't available to scripts. Scripts can import: ${Object.keys(modules).join(", ")}.`);
   };
+  registerScriptSourceMap(resPath, compiledCjs);
   try {
     new Function("require", "module", "exports", `${compiledCjs}\n//# sourceURL=${resPath}`)(require, module, module.exports);
   } catch (e) {

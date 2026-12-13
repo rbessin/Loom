@@ -1,3 +1,4 @@
+import { describeScriptError } from "./scriptErrors";
 import { RandomNumberGenerator } from "../math/RandomNumberGenerator";
 import { Vector2 } from "../math/Vector2";
 import { InputState, _setActiveInput } from "../input/Input";
@@ -236,7 +237,7 @@ export class SceneTree {
     currentTree = this;
     _setActiveInput(this.input);
     signalContext.defer = (fn) => this.deferred.push(fn);
-    signalContext.reportError = (e, where) => this.logger.error(formatValue(e), where);
+    signalContext.reportError = (e, where) => this.logger.error(describeScriptError(e, signalContext.currentNode, this), where);
   }
   private leave(): void {
     currentTree = this.prevTree;
@@ -357,7 +358,7 @@ export class SceneTree {
       fn();
     } catch (e) {
       const script = node.scriptPath ? ` [${node.scriptPath}]` : "";
-      this.logger.error(`${formatValue(e)}`, `${node.getPath()}.${method}${script}`);
+      this.logger.error(describeScriptError(e, node, this), `${node.getPath()}.${method}${script}`);
     } finally {
       signalContext.currentNode = prevNode;
       currentTree = prevTree;

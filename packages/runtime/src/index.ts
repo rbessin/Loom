@@ -75,3 +75,4 @@ export { loadScriptModule } from "./scene/scripts";
 
 export * from "./project/ProjectConfig";
 export { registerBuiltins, defaultRegistry } from "./builtins";
+export { describeScriptError, mapScriptPosition, registerScriptSourceMap, scriptLocation } from "./core/scriptErrors";

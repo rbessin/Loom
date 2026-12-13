@@ -4,8 +4,15 @@ import * as Loom from "@loom/runtime";
 import { RapierPhysicsServer2D, type SceneFile } from "@loom/runtime";
 import { EditorSession, createRpcHandler } from "../index";
 
-const compile = (src: string) =>
-  transformSync(src, { loader: "ts", format: "cjs", target: "es2022", tsconfigRaw: { compilerOptions: { useDefineForClassFields: true } } }).code;
+const compile = (src: string, sourcefile = "script.ts") =>
+  transformSync(src, {
+    loader: "ts",
+    format: "cjs",
+    target: "es2022",
+    sourcefile,
+    sourcemap: "inline",
+    tsconfigRaw: { compilerOptions: { useDefineForClassFields: true } },
+  }).code;
 
 const PLAYER = `
 import { CharacterBody2D, Input, prop, signal } from "@loom/runtime";
@@ -184,11 +191,25 @@ describe("play mode", () => {
     await call("new_scene", { rootType: "Node2D", name: "Level" });
     await call("load_script", {
       path: "res://scripts/Bad.ts",
-      code: compile(`import { Node2D } from "@loom/runtime"; export class Bad extends Node2D { process() { (this as any).nope(); } }`),
+      code: compile(
+        [
+          `import { Node2D, prop } from "@loom/runtime";`,
+          `export class Bad extends Node2D {`,
+          `  @prop speed = 1;`,
+          `  process() {`,
+          `    const tree = this.getTree() as any;`,
+          `    tree.getNodesInGrop("enemies");`,
+          `  }`,
+          `}`,
+        ].join("\n"),
+        "res://scripts/Bad.ts",
+      ),
     });
     await call("add_node", { parent: ".", type: "Node2D", name: "B", script: "res://scripts/Bad.ts" });
     await call("play");
     const out = await call("step", { frames: 10 });
-    expect(out).toMatch(/\[error\] f\d+ \/Level\/B.process \[res:\/\/scripts\/Bad.ts\]: this.nope is not a function \(x10\)/);
+    expect(out).toMatch(
+      /\[error\] f\d+ \/Level\/B.process \[res:\/\/scripts\/Bad.ts\]: tree.getNodesInGrop is not a function. Did you mean "getNodesInGroup"\? \(at res:\/\/scripts\/Bad.ts:6:10\) \(x10\)/,
+    );
   });
 });
