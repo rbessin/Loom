@@ -35,6 +35,23 @@ export interface PixiRendererOptions {
   pixelArt?: boolean;
   /** Called when a texture fails to load (so it can be logged). */
   onError?: (message: string) => void;
+  /** Start with a transparent background (see setBackgroundAlpha). */
+  transparent?: boolean;
+}
+
+/** An editor camera: world point (x, y) appears at the top-left of the canvas, scaled by zoom. */
+export interface EditorView {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+/** A node's drawn content in its own local space (before its global transform). */
+export interface LocalBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 interface Entry {
@@ -60,6 +77,15 @@ export class PixiRenderer implements Renderer {
   private textures = new Map<string, Texture>();
   private loading = new Set<string>();
   private lastTree: SceneTree | null = null;
+  /**
+   * When set, the world is drawn through this editor camera instead of the scene's Camera2D, and
+   * CanvasLayers are drawn at the game viewport's place in the world (so HUDs can be edited).
+   * Only applies to trees for which `useEditorView(tree)` returns true.
+   */
+  editorView: EditorView | null = null;
+  useEditorView: (tree: SceneTree) => boolean = () => true;
+  /** Fill opacity of debug collision shapes (the editor uses a fainter fill so the art shows through). */
+  shapeFillAlpha = 0.25;
 
   private constructor(
     app: Application,
@@ -79,6 +105,7 @@ export class PixiRenderer implements Renderer {
       width: options.width,
       height: options.height,
       background: options.background,
+      backgroundAlpha: options.transparent ? 0 : 1,
       antialias: !options.pixelArt,
       autoStart: false,
       preference: "webgl",
@@ -93,6 +120,11 @@ export class PixiRenderer implements Renderer {
 
   setBackground(color: string): void {
     this.app.renderer.background.color = color;
+  }
+
+  /** 0 makes the canvas transparent where nothing is drawn (the editor draws its grid underneath). */
+  setBackgroundAlpha(alpha: number): void {
+    this.app.renderer.background.alpha = alpha;
   }
 
   resize(width: number, height: number): void {
@@ -151,6 +183,21 @@ export class PixiRenderer implements Renderer {
   }
 
   private applyCamera(tree: SceneTree): void {
+    const view = this.editorView && this.useEditorView(tree) ? this.editorView : null;
+    for (const c of this.layers.values()) {
+      if (view) {
+        c.scale.set(view.zoom, view.zoom);
+        c.position.set(-view.x * view.zoom, -view.y * view.zoom);
+      } else {
+        c.scale.set(1, 1);
+        c.position.set(0, 0);
+      }
+    }
+    if (view) {
+      this.world.scale.set(view.zoom, view.zoom);
+      this.world.position.set(-view.x * view.zoom, -view.y * view.zoom);
+      return;
+    }
     const cam = Camera2D.getCurrent(tree);
     const w = this.app.renderer.width;
     const h = this.app.renderer.height;
@@ -162,6 +209,23 @@ export class PixiRenderer implements Renderer {
     const c = cam.getScreenCenterPosition();
     this.world.scale.set(cam.zoom.x, cam.zoom.y);
     this.world.position.set(w / 2 - c.x * cam.zoom.x, h / 2 - c.y * cam.zoom.y);
+  }
+
+  /** Bounds of what was last drawn for `node`, in the node's local space; null if nothing is drawn. */
+  localBoundsOf(node: Node): LocalBounds | null {
+    const e = this.entries.get(node);
+    if (!e?.child || !e.child.visible) return null;
+    const b = e.child.getLocalBounds();
+    const m = e.child.localTransform;
+    // The child may be offset/flipped inside the entry root (sprites); map its corners.
+    const xs = [b.minX, b.maxX].flatMap((x) => [b.minY, b.maxY].map((y) => m.a * x + m.c * y + m.tx));
+    const ys = [b.minX, b.maxX].flatMap((x) => [b.minY, b.maxY].map((y) => m.b * x + m.d * y + m.ty));
+    const x = Math.min(...xs);
+    const y = Math.min(...ys);
+    const width = Math.max(...xs) - x;
+    const height = Math.max(...ys) - y;
+    if (!Number.isFinite(width) || width <= 0 || height <= 0) return null;
+    return { x, y, width, height };
   }
 
   private updateContent(n: CanvasItem, e: Entry): void {
@@ -233,7 +297,7 @@ export class PixiRenderer implements Renderer {
       return;
     }
     if (n instanceof CollisionShape2D) {
-      const key = `${n.shape}|${n.size.x}|${n.size.y}|${n.radius}|${n.height}|${n.disabled}`;
+      const key = `${n.shape}|${n.size.x}|${n.size.y}|${n.radius}|${n.height}|${n.disabled}|${this.shapeFillAlpha}`;
       if (key !== e.key) {
         e.child?.destroy();
         const g = new Graphics();
@@ -241,7 +305,7 @@ export class PixiRenderer implements Renderer {
         if (n.shape === "rectangle") g.rect(-n.size.x / 2, -n.size.y / 2, n.size.x, n.size.y);
         else if (n.shape === "circle") g.circle(0, 0, n.radius);
         else g.roundRect(-n.radius, -n.height / 2, n.radius * 2, n.height, n.radius);
-        g.fill({ color, alpha: 0.25 }).stroke({ color, width: 1, alpha: 0.9 });
+        g.fill({ color, alpha: this.shapeFillAlpha }).stroke({ color, width: 1, alpha: 0.9 });
         e.root.addChild(g);
         e.child = g;
         e.key = key;
@@ -279,14 +343,30 @@ export class PixiRenderer implements Renderer {
     this.loading.delete(resPath);
   }
 
-  async screenshot(): Promise<string> {
-    if (this.lastTree) this.render(this.lastTree);
-    const dataUrl = await this.app.renderer.extract.base64({
-      target: this.app.stage,
-      frame: new Rectangle(0, 0, this.app.renderer.width, this.app.renderer.height),
-      clearColor: this.app.renderer.background.color.toHex(),
-    });
-    return dataUrl.replace(/^data:image\/png;base64,/, "");
+  /**
+   * PNG of the scene as the game camera sees it. With `size`, renders at that size (the editor's
+   * canvas may be sized to its panel) without the editor camera, then restores the canvas.
+   */
+  async screenshot(size?: { width: number; height: number }): Promise<string> {
+    const prevView = this.editorView;
+    const prevW = this.app.renderer.width;
+    const prevH = this.app.renderer.height;
+    const resize = size && (size.width !== prevW || size.height !== prevH);
+    this.editorView = null;
+    if (resize) this.app.renderer.resize(size.width, size.height);
+    try {
+      if (this.lastTree) this.render(this.lastTree);
+      const dataUrl = await this.app.renderer.extract.base64({
+        target: this.app.stage,
+        frame: new Rectangle(0, 0, this.app.renderer.width, this.app.renderer.height),
+        clearColor: this.app.renderer.background.color.toHex(),
+      });
+      return dataUrl.replace(/^data:image\/png;base64,/, "");
+    } finally {
+      this.editorView = prevView;
+      if (resize) this.app.renderer.resize(prevW, prevH);
+      if (this.lastTree) this.render(this.lastTree);
+    }
   }
 
   private clear(): void {

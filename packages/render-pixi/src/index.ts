@@ -1,1 +1,1 @@
-export { PixiRenderer, type PixiRendererOptions } from "./PixiRenderer";
+export { PixiRenderer, type PixiRendererOptions, type EditorView, type LocalBounds } from "./PixiRenderer";
