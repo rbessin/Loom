@@ -61,12 +61,34 @@ function applyProject(): void {
 // ------------------------------------------------------------ bridge connection
 let socket: WebSocket | null = null;
 let superseded = false;
+let everConnected = false;
+/** After the bridge restarts it may serve a newer player build, so reload the page instead of reconnecting with stale code. */
+async function reloadWhenBridgeIsBack(): Promise<void> {
+  statusEl.textContent = "Bridge disconnected. Reloading when it's back…";
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 1000));
+    try {
+      const r = await fetch("/__loom", { cache: "no-store" });
+      if (r.ok) {
+        location.reload();
+        return;
+      }
+    } catch {
+      // Still down.
+    }
+  }
+}
 function connect(): void {
   socket = new WebSocket(wsUrl);
-  socket.onopen = () => dot.classList.add("on");
+  socket.onopen = () => {
+    everConnected = true;
+    dot.classList.add("on");
+  };
   socket.onclose = () => {
     dot.classList.remove("on");
-    if (!superseded) setTimeout(connect, 1000);
+    if (superseded) return;
+    if (everConnected) void reloadWhenBridgeIsBack();
+    else setTimeout(connect, 1000);
   };
   socket.onmessage = async (ev) => {
     const msg = JSON.parse(ev.data as string) as RpcRequest | { type: string };
