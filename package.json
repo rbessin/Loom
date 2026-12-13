@@ -4,13 +4,14 @@
   "type": "module",
   "packageManager": "pnpm@10.28.0",
   "scripts": {
-    "build": "pnpm --filter @loom/player build && pnpm --filter @loom/mcp build",
+    "build": "pnpm --filter @loom/player build && pnpm --filter @loom/editor build && pnpm --filter @loom/mcp build",
     "test": "vitest run",
     "test:browser": "node --experimental-strip-types tools/e2e-browser.mts",
+    "test:editor": "node --experimental-strip-types tools/e2e-editor.mts",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "dev": "pnpm --filter @loom/player dev",
+    "dev": "pnpm --filter @loom/editor dev",
     "mcp": "node packages/mcp/dist/cli.js --project examples/platformer"
   },
   "devDependencies": {
