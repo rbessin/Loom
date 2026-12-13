@@ -1,0 +1,461 @@
+import { RandomNumberGenerator } from "../math/RandomNumberGenerator";
+import { Vector2 } from "../math/Vector2";
+import { InputState, _setActiveInput } from "../input/Input";
+import { InputEvent } from "../input/InputEvent";
+import type { PhysicsServer2D } from "../physics/PhysicsServer2D";
+import type { Renderer } from "../render/Renderer";
+import { LoomError } from "./errors";
+import { formatValue, Logger } from "./Logger";
+import { Node } from "./Node";
+import { signalContext } from "./Signal";
+
+export interface SceneTreeOptions {
+  /** Edit mode: lifecycle hooks and processing don't run (the editor's scene). */
+  editMode?: boolean;
+  physics?: PhysicsServer2D | null;
+  renderer?: Renderer | null;
+  input?: InputState;
+  logger?: Logger;
+  seed?: number;
+  physicsTicksPerSecond?: number;
+  maxPhysicsStepsPerFrame?: number;
+  /** Viewport size in pixels (used by cameras and the renderer). */
+  viewportSize?: Vector2;
+}
+
+let currentTree: SceneTree | null = null;
+
+/** The tree whose hooks are running right now (used by print() and Input). */
+export function getCurrentTree(): SceneTree | null {
+  return currentTree;
+}
+
+/** Owns the node hierarchy and runs the frame loop. */
+export class SceneTree {
+  readonly root: Node;
+  readonly editMode: boolean;
+  physics: PhysicsServer2D | null;
+  renderer: Renderer | null;
+  readonly input: InputState;
+  readonly logger: Logger;
+  readonly rng: RandomNumberGenerator;
+  readonly viewportSize: Vector2;
+
+  physicsTicksPerSecond: number;
+  maxPhysicsStepsPerFrame: number;
+  paused = false;
+  /** Draw collision shapes (renderer debug overlay). */
+  debugCollisions = false;
+
+  /** Physics steps run so far. */
+  physicsFrames = 0;
+  /** Process frames run so far. */
+  processFrames = 0;
+  /** Simulated seconds elapsed. */
+  time = 0;
+
+  private _currentScene: Node | null = null;
+  private accumulator = 0;
+  private deferred: (() => void)[] = [];
+  private freeQueue: Node[] = [];
+  private groups = new Map<string, Set<Node>>();
+  private byId = new Map<string, Node>();
+  private listeners = new Set<(e: TreeChangeEvent) => void>();
+
+  constructor(options: SceneTreeOptions = {}) {
+    this.editMode = options.editMode ?? false;
+    this.physics = options.physics ?? null;
+    this.renderer = options.renderer ?? null;
+    this.input = options.input ?? new InputState();
+    this.logger = options.logger ?? new Logger();
+    this.rng = new RandomNumberGenerator(options.seed ?? 0x10c0);
+    this.physicsTicksPerSecond = options.physicsTicksPerSecond ?? 60;
+    this.maxPhysicsStepsPerFrame = options.maxPhysicsStepsPerFrame ?? 8;
+    this.viewportSize = options.viewportSize?.clone() ?? new Vector2(1152, 648);
+    this.root = new Node("root");
+    this.root._tree = this;
+    this.byId.set(this.root.id, this.root);
+    this.physics?.attach(this);
+  }
+
+  get currentScene(): Node | null {
+    return this._currentScene;
+  }
+
+  /** Replaces the current scene with `scene` (the old one is freed). */
+  changeSceneToNode(scene: Node): void {
+    const old = this._currentScene;
+    if (old) old.free();
+    this._currentScene = scene;
+    this.root.addChild(scene);
+  }
+
+  get physicsDelta(): number {
+    return 1 / this.physicsTicksPerSecond;
+  }
+
+  // ------------------------------------------------------------ lookup
+
+  getNodeById(id: string): Node | null {
+    return this.byId.get(id) ?? null;
+  }
+
+  /** Node at an absolute path like "/Level/Player". */
+  getNode<T extends Node = Node>(path: string): T {
+    const p = path.startsWith("/") ? path : `/${path}`;
+    return this.root.getNode<T>(p);
+  }
+  getNodeOrNull<T extends Node = Node>(path: string): T | null {
+    const p = path.startsWith("/") ? path : `/${path}`;
+    return this.root.getNodeOrNull<T>(p);
+  }
+
+  /** Nodes in a group, in tree order. */
+  getNodesInGroup<T extends Node = Node>(group: string): T[] {
+    const set = this.groups.get(group);
+    if (!set || set.size === 0) return [];
+    const out: T[] = [];
+    walk(this.root, (n) => {
+      if (set.has(n)) out.push(n as T);
+    });
+    return out;
+  }
+  getFirstNodeInGroup<T extends Node = Node>(group: string): T | null {
+    return this.getNodesInGroup<T>(group)[0] ?? null;
+  }
+  hasGroup(group: string): boolean {
+    return (this.groups.get(group)?.size ?? 0) > 0;
+  }
+  /** Calls `method(...args)` on every node in the group that has it. */
+  callGroup(group: string, method: string, ...args: unknown[]): void {
+    for (const n of this.getNodesInGroup(group)) {
+      const fn = (n as unknown as Record<string, unknown>)[method];
+      if (typeof fn === "function") this.runGuarded(n, method, () => (fn as (...a: unknown[]) => unknown).apply(n, args));
+    }
+  }
+  getNodeCount(): number {
+    return this.byId.size - 1;
+  }
+
+  // ------------------------------------------------------------ frame loop
+
+  /**
+   * Advance by real elapsed time (seconds). Runs as many fixed physics steps as fit
+   * (capped at maxPhysicsStepsPerFrame), then one process frame, then renders.
+   */
+  advance(elapsed: number): void {
+    if (this.editMode) {
+      this.renderer?.render(this);
+      return;
+    }
+    const dt = this.physicsDelta;
+    this.enter();
+    try {
+      this.beginFrame();
+      this.accumulator += Math.min(Math.max(0, elapsed), dt * this.maxPhysicsStepsPerFrame);
+      let steps = 0;
+      while (this.accumulator >= dt && steps < this.maxPhysicsStepsPerFrame) {
+        this.accumulator -= dt;
+        this.physicsStep(dt);
+        steps++;
+      }
+      if (steps >= this.maxPhysicsStepsPerFrame) this.accumulator = 0;
+      this.processFrame(elapsed);
+    } finally {
+      this.leave();
+    }
+    this.renderer?.render(this);
+  }
+
+  /**
+   * Deterministic stepping: runs exactly `frames` physics steps, each followed by a process
+   * frame with the same fixed delta. Same seed + same inputs => same result.
+   */
+  step(frames = 1): void {
+    if (this.editMode) throw new LoomError("Can't step a scene tree in edit mode. Start play mode first.");
+    if (!Number.isInteger(frames) || frames < 0) throw new LoomError(`step() expects a non-negative integer, got ${frames}.`);
+    const dt = this.physicsDelta;
+    this.enter();
+    try {
+      for (let i = 0; i < frames; i++) {
+        this.beginFrame();
+        this.physicsStep(dt);
+        this.processFrame(dt);
+      }
+    } finally {
+      this.leave();
+    }
+    this.renderer?.render(this);
+  }
+
+  /** Applies queued input so presses land on the next physics step and process frame. */
+  private beginFrame(): void {
+    this.input._physicsFrame = this.physicsFrames + 1;
+    this.input._processFrame = this.processFrames + 1;
+    this.dispatchInput(this.input._flush());
+  }
+
+  private physicsStep(dt: number): void {
+    this.input._inPhysics = true;
+    try {
+      this.physicsFrames++;
+      this.input._physicsFrame = this.physicsFrames;
+      this.logger.frame = this.physicsFrames;
+      for (const n of this.collect("physics")) {
+        if (n._freed) continue;
+        if (n._internalPhysicsProcess) this._invoke(n, "_internalPhysicsProcess", dt);
+        if (n.physicsProcess) this._invoke(n, "physicsProcess", dt);
+      }
+      if (this.physics) {
+        try {
+          this.physics.step(dt);
+        } catch (e) {
+          this.logger.error(`Physics step failed: ${formatValue(e)}`, "PhysicsServer2D");
+        }
+      }
+      this.time += dt;
+    } finally {
+      this.input._inPhysics = false;
+    }
+  }
+
+  private processFrame(dt: number): void {
+    this.processFrames++;
+    this.input._processFrame = this.processFrames;
+    for (const n of this.collect("process")) {
+      if (n._freed) continue;
+      if (n._internalProcess) this._invoke(n, "_internalProcess", dt);
+      if (n.process) this._invoke(n, "process", dt);
+    }
+    this.flushDeferred();
+  }
+
+  private prevTree: SceneTree | null = null;
+  private enter(): void {
+    this.prevTree = currentTree;
+    currentTree = this;
+    _setActiveInput(this.input);
+    signalContext.defer = (fn) => this.deferred.push(fn);
+    signalContext.reportError = (e, where) => this.logger.error(formatValue(e), where);
+  }
+  private leave(): void {
+    currentTree = this.prevTree;
+    _setActiveInput(this.prevTree?.input ?? null);
+    signalContext.defer = null;
+    signalContext.reportError = null;
+  }
+
+  private collect(kind: "process" | "physics"): Node[] {
+    const out: Node[] = [];
+    let needsSort = false;
+    const visit = (n: Node) => {
+      const has =
+        kind === "process" ? n.process || n._internalProcess : n.physicsProcess || n._internalPhysicsProcess;
+      if (has && this.canProcess(n)) {
+        out.push(n);
+        if ((kind === "process" ? n.processPriority : n.processPhysicsPriority) !== 0) needsSort = true;
+      }
+      for (const c of n.getChildren()) visit(c);
+    };
+    visit(this.root);
+    if (needsSort) {
+      const order = new Map(out.map((n, i) => [n, i]));
+      out.sort((a, b) => {
+        const pa = kind === "process" ? a.processPriority : a.processPhysicsPriority;
+        const pb = kind === "process" ? b.processPriority : b.processPhysicsPriority;
+        return pa - pb || order.get(a)! - order.get(b)!;
+      });
+    }
+    return out;
+  }
+
+  canProcess(n: Node): boolean {
+    switch (n._effectiveProcessMode()) {
+      case "disabled":
+        return false;
+      case "always":
+        return true;
+      case "pausable":
+        return !this.paused;
+      case "whenPaused":
+        return this.paused;
+    }
+  }
+
+  private dispatchInput(events: InputEvent[]): void {
+    if (events.length === 0) return;
+    const nodes: Node[] = [];
+    walk(this.root, (n) => {
+      if ((n.input || n.unhandledInput) && this.canProcess(n)) nodes.push(n);
+    });
+    nodes.reverse();
+    for (const ev of events) {
+      for (const n of nodes) {
+        if (ev._handled) break;
+        if (n.input && !n._freed) this._invoke(n, "input", ev);
+      }
+      for (const n of nodes) {
+        if (ev._handled) break;
+        if (n.unhandledInput && !n._freed) this._invoke(n, "unhandledInput", ev);
+      }
+    }
+  }
+
+  /** Stops the current input event from reaching other nodes. */
+  setInputAsHandled(event: InputEvent): void {
+    event._handled = true;
+  }
+
+  // ------------------------------------------------------------ deferred work
+
+  callDeferred(fn: () => void): void {
+    this.deferred.push(fn);
+  }
+
+  /** @internal */
+  _queueFree(node: Node): void {
+    this.freeQueue.push(node);
+    if (this.editMode) this.flushDeferred();
+  }
+
+  /** Runs deferred calls and deletions. Called at the end of each process frame. */
+  flushDeferred(): void {
+    for (let guard = 0; guard < 16 && (this.deferred.length || this.freeQueue.length); guard++) {
+      const calls = this.deferred;
+      this.deferred = [];
+      for (const fn of calls) {
+        try {
+          fn();
+        } catch (e) {
+          this.logger.error(formatValue(e), "callDeferred");
+        }
+      }
+      const frees = this.freeQueue;
+      this.freeQueue = [];
+      for (const n of frees) {
+        if (n === this._currentScene) this._currentScene = null;
+        n.free();
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ hooks
+
+  /** @internal Calls a lifecycle hook with error isolation: errors are logged, not thrown. */
+  _invoke(node: Node, method: string, ...args: unknown[]): void {
+    const fn = (node as unknown as Record<string, unknown>)[method];
+    if (typeof fn !== "function") return;
+    this.runGuarded(node, method, () => (fn as (...a: unknown[]) => unknown).apply(node, args));
+  }
+
+  private runGuarded(node: Node, method: string, fn: () => unknown): void {
+    const prevNode = signalContext.currentNode;
+    const prevTree = currentTree;
+    signalContext.currentNode = node;
+    currentTree = this;
+    try {
+      fn();
+    } catch (e) {
+      const script = node.scriptPath ? ` [${node.scriptPath}]` : "";
+      this.logger.error(`${formatValue(e)}`, `${node.getPath()}.${method}${script}`);
+    } finally {
+      signalContext.currentNode = prevNode;
+      currentTree = prevTree;
+    }
+  }
+
+  // ------------------------------------------------------------ bookkeeping
+
+  /** @internal */
+  _onNodeAdded(node: Node): void {
+    walk(node, (n) => {
+      const existing = this.byId.get(n.id);
+      if (existing && existing !== n) {
+        throw new LoomError(
+          `Duplicate node id "${n.id}" (${n.name}); ids must be unique in a tree. This usually means a node was copied without giving it a new id.`,
+        );
+      }
+      this.byId.set(n.id, n);
+    });
+    this.emitChange({ type: "added", node });
+  }
+  /** @internal */
+  _onNodeRemoved(node: Node): void {
+    walk(node, (n) => this.byId.delete(n.id));
+    this.emitChange({ type: "removed", node });
+  }
+  /** @internal */
+  _groupAdd(group: string, node: Node): void {
+    let s = this.groups.get(group);
+    if (!s) this.groups.set(group, (s = new Set()));
+    s.add(node);
+  }
+  /** @internal */
+  _groupRemove(group: string, node: Node): void {
+    this.groups.get(group)?.delete(node);
+  }
+
+  onChange(fn: (e: TreeChangeEvent) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+  /** Notify listeners (editor panels) that something changed. */
+  emitChange(e: TreeChangeEvent): void {
+    for (const l of this.listeners) l(e);
+  }
+
+  /** Frees everything and detaches the physics server and renderer. */
+  dispose(): void {
+    if (this._currentScene) this._currentScene.free();
+    for (const c of [...this.root.getChildren()]) c.free();
+    this.physics?.detach();
+    this.renderer?.detach?.(this);
+  }
+}
+
+export type TreeChangeEvent =
+  | { type: "added"; node: Node }
+  | { type: "removed"; node: Node }
+  | { type: "renamed"; node: Node }
+  | { type: "prop"; node: Node; prop: string }
+  | { type: "script"; node: Node }
+  | { type: "reset" };
+
+export function walk(node: Node, fn: (n: Node) => void): void {
+  fn(node);
+  for (const c of node.getChildren()) walk(c, fn);
+}
+
+/** Print to the running scene's log (MCP `get_logs`) and the console. */
+export function print(...args: unknown[]): void {
+  const msg = args.map(formatValue).join(" ");
+  const node = signalContext.currentNode;
+  if (currentTree) currentTree.logger.info(msg, node ? node.getPath() : undefined);
+  else console.log(msg);
+}
+
+export function pushWarning(...args: unknown[]): void {
+  const msg = args.map(formatValue).join(" ");
+  const node = signalContext.currentNode;
+  if (currentTree) currentTree.logger.warn(msg, node ? node.getPath() : undefined);
+  else console.warn(msg);
+}
+
+export function pushError(...args: unknown[]): void {
+  const msg = args.map(formatValue).join(" ");
+  const node = signalContext.currentNode;
+  if (currentTree) currentTree.logger.error(msg, node ? node.getPath() : undefined);
+  else console.error(msg);
+}
+
+/** Random helpers backed by the running tree's seeded RNG (deterministic). */
+export function randf(): number {
+  return (currentTree?.rng ?? fallbackRng).randf();
+}
+export function randfRange(min: number, max: number): number {
+  return (currentTree?.rng ?? fallbackRng).randfRange(min, max);
+}
+export function randiRange(min: number, max: number): number {
+  return (currentTree?.rng ?? fallbackRng).randiRange(min, max);
+}
+const fallbackRng = new RandomNumberGenerator(1);

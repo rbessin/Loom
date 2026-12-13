@@ -1,0 +1,36 @@
+import { Node } from "./core/Node";
+import { NodeRegistry } from "./core/NodeRegistry";
+import { Camera2D } from "./nodes/Camera2D";
+import { CanvasItem } from "./nodes/CanvasItem";
+import { CanvasLayer } from "./nodes/CanvasLayer";
+import { ColorRect } from "./nodes/ColorRect";
+import { Label } from "./nodes/Label";
+import { Node2D } from "./nodes/Node2D";
+import { Sprite2D } from "./nodes/Sprite2D";
+import { Timer } from "./nodes/Timer";
+import { Area2D, CharacterBody2D, RigidBody2D, StaticBody2D } from "./physics/bodies";
+import { CollisionObject2D } from "./physics/CollisionObject2D";
+import { CollisionShape2D } from "./physics/CollisionShape2D";
+
+/** Registers every built-in node type. */
+export function registerBuiltins(registry: NodeRegistry): NodeRegistry {
+  registry.register(Node, { description: "Base node. No transform; use for grouping and pure logic." });
+  registry.register(CanvasItem, { abstract: true, description: "Base for anything drawn in 2D (visible, modulate, zIndex)." });
+  registry.register(Node2D, { description: "2D transform (position, rotation, scale). Base of all 2D nodes." });
+  registry.register(Sprite2D, { description: "Draws a texture or one frame of a sprite sheet." });
+  registry.register(ColorRect, { description: "Solid-color rectangle, centered by default. Good for prototyping without art." });
+  registry.register(Label, { description: "Draws text." });
+  registry.register(Camera2D, { description: "Current camera's position is the screen center. Supports zoom, limits, smoothing." });
+  registry.register(CanvasLayer, { description: "Draws its children in screen space, ignoring the camera. Use for HUDs and menus." });
+  registry.register(Timer, { description: "Emits timeout after waitTime seconds (optionally repeating)." });
+  registry.register(CollisionObject2D, { abstract: true, description: "Base of physics bodies and areas." });
+  registry.register(CollisionShape2D, { description: "Gives its parent body/area a rectangle, circle or capsule shape." });
+  registry.register(StaticBody2D, { description: "Immovable physics body (floors, walls, platforms)." });
+  registry.register(RigidBody2D, { description: "Body simulated by physics (gravity, impulses, collisions)." });
+  registry.register(CharacterBody2D, { description: "Body moved by code: set velocity, call moveAndSlide(). Use for players and enemies." });
+  registry.register(Area2D, { description: "Detects overlapping bodies/areas (bodyEntered, areaEntered). Doesn't block movement." });
+  return registry;
+}
+
+/** Shared registry with built-ins (scripts register into it at load time). */
+export const defaultRegistry = registerBuiltins(new NodeRegistry());

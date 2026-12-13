@@ -1,0 +1,73 @@
+import { Node } from "../core/Node";
+import { prop } from "../core/props";
+import { Color } from "../math/Color";
+import { Transform2D } from "../math/Transform2D";
+import { Vector2 } from "../math/Vector2";
+
+/** Base for everything drawn in 2D. Has no transform itself; see Node2D. */
+export class CanvasItem extends Node {
+  static override readonly typeName: string = "CanvasItem";
+
+  @prop visible = true;
+  /** Tint applied to this item and its children. */
+  @prop modulate = new Color(1, 1, 1, 1);
+  /** Draw order: higher draws on top. Relative to the parent's zIndex. */
+  @prop({ type: "int", min: -4096, max: 4096 }) zIndex = 0;
+
+  show(): void {
+    this.visible = true;
+  }
+  hide(): void {
+    this.visible = false;
+  }
+
+  isVisibleInTree(): boolean {
+    for (let n: Node | null = this; n; n = n.getParent()) {
+      if (n instanceof CanvasItem && !n.visible) return false;
+      if ((n as { _isCanvasLayer?: boolean })._isCanvasLayer && !(n as unknown as { visible: boolean }).visible) return false;
+    }
+    return true;
+  }
+
+  /** zIndex after adding ancestors' zIndex. */
+  getEffectiveZIndex(): number {
+    let z = 0;
+    for (let n: Node | null = this; n; n = n.getParent()) if (n instanceof CanvasItem) z += n.zIndex;
+    return z;
+  }
+
+  /** Product of this item's and its ancestors' modulate. */
+  getEffectiveModulate(): Color {
+    const c = new Color(1, 1, 1, 1);
+    for (let n: Node | null = this; n; n = n.getParent()) {
+      if (n instanceof CanvasItem) {
+        c.r *= n.modulate.r;
+        c.g *= n.modulate.g;
+        c.b *= n.modulate.b;
+        c.a *= n.modulate.a;
+      }
+    }
+    return c;
+  }
+
+  /** Global transform. CanvasItem itself has none (identity); Node2D overrides. */
+  getGlobalTransform(): Transform2D {
+    const p = this.getParent();
+    return p instanceof CanvasItem ? p.getGlobalTransform() : new Transform2D();
+  }
+
+  /** Mouse position in world coordinates (accounts for the current camera). */
+  getGlobalMousePosition(): Vector2 {
+    const tree = this.getTree();
+    return screenToWorld(tree, tree.input.mousePosition);
+  }
+}
+
+/** Hook set by Camera2D so CanvasItem can convert screen to world without importing it. */
+export const canvasHooks: { screenToWorld: ((tree: import("../core/SceneTree").SceneTree, p: Vector2) => Vector2) | null } = {
+  screenToWorld: null,
+};
+
+function screenToWorld(tree: import("../core/SceneTree").SceneTree, p: Vector2): Vector2 {
+  return canvasHooks.screenToWorld ? canvasHooks.screenToWorld(tree, p) : p.clone();
+}
