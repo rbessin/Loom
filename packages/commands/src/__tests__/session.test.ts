@@ -185,6 +185,58 @@ describe("editing", () => {
   });
 });
 
+describe("editor operations", () => {
+  test("a merge group makes a long drag one undo step, and doesn't merge into the edit before it", async () => {
+    await call("new_scene", { rootType: "Node2D", name: "Level" });
+    await call("add_node", { parent: ".", type: "Node2D", name: "A" });
+    session.setProp("A", "position", [5, 5]);
+    session.stack.beginMergeGroup();
+    for (let i = 1; i <= 5; i++) {
+      session.setProp("A", "position", [10 * i, 0]);
+      await new Promise((r) => setTimeout(r, i === 3 ? session.stack.mergeWindowMs + 20 : 0));
+    }
+    session.stack.endMergeGroup();
+    expect(session.resolve("A").getPath()).toBe("/Level/A");
+    expect((session.resolve("A") as Loom.Node2D).position.x).toBe(50);
+    session.undo();
+    expect((session.resolve("A") as Loom.Node2D).position.toArray()).toEqual([5, 5]);
+    session.redo();
+    expect((session.resolve("A") as Loom.Node2D).position.x).toBe(50);
+  });
+
+  test("duplicate copies a subtree with fresh ids, keeps instances as instances and internal connections", async () => {
+    const enemy: SceneFile = {
+      format: "loom.scene",
+      version: 1,
+      nodes: [
+        { id: "e1", name: "Enemy", type: "Area2D" },
+        { id: "e2", name: "Body", type: "ColorRect", parent: "e1" },
+      ],
+      connections: [],
+    };
+    await call("set_scene_file", { path: "res://scenes/Enemy.scene.json", file: enemy });
+    await call("new_scene", { rootType: "Node2D", name: "Level" });
+    await call("add_node", { parent: ".", type: "Area2D", name: "Zone", children: [{ type: "CollisionShape2D" }, { type: "Timer", name: "T" }] });
+    await call("connect_signal", { from: "Zone/T", signal: "timeout", to: "Zone", method: "queueFree" });
+    await call("instance_scene", { parent: ".", scene: "res://scenes/Enemy.scene.json", name: "Goblin", props: { position: [10, 20] } });
+    const zone = session.resolve("Zone");
+    const copy = session.duplicateNode("Zone");
+    expect(copy.name).toBe("Zone2");
+    expect(copy.getIndex()).toBe(zone.getIndex() + 1);
+    expect(copy.id).not.toBe(zone.id);
+    expect(copy.getChildren().map((c) => c.name)).toEqual(["CollisionShape2D", "T"]);
+    expect(session.connections.filter((c) => c.signal === "timeout")).toHaveLength(2);
+    const g2 = session.duplicateNode("Goblin");
+    expect(g2._instanceOf).toBe("res://scenes/Enemy.scene.json");
+    const saved = session.serialize().nodes.find((n) => n.name === g2.name)!;
+    expect(saved).toMatchObject({ instance: "res://scenes/Enemy.scene.json", overrides: { ".": { position: [10, 20] } } });
+    session.undo();
+    session.undo();
+    expect(session.sceneRoot.getChildren().map((c) => c.name)).toEqual(["Zone", "Goblin"]);
+    expect(session.connections).toHaveLength(1);
+  });
+});
+
 describe("play mode", () => {
   test("play, send_input, step with watch, stop leaves the scene untouched", async () => {
     await call("new_scene", { rootType: "Node2D", name: "Level" });

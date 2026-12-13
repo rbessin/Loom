@@ -22,6 +22,8 @@ export class CommandStack {
   private lastExecTime = 0;
   /** Commands executed within this many ms may merge. */
   mergeWindowMs = 600;
+  /** Merge group state: see beginMergeGroup. */
+  private group: "none" | "start" | "open" = "none";
   /** Increments on every change; compare with a saved value to know if the scene is dirty. */
   version = 0;
   private serial = 0;
@@ -41,7 +43,9 @@ export class CommandStack {
     cmd.do(this.session);
     const now = Date.now();
     const last = this.done[this.done.length - 1];
-    if (last && now - this.lastExecTime < this.mergeWindowMs && last.merge?.(cmd)) {
+    const mayMerge = this.group === "open" || (this.group === "none" && now - this.lastExecTime < this.mergeWindowMs);
+    if (this.group === "start") this.group = "open";
+    if (last && mayMerge && last.merge?.(cmd)) {
       this.serials.set(last, ++this.serial);
     } else {
       this.done.push(cmd);
@@ -73,6 +77,18 @@ export class CommandStack {
     this.version++;
     this.emit({ type: "redo", command: cmd });
     return cmd;
+  }
+
+  /**
+   * Starts a merge group: the next command starts a new undo step, and mergeable commands after it
+   * (same node and prop) fold into it however long it takes. Used for editor drags.
+   */
+  beginMergeGroup(): void {
+    this.group = "start";
+  }
+  endMergeGroup(): void {
+    this.group = "none";
+    this.lastExecTime = 0;
   }
 
   clear(): void {

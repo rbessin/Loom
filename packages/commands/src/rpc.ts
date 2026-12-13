@@ -23,6 +23,8 @@ export interface HostExtras {
   /** Host kind shown in status ("browser" or "headless"). */
   kind: string;
   screenshot?: () => Promise<string>;
+  /** Extra status lines from the host UI (the editor reports its selection). */
+  describeHost?: () => string[];
 }
 
 type Params = Record<string, unknown>;
@@ -73,6 +75,7 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
         for (const [p, e] of session.scriptErrors) lines.push(`  ${p}: ${e}`);
       }
       lines.push(`undo: ${session.stack.undoLabel() ?? "(nothing)"}; redo: ${session.stack.redoLabel() ?? "(nothing)"}`);
+      lines.push(...(extras.describeHost?.() ?? []));
       return { text: lines.join("\n"), data: { playing: session.isPlaying, scenePath: session.scenePath, dirty: session.hasScene && session.isDirty } };
     },
 
@@ -101,6 +104,8 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
     open_scene: (p) => {
       const path = str(p, "path");
       const warnings = session.openScene(path, parseSceneFile(p.file, path));
+      // Used when moving an unsaved scene between engines.
+      if (p.dirty === true) session.markDirty();
       const tree = session.getTreeText();
       return { text: `Opened ${path}.${warnings.length ? `\nWarnings:\n- ${warnings.join("\n- ")}` : ""}\n${tree}` };
     },
@@ -272,7 +277,7 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
     screenshot: async () => {
       if (!extras.screenshot) {
         throw new LoomError(
-          "Screenshots need the browser player. Open the URL from get_status in a Chromium browser; the bridge will route calls to it.",
+          "Screenshots need a browser tab. Open the editor URL from get_status in Chrome or Edge; the bridge will route calls to it.",
         );
       }
       const image = await extras.screenshot();

@@ -197,6 +197,11 @@ export class EditorSession {
     this.savedVersion = this.stack.stateId;
   }
 
+  /** Flags the open scene as having unsaved changes. */
+  markDirty(): void {
+    this.savedVersion = -1;
+  }
+
   // ------------------------------------------------------------------ scripts
 
   /** Loads compiled script code and hot-swaps nodes in the edited scene that use it. */
@@ -621,6 +626,31 @@ export class EditorSession {
     this.assertEditable(node, "delete");
     if (node === this.sceneRoot) throw new LoomError("Can't delete the scene root. Use new_scene to start over.");
     this.execute(new DeleteNodeCommand(node.id, node.name));
+  }
+
+  /** Copies a node (and its subtree, scripts, groups and internal connections) next to itself. Returns the copy. */
+  duplicateNode(path: string): Node {
+    const node = this.resolve(path);
+    this.assertEditable(node, "duplicate");
+    const parent = node.getParent();
+    if (!parent || node === this.sceneRoot) throw new LoomError("Can't duplicate the scene root.");
+    // Serialize from the parent so an instance root stays an instance (with its overrides).
+    const whole = serializeScene(parent, this.sceneContext(true), this.connections);
+    const keep = new Set([node.id]);
+    for (const n of whole.nodes) if (n.parent && keep.has(n.parent)) keep.add(n.id);
+    const file = { ...whole, nodes: whole.nodes.filter((n) => keep.has(n.id)) };
+    delete file.nodes[0]!.parent;
+    const ids = new Map(file.nodes.map((n) => [n.id, newId()] as const));
+    for (const n of file.nodes) {
+      n.id = ids.get(n.id)!;
+      if (n.parent) n.parent = ids.get(n.parent)!;
+    }
+    file.connections = file.connections
+      .filter((c) => ids.has(c.from) && ids.has(c.to))
+      .map((c) => ({ ...c, from: ids.get(c.from)!, to: ids.get(c.to)! }));
+    const cmd = new AddNodeCommand(parent.id, file, node.getIndex() + 1, `Duplicate ${node.name}`);
+    this.execute(cmd);
+    return this.nodeById(cmd.nodeId);
   }
 
   renameNode(path: string, newName: string): void {
