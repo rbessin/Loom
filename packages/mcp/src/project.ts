@@ -1,0 +1,180 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import path from "node:path";
+import { transform } from "esbuild";
+import { defaultProjectConfig, normalizeProjectConfig, PROJECT_FILE, stableStringify, type ProjectConfig } from "@loom/runtime";
+
+/** Thrown for bad paths and file problems; messages are shown to agents as-is. */
+export class ProjectError extends Error {}
+
+const IGNORED_DIRS = new Set(["node_modules", ".git", "dist", ".loom"]);
+
+/** A Loom project folder on disk. All paths in and out are res:// paths. */
+export class Project {
+  readonly root: string;
+  config: ProjectConfig;
+  private recentWrites = new Map<string, string>();
+  private watcher: FSWatcher | null = null;
+
+  constructor(root: string) {
+    this.root = path.resolve(root);
+    if (!existsSync(this.root)) mkdirSync(this.root, { recursive: true });
+    const cfgPath = path.join(this.root, PROJECT_FILE);
+    if (!existsSync(cfgPath)) {
+      const cfg = defaultProjectConfig(path.basename(this.root));
+      writeFileSync(cfgPath, stableStringify(cfg));
+      for (const d of ["scenes", "scripts", "assets"]) mkdirSync(path.join(this.root, d), { recursive: true });
+      process.stderr.write(`[loom] Created a new project in ${this.root}\n`);
+    }
+    this.config = this.readConfig();
+  }
+
+  readConfig(): ProjectConfig {
+    const text = readFileSync(path.join(this.root, PROJECT_FILE), "utf8");
+    try {
+      return normalizeProjectConfig(JSON.parse(text));
+    } catch (e) {
+      throw new ProjectError(`${PROJECT_FILE} is not valid JSON: ${(e as Error).message}`);
+    }
+  }
+
+  /** "res://scripts/A.ts", "scripts/A.ts" or "/scripts/A.ts" -> "res://scripts/A.ts". Rejects paths outside the project. */
+  toRes(p: string): string {
+    let rel = p.trim().replace(/\\/g, "/");
+    if (rel.startsWith("res://")) rel = rel.slice(6);
+    rel = rel.replace(/^\/+/, "");
+    const norm = path.posix.normalize(rel);
+    if (norm === "." || norm === "") return "res://";
+    if (norm.startsWith("..") || path.posix.isAbsolute(norm)) {
+      throw new ProjectError(`Path "${p}" is outside the project. Use paths like "res://scenes/Main.scene.json".`);
+    }
+    return `res://${norm}`;
+  }
+
+  toFs(resPath: string): string {
+    const res = this.toRes(resPath);
+    return path.join(this.root, ...res.slice(6).split("/"));
+  }
+
+  fromFs(fsPath: string): string {
+    return `res://${path.relative(this.root, fsPath).split(path.sep).join("/")}`;
+  }
+
+  exists(resPath: string): boolean {
+    return existsSync(this.toFs(resPath));
+  }
+
+  read(resPath: string): string {
+    const fsPath = this.toFs(resPath);
+    if (!existsSync(fsPath)) {
+      const res = this.toRes(resPath);
+      const dir = path.posix.dirname(res.slice(6)) || ".";
+      const siblings = this.list(`res://${dir === "." ? "" : dir}`, false).map((f) => f.path);
+      throw new ProjectError(`File ${res} doesn't exist. Files in res://${dir === "." ? "" : dir + "/"}: ${siblings.join(", ") || "(none)"}.`);
+    }
+    if (statSync(fsPath).isDirectory()) throw new ProjectError(`${this.toRes(resPath)} is a folder. Use list_files to see what's in it.`);
+    return readFileSync(fsPath, "utf8");
+  }
+
+  write(resPath: string, content: string): void {
+    const fsPath = this.toFs(resPath);
+    mkdirSync(path.dirname(fsPath), { recursive: true });
+    writeFileSync(fsPath, content);
+    this.recentWrites.set(fsPath, hash(content));
+  }
+
+  /** Lists files under a res:// folder. */
+  list(dir = "res://", recursive = true): { path: string; size: number }[] {
+    const base = this.toFs(dir);
+    if (!existsSync(base)) throw new ProjectError(`Folder ${this.toRes(dir)} doesn't exist.`);
+    const out: { path: string; size: number }[] = [];
+    const visit = (d: string) => {
+      for (const ent of readdirSync(d, { withFileTypes: true })) {
+        if (ent.name.startsWith(".") && ent.name !== ".gitignore") continue;
+        const full = path.join(d, ent.name);
+        if (ent.isDirectory()) {
+          if (IGNORED_DIRS.has(ent.name)) continue;
+          if (recursive) visit(full);
+          else out.push({ path: this.fromFs(full) + "/", size: 0 });
+        } else out.push({ path: this.fromFs(full), size: statSync(full).size });
+      }
+    };
+    visit(base);
+    return out.sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  scripts(): string[] {
+    return this.list().map((f) => f.path).filter((p) => p.endsWith(".ts") && !p.endsWith(".d.ts") && !p.includes("/test/"));
+  }
+  scenes(): string[] {
+    return this.list().map((f) => f.path).filter((p) => p.endsWith(".scene.json"));
+  }
+
+  /** Watches the project folder; ignores changes made through write(). */
+  watch(onChange: (resPath: string) => void): void {
+    const pending = new Map<string, NodeJS.Timeout>();
+    try {
+      this.watcher = watch(this.root, { recursive: true }, (_event, file) => {
+        if (!file) return;
+        const fsPath = path.join(this.root, file.toString());
+        if (file.toString().split(/[\\/]/).some((seg) => IGNORED_DIRS.has(seg) || seg.startsWith("."))) return;
+        clearTimeout(pending.get(fsPath));
+        pending.set(
+          fsPath,
+          setTimeout(() => {
+            pending.delete(fsPath);
+            if (!existsSync(fsPath) || statSync(fsPath).isDirectory()) return;
+            const h = hash(readFileSync(fsPath, "utf8"));
+            if (this.recentWrites.get(fsPath) === h) return;
+            this.recentWrites.set(fsPath, h);
+            onChange(this.fromFs(fsPath));
+          }, 120),
+        );
+      });
+    } catch (e) {
+      process.stderr.write(`[loom] File watching unavailable: ${(e as Error).message}\n`);
+    }
+  }
+
+  close(): void {
+    this.watcher?.close();
+  }
+}
+
+function hash(s: string): string {
+  return createHash("sha1").update(s).digest("hex");
+}
+
+export interface CompileResult {
+  code: string;
+  warnings: string[];
+}
+
+/** Compiles a TypeScript script to CommonJS for loadScriptModule. Errors include line:column. */
+export async function compileScript(resPath: string, source: string): Promise<CompileResult> {
+  try {
+    const out = await transform(source, {
+      loader: "ts",
+      format: "cjs",
+      target: "es2022",
+      sourcefile: resPath,
+      sourcemap: "inline",
+      tsconfigRaw: { compilerOptions: { useDefineForClassFields: true, verbatimModuleSyntax: false } },
+    });
+    return { code: out.code, warnings: out.warnings.map((w) => formatMessage(resPath, w)) };
+  } catch (e) {
+    const err = e as { errors?: EsbuildMessage[] };
+    if (err.errors?.length) throw new ProjectError(err.errors.map((m) => formatMessage(resPath, m)).join("\n"));
+    throw e;
+  }
+}
+
+interface EsbuildMessage {
+  text: string;
+  location: { line: number; column: number; lineText: string } | null;
+}
+
+function formatMessage(resPath: string, m: EsbuildMessage): string {
+  if (!m.location) return `${resPath}: ${m.text}`;
+  return `${resPath}:${m.location.line}:${m.location.column + 1}: ${m.text}\n  ${m.location.lineText}\n  ${" ".repeat(m.location.column)}^`;
+}

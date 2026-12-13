@@ -1,0 +1,213 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import type { Bridge } from "./bridge";
+
+export const SERVER_INSTRUCTIONS = `Loom is a 2D game engine. Games are trees of nodes (Godot-style) saved as .scene.json files, with behavior in TypeScript scripts.
+
+Workflow: get_status -> new_scene/open_scene -> add_node/set_prop/write_script/attach_script/connect_signal -> save_scene -> play -> send_input/step(frames, watch) -> get_tree(source:"game") / screenshot -> stop -> fix -> repeat.
+
+Key facts:
+- Paths: "/Level/Player" (absolute, starts with the scene root's name) or "Player" (relative to the scene root). "." is the root.
+- Y points down, units are pixels, rotation is radians. Gravity defaults to (0, 980).
+- Props are a node's saved configuration. JSON values: numbers, strings, booleans, vectors as [x, y], colors as "#rrggbb".
+- Physics bodies need CollisionShape2D children (shape "rectangle" | "circle" | "capsule", size/radius/height).
+- CharacterBody2D: set velocity, call this.moveAndSlide() in physicsProcess; isOnFloor() etc.
+- ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
+- HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
+- The game only advances when you call step (play defaults to manual stepping), so runs are deterministic.
+- Input actions come from loom.project.json: move_left, move_right, move_up, move_down, jump, ui_accept, ...
+
+Script format (one exported class per file, extending a node type; file scripts/Player.ts -> class Player):
+  import { CharacterBody2D, Input, prop, signal } from "@loom/runtime";
+  export class Player extends CharacterBody2D {
+    @prop speed = 200;                 // saved, editable, per-instance overridable
+    @prop({ min: 0 }) jumpVelocity = 450;
+    died = signal<[cause: string]>();  // typed signal
+    ready() { this.$<Area2D>("Hitbox").bodyEntered.connect(this.onHit); }
+    physicsProcess(delta: number) {
+      if (!this.isOnFloor()) this.velocity.y += 980 * delta;
+      if (Input.isActionJustPressed("jump") && this.isOnFloor()) this.velocity.y = -this.jumpVelocity;
+      this.velocity.x = Input.getAxis("move_left", "move_right") * this.speed;
+      this.moveAndSlide();
+    }
+    onHit = (body: Node2D) => { if (body.isInGroup("enemies")) this.died.emit("enemy"); };
+  }
+Lifecycle: enterTree (top-down), ready (bottom-up, children first), physicsProcess(delta) at 60 Hz, process(delta) per frame, exitTree. queueFree() deletes at end of frame. print(...) writes to get_logs. Use list_node_types for every type's props and signals.`;
+
+type Handler = (args: Record<string, unknown>) => Promise<string | { text: string; image?: string }>;
+
+const pathArg = z.string().describe('Node path: "/Level/Player", "Player" (relative to the scene root) or "."');
+const sourceArg = z.enum(["scene", "game"]).optional().describe('"scene" (default): the edited scene. "game": live state of the running game.');
+
+export function createMcpServer(bridge: Bridge): McpServer {
+  const server = new McpServer({ name: "loom", version: "0.1.0" }, { instructions: SERVER_INSTRUCTIONS });
+
+  const tool = (name: string, description: string, shape: z.ZodRawShape, handler: Handler, readOnly = false) => {
+    server.registerTool(
+      name,
+      { description, inputSchema: shape, annotations: { readOnlyHint: readOnly } },
+      async (args: Record<string, unknown>) => {
+        try {
+          const r = await handler(args);
+          const res = typeof r === "string" ? { text: r } : r;
+          const content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[] = [{ type: "text", text: res.text }];
+          if (res.image) content.push({ type: "image", data: res.image, mimeType: "image/png" });
+          return { content };
+        } catch (e) {
+          return { content: [{ type: "text" as const, text: (e as Error).message }], isError: true };
+        }
+      },
+    );
+  };
+  const call = async (method: string, params: Record<string, unknown>, mutates = false) => (await bridge.call(method, params, mutates)).text;
+  const strip = (args: Record<string, unknown>) => Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
+
+  // ---------------------------------------------------------------- inspect
+  tool("get_status", "Project folder, browser player URL, open scene, whether the game is running, loaded scripts and script errors. Call this first.", {}, () => bridge.status(), true);
+  tool(
+    "get_tree",
+    "Compact text tree of the scene: one line per node with type, script, non-default props and groups, then signal connections. Use source \"game\" while playing to see live positions and floor/wall state.",
+    { path: pathArg.optional(), depth: z.number().int().min(0).optional(), source: sourceArg },
+    (a) => call("get_tree", strip(a)),
+    true,
+  );
+  tool("get_node", "Everything about one node as JSON: all props (with defaults), signals and their connections, groups, children, global position. With source \"game\", adds live state (isOnFloor, velocities).", { path: pathArg, source: sourceArg }, (a) => call("get_node", strip(a)), true);
+  tool(
+    "list_node_types",
+    "Without arguments: every node type with a one-line description. With type: that type's props (type, default, limits) and signals. Also works for script classes.",
+    { type: z.string().optional().describe('e.g. "CharacterBody2D", or a script class name') },
+    (a) => call("list_node_types", strip(a)),
+    true,
+  );
+  tool("list_files", "Lists project files (res:// paths).", { dir: z.string().optional().describe('Folder, default "res://"') }, async (a) => {
+    const files = bridge.project.list((a.dir as string | undefined) ?? "res://");
+    return files.length ? files.map((f) => `${f.path}${f.size ? `  (${f.size} B)` : ""}`).join("\n") : "(empty)";
+  }, true);
+  tool("read_file", "Reads a project text file (script, scene JSON, loom.project.json).", { path: z.string().describe('e.g. "res://scripts/Player.ts"') }, async (a) => bridge.project.read(a.path as string), true);
+
+  // ---------------------------------------------------------------- files & scenes
+  tool(
+    "write_script",
+    "Creates or replaces a TypeScript script, compiles it and loads it (nodes using it hot-reload, keeping their saved props). Compile errors come back with line:column. The file must export one class extending a node type; name the class after the file.",
+    { path: z.string().describe('e.g. "res://scripts/Player.ts"'), source: z.string().describe("Full file contents") },
+    (a) => bridge.writeScript(a.path as string, a.source as string),
+  );
+  tool(
+    "write_file",
+    "Writes any project file. .ts files are compiled and loaded like write_script; .scene.json files are validated; loom.project.json is applied (e.g. to add input actions).",
+    { path: z.string(), content: z.string() },
+    (a) => bridge.writeFile(a.path as string, a.content as string),
+  );
+  tool(
+    "new_scene",
+    "Creates a scene file with a single root node and opens it. The project's main scene (what runs first) is set to it if there is none yet, or if main is true.",
+    {
+      path: z.string().describe('e.g. "res://scenes/Main.scene.json"'),
+      rootType: z.string().default("Node2D"),
+      rootName: z.string().describe('e.g. "Level"'),
+      discardChanges: z.boolean().optional(),
+      main: z.boolean().optional().describe("Make this the project's main scene"),
+    },
+    (a) => bridge.newScene(a.path as string, (a.rootType as string) ?? "Node2D", a.rootName as string, a.discardChanges === true, a.main as boolean | undefined),
+  );
+  tool("open_scene", "Opens a scene file for editing (refuses if the open scene has unsaved changes unless discardChanges is true).", { path: z.string(), discardChanges: z.boolean().optional() }, (a) =>
+    bridge.openScene(a.path as string, a.discardChanges === true),
+  );
+  tool("save_scene", "Saves the open scene (to its own path, or to path to save a copy / first save).", { path: z.string().optional() }, (a) => bridge.saveScene(a.path as string | undefined));
+
+  // ---------------------------------------------------------------- edits
+  tool(
+    "add_node",
+    "Adds a node. props are JSON values validated against the type (see list_node_types). Pass script to create it with a script attached.",
+    {
+      parent: pathArg,
+      type: z.string().describe('Built-in type, e.g. "CharacterBody2D"'),
+      name: z.string().optional(),
+      props: z.record(z.any()).optional().describe('e.g. {"position": [100, 200]}'),
+      script: z.string().optional().describe('e.g. "res://scripts/Player.ts" (must extend the same type)'),
+      index: z.number().int().optional().describe("Position among siblings (default: last)"),
+    },
+    (a) => call("add_node", strip(a), true),
+  );
+  tool(
+    "set_prop",
+    "Sets one prop (prop + value) or several at once (props). On nodes inside an instance this stores an override.",
+    { path: pathArg, prop: z.string().optional(), value: z.any().optional(), props: z.record(z.any()).optional() },
+    (a) => call("set_prop", strip(a), true),
+  );
+  tool("delete_node", "Deletes a node and its children (and connections involving them).", { path: pathArg }, (a) => call("delete_node", a, true));
+  tool("rename_node", "Renames a node.", { path: pathArg, name: z.string() }, (a) => call("rename_node", a, true));
+  tool(
+    "reparent_node",
+    "Moves a node under a new parent, keeping its on-screen position by default.",
+    { path: pathArg, newParent: pathArg, index: z.number().int().optional(), keepGlobalTransform: z.boolean().optional() },
+    (a) => call("reparent_node", strip(a), true),
+  );
+  tool(
+    "instance_scene",
+    "Adds an instance of another scene file (like a prefab). props override the instance root's props; use set_prop on instance children for further overrides.",
+    { parent: pathArg, scene: z.string().describe('e.g. "res://scenes/Enemy.scene.json"'), name: z.string().optional(), props: z.record(z.any()).optional(), index: z.number().int().optional() },
+    (a) => call("instance_scene", strip(a), true),
+  );
+  tool(
+    "attach_script",
+    "Attaches a loaded script to a node (script's base type must match the node type). Pass script: null to detach.",
+    { path: pathArg, script: z.string().nullable() },
+    (a) => call("attach_script", a, true),
+  );
+  tool(
+    "connect_signal",
+    "Connects a signal to a method on a node (saved with the scene). The target method must exist in the target's script.",
+    { from: pathArg, signal: z.string(), to: pathArg, method: z.string(), oneShot: z.boolean().optional(), deferred: z.boolean().optional() },
+    (a) => {
+      const flags = a.oneShot || a.deferred ? { ...(a.oneShot ? { oneShot: true } : {}), ...(a.deferred ? { deferred: true } : {}) } : undefined;
+      return call("connect_signal", { from: a.from, signal: a.signal, to: a.to, method: a.method, ...(flags ? { flags } : {}) }, true);
+    },
+  );
+  tool("disconnect_signal", "Removes a signal connection.", { from: pathArg, signal: z.string(), to: pathArg, method: z.string() }, (a) => call("disconnect_signal", a, true));
+  tool("add_to_group", "Adds a node to a group (groups are saved; use them to tag enemies, pickups, ...).", { path: pathArg, group: z.string() }, (a) => call("add_to_group", a, true));
+  tool("remove_from_group", "Removes a node from a group.", { path: pathArg, group: z.string() }, (a) => call("remove_from_group", a, true));
+  tool("undo", "Undoes the last edit.", {}, () => call("undo", {}, true));
+  tool("redo", "Redoes the last undone edit.", {}, () => call("redo", {}, true));
+
+  // ---------------------------------------------------------------- run
+  tool(
+    "play",
+    "Starts the game from the edited scene (or another scene file). By default it's paused until you call step (deterministic). realtime: true runs it live in the browser player for a human to play.",
+    { scene: z.string().optional(), realtime: z.boolean().optional() },
+    (a) => call("play", { ...strip(a), manual: a.realtime !== true }),
+  );
+  tool("stop", "Stops the game. The edited scene is unchanged by anything that happened in the game.", {}, () => call("stop", {}));
+  tool(
+    "step",
+    "Advances the running game by N physics frames (60 per second). Returns new log lines (prints, errors) and the state of any watched nodes.",
+    { frames: z.number().int().min(0).max(36000).default(1), watch: z.array(z.string()).optional().describe("Node paths to report after stepping") },
+    (a) => call("step", strip(a)),
+  );
+  tool(
+    "send_input",
+    "Presses (pressed: true, default) or releases an input action in the running game. It stays held until released. Takes effect on the next step.",
+    { action: z.string().describe('e.g. "jump", "move_right"'), pressed: z.boolean().optional() },
+    (a) => call("send_input", strip(a)),
+  );
+  tool(
+    "get_logs",
+    "Log entries (print output, warnings, script errors with node paths). Each entry has a #number; pass since to get only newer ones.",
+    { since: z.number().int().optional(), level: z.enum(["info", "warn", "error"]).optional() },
+    (a) => call("get_logs", strip(a)),
+    true,
+  );
+  tool(
+    "screenshot",
+    "PNG of what the browser player shows (the running game, or the edited scene). Requires the browser player to be open. collisions: true outlines collision shapes.",
+    { collisions: z.boolean().optional() },
+    async (a) => {
+      if (a.collisions !== undefined) await bridge.call("set_debug", { collisions: a.collisions === true });
+      const r = await bridge.call("screenshot", {});
+      return { text: r.text, ...(r.image ? { image: r.image } : {}) };
+    },
+    true,
+  );
+
+  return server;
+}

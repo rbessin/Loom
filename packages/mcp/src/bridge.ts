@@ -1,0 +1,397 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseSceneFile, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
+import type { RpcResult } from "@loom/commands";
+import { WebSocketServer } from "ws";
+import { BrowserHost, HeadlessHost, type Host } from "./hosts";
+import { compileScript, Project, ProjectError } from "./project";
+
+export interface BridgeOptions {
+  projectDir: string;
+  port?: number;
+  /** Folder with the built player (index.html). Defaults to ../../player/dist next to this file. */
+  playerDir?: string;
+  /** Serve HTTP/WebSocket for browser players (off in some tests). */
+  serve?: boolean;
+  watch?: boolean;
+}
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".wasm": "application/wasm",
+  ".mp3": "audio/mpeg",
+  ".ogg": "audio/ogg",
+  ".wav": "audio/wav",
+  ".ts": "text/plain; charset=utf-8",
+  ".ttf": "font/ttf",
+  ".woff2": "font/woff2",
+};
+
+/**
+ * Connects agents (MCP tools) to the engine. Owns the project folder (files, script compilation,
+ * scene saving) and forwards engine calls to the active host: the most recently connected browser
+ * player, or a headless in-process engine when no browser is connected.
+ */
+export class Bridge {
+  readonly project: Project;
+  private headless = new HeadlessHost();
+  private browser: BrowserHost | null = null;
+  private server: Server | null = null;
+  private wss: WebSocketServer | null = null;
+  port = 0;
+  /** Last known scene state, used to move the open scene between hosts. */
+  private snapshot: { path: string | null; file: SceneFile | null; dirty: boolean } = { path: null, file: null, dirty: false };
+  private compiled = new Map<string, string>();
+  private ready: Promise<void>;
+  private log = (msg: string) => process.stderr.write(`[loom] ${msg}\n`);
+
+  constructor(private readonly options: BridgeOptions) {
+    this.project = new Project(options.projectDir);
+    this.ready = this.init();
+  }
+
+  get host(): Host {
+    return this.browser && !this.browser.closed ? this.browser : this.headless;
+  }
+
+  get url(): string | null {
+    return this.port ? `http://localhost:${this.port}/` : null;
+  }
+
+  private async init(): Promise<void> {
+    await this.syncHost(this.headless);
+    if (this.project.config.mainScene && this.project.exists(this.project.config.mainScene)) {
+      try {
+        const path = this.project.config.mainScene;
+        await this.host.call("open_scene", { path, file: JSON.parse(this.project.read(path)) });
+        await this.refreshSnapshot();
+      } catch (e) {
+        this.log(`Couldn't open main scene: ${(e as Error).message}`);
+      }
+    }
+    if (this.options.serve !== false) await this.listen(this.options.port ?? 7357);
+    if (this.options.watch !== false) this.project.watch((p) => void this.onFileChanged(p));
+  }
+
+  whenReady(): Promise<void> {
+    return this.ready;
+  }
+
+  // ------------------------------------------------------------------ host sync
+
+  /** Loads project settings, all scenes and all scripts into a host. */
+  private async syncHost(host: Host): Promise<string[]> {
+    const problems: string[] = [];
+    await host.call("set_project", { config: this.project.config });
+    for (const s of this.project.scenes()) {
+      try {
+        await host.call("set_scene_file", { path: s, file: JSON.parse(this.project.read(s)) });
+      } catch (e) {
+        problems.push(`${s}: ${(e as Error).message}`);
+      }
+    }
+    problems.push(...(await this.loadAllScripts(host)));
+    return problems;
+  }
+
+  /** Compiles and loads every script, retrying so scripts that import each other load in order. */
+  private async loadAllScripts(host: Host): Promise<string[]> {
+    let pending = this.project.scripts();
+    const errors = new Map<string, string>();
+    for (let pass = 0; pass < 5 && pending.length; pass++) {
+      const next: string[] = [];
+      for (const s of pending) {
+        try {
+          const code = this.compiled.get(s) ?? (await compileScript(s, this.project.read(s))).code;
+          this.compiled.set(s, code);
+          await host.call("load_script", { path: s, code });
+          errors.delete(s);
+        } catch (e) {
+          errors.set(s, (e as Error).message);
+          next.push(s);
+        }
+      }
+      if (next.length === pending.length) break;
+      pending = next;
+    }
+    for (const [s, msg] of errors) await host.call("script_error", { path: s, message: msg }).catch(() => {});
+    return [...errors].map(([s, m]) => `${s}: ${m}`);
+  }
+
+  private async refreshSnapshot(): Promise<void> {
+    try {
+      const st = await this.host.call("status");
+      const data = st.data as { scenePath: string | null; dirty: boolean };
+      const ser = await this.host.call("serialize_scene");
+      this.snapshot = { path: data.scenePath, file: ser.data as SceneFile, dirty: data.dirty };
+    } catch {
+      // No scene open.
+    }
+  }
+
+  private async attachBrowser(host: BrowserHost): Promise<void> {
+    const prev = this.browser;
+    await this.refreshSnapshot();
+    const problems = await this.syncHost(host);
+    if (this.snapshot.file) {
+      await host.call("open_scene", { path: this.snapshot.path ?? "res://(unsaved).scene.json", file: this.snapshot.file });
+      if (!this.snapshot.dirty && this.snapshot.path) await host.call("mark_saved", { path: this.snapshot.path, file: this.snapshot.file });
+    }
+    this.browser = host;
+    host.onClose = () => {
+      if (this.browser !== host) return;
+      this.browser = null;
+      this.log("Browser player disconnected; using the headless engine.");
+      void (async () => {
+        if (this.snapshot.file) {
+          await this.headless.call("open_scene", { path: this.snapshot.path ?? "res://(unsaved).scene.json", file: this.snapshot.file }).catch(() => {});
+        }
+      })();
+    };
+    if (prev && prev !== host) {
+      prev.notify({ type: "superseded" });
+      prev.onClose = null;
+      prev.close();
+    }
+    this.log(`Browser player connected (${host.label}).${problems.length ? ` Problems: ${problems.join("; ")}` : ""}`);
+  }
+
+  // ------------------------------------------------------------------ HTTP + WebSocket
+
+  private async listen(startPort: number): Promise<void> {
+    const playerDir = this.options.playerDir ?? defaultPlayerDir();
+    for (let port = startPort; port < startPort + 20; port++) {
+      const server = createServer((req, res) => this.serveHttp(req, res, playerDir));
+      const ok = await new Promise<boolean>((resolve) => {
+        server.once("error", () => resolve(false));
+        server.listen(port, "127.0.0.1", () => resolve(true));
+      });
+      if (!ok) continue;
+      this.server = server;
+      this.port = port;
+      this.wss = new WebSocketServer({ server, path: "/ws" });
+      this.wss.on("connection", (socket, req) => {
+        const host = new BrowserHost(socket, req.headers["user-agent"]?.slice(0, 60) ?? "browser");
+        this.attachBrowser(host).catch((e) => {
+          this.log(`Browser player failed to initialize: ${(e as Error).message}`);
+          host.close();
+        });
+      });
+      this.log(`Player: ${this.url}  (project ${this.project.root})`);
+      return;
+    }
+    this.log(`Couldn't find a free port in ${startPort}-${startPort + 19}; browser player disabled.`);
+  }
+
+  private serveHttp(req: IncomingMessage, res: ServerResponse, playerDir: string): void {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Cache-Control", "no-store");
+    if (url.pathname === "/favicon.ico") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    let file: string | null = null;
+    if (url.pathname.startsWith("/res/")) {
+      try {
+        file = this.project.toFs(`res://${decodeURIComponent(url.pathname.slice(5))}`);
+      } catch {
+        file = null;
+      }
+    } else {
+      const rel = url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname.slice(1));
+      const candidate = path.join(playerDir, rel);
+      if (candidate.startsWith(playerDir)) file = candidate;
+    }
+    if (!file || !existsSync(file) || statSync(file).isDirectory()) {
+      if (url.pathname === "/" && !existsSync(path.join(playerDir, "index.html"))) {
+        res.writeHead(500, { "Content-Type": "text/plain" });
+        res.end(`The Loom player isn't built. Run "pnpm build" in the Loom repo (looked in ${playerDir}).`);
+        return;
+      }
+      res.writeHead(404, { "Content-Type": "text/plain" });
+      res.end("Not found");
+      return;
+    }
+    res.writeHead(200, { "Content-Type": MIME[path.extname(file).toLowerCase()] ?? "application/octet-stream" });
+    res.end(readFileSync(file));
+  }
+
+  // ------------------------------------------------------------------ file changes
+
+  private async onFileChanged(resPath: string): Promise<void> {
+    try {
+      if (resPath === `res://${PROJECT_FILE}`) {
+        this.project.config = this.project.readConfig();
+        await this.host.call("set_project", { config: this.project.config });
+        this.log(`Reloaded ${PROJECT_FILE}.`);
+      } else if (resPath.endsWith(".ts") && !resPath.endsWith(".d.ts")) {
+        await this.reloadScript(resPath, this.project.read(resPath));
+        this.log(`Reloaded ${resPath}.`);
+      } else if (resPath.endsWith(".scene.json")) {
+        const file = parseSceneFile(this.project.read(resPath), resPath);
+        await this.host.call("set_scene_file", { path: resPath, file });
+        const st = (await this.host.call("status")).data as { scenePath: string | null; dirty: boolean };
+        if (st.scenePath === resPath && !st.dirty) {
+          await this.host.call("open_scene", { path: resPath, file });
+          await this.refreshSnapshot();
+          this.log(`Reopened ${resPath} after it changed on disk.`);
+        }
+      }
+    } catch (e) {
+      this.log(`${resPath}: ${(e as Error).message}`);
+    }
+  }
+
+  private async reloadScript(resPath: string, source: string): Promise<RpcResult> {
+    let code: string;
+    try {
+      code = (await compileScript(resPath, source)).code;
+    } catch (e) {
+      await this.host.call("script_error", { path: resPath, message: (e as Error).message }).catch(() => {});
+      throw e;
+    }
+    this.compiled.set(resPath, code);
+    return this.host.call("load_script", { path: resPath, code });
+  }
+
+  // ------------------------------------------------------------------ operations used by tools
+
+  /** Forwards an engine call to the active host and keeps the scene snapshot fresh after edits. */
+  async call(method: string, params: Record<string, unknown> = {}, mutates = false): Promise<RpcResult> {
+    await this.ready;
+    const r = await this.host.call(method, params);
+    if (mutates) await this.refreshSnapshot();
+    return r;
+  }
+
+  async status(): Promise<string> {
+    await this.ready;
+    const st = await this.host.call("status");
+    const lines = [
+      `Loom MCP bridge. Project folder: ${this.project.root}`,
+      this.url
+        ? `Browser player: ${this.url} ${this.browser && !this.browser.closed ? "(connected; tools run in the browser)" : "(not connected; open it in Chrome/Edge to see the game and enable screenshots)"}`
+        : "Browser player: disabled",
+      `Active engine: ${this.host.label}`,
+      st.text,
+    ];
+    return lines.join("\n");
+  }
+
+  async writeScript(resPathIn: string, source: string): Promise<string> {
+    const resPath = this.project.toRes(resPathIn);
+    if (!resPath.endsWith(".ts")) throw new ProjectError(`Scripts must be .ts files (got ${resPath}).`);
+    let compileError: string | null = null;
+    let code = "";
+    try {
+      code = (await compileScript(resPath, source)).code;
+    } catch (e) {
+      compileError = (e as Error).message;
+    }
+    this.project.write(resPath, source);
+    if (compileError) {
+      await this.host.call("script_error", { path: resPath, message: compileError }).catch(() => {});
+      throw new ProjectError(`Saved ${resPath}, but it doesn't compile:\n${compileError}`);
+    }
+    this.compiled.set(resPath, code);
+    const r = await this.call("load_script", { path: resPath, code }, true);
+    return `Saved ${resPath}. ${r.text}`;
+  }
+
+  async writeFile(resPathIn: string, content: string): Promise<string> {
+    const resPath = this.project.toRes(resPathIn);
+    if (resPath.endsWith(".ts")) return this.writeScript(resPath, content);
+    if (resPath.endsWith(".scene.json")) {
+      const file = parseSceneFile(content, resPath);
+      this.project.write(resPath, stableStringify(file));
+      await this.call("set_scene_file", { path: resPath, file });
+      return `Saved ${resPath} (${file.nodes.length} nodes). It's available for instance_scene and open_scene.`;
+    }
+    if (resPath === `res://${PROJECT_FILE}`) {
+      JSON.parse(content);
+      this.project.write(resPath, content);
+      this.project.config = this.project.readConfig();
+      await this.call("set_project", { config: this.project.config });
+      return `Saved ${resPath} and applied the new project settings.`;
+    }
+    this.project.write(resPath, content);
+    return `Saved ${resPath}.`;
+  }
+
+  async openScene(resPathIn: string, discardChanges = false): Promise<string> {
+    const resPath = this.project.toRes(resPathIn);
+    if (!discardChanges) {
+      const st = (await this.call("status")).data as { scenePath: string | null; dirty: boolean };
+      if (st.dirty && st.scenePath !== resPath) {
+        throw new ProjectError(
+          `The open scene ${st.scenePath ?? "(unsaved)"} has unsaved changes. Call save_scene first, or pass discardChanges: true.`,
+        );
+      }
+    }
+    const file = parseSceneFile(this.project.read(resPath), resPath);
+    const r = await this.call("open_scene", { path: resPath, file }, true);
+    return r.text;
+  }
+
+  async newScene(resPathIn: string, rootType: string, rootName: string, discardChanges = false, main?: boolean): Promise<string> {
+    const resPath = this.project.toRes(resPathIn);
+    if (!resPath.endsWith(".scene.json")) throw new ProjectError(`Scene files must end in .scene.json (got ${resPath}).`);
+    if (this.project.exists(resPath)) throw new ProjectError(`${resPath} already exists. Use open_scene to edit it, or pick another path.`);
+    if (!discardChanges) {
+      const st = (await this.call("status")).data as { scenePath: string | null; dirty: boolean };
+      if (st.dirty) throw new ProjectError(`The open scene ${st.scenePath ?? "(unsaved)"} has unsaved changes. Call save_scene first, or pass discardChanges: true.`);
+    }
+    await this.call("new_scene", { rootType, name: rootName, path: resPath });
+    await this.saveScene(resPath);
+    if (main ?? !this.project.config.mainScene) {
+      this.project.config.mainScene = resPath;
+      const raw = JSON.parse(this.project.read(`res://${PROJECT_FILE}`));
+      raw.mainScene = resPath;
+      this.project.write(`res://${PROJECT_FILE}`, stableStringify(raw));
+      await this.call("set_project", { config: this.project.config });
+      return `Created ${resPath} with root /${rootName} (${rootType}) and made it the project's main scene.`;
+    }
+    return `Created ${resPath} with root /${rootName} (${rootType}).`;
+  }
+
+  async saveScene(resPathIn?: string): Promise<string> {
+    const st = (await this.call("status")).data as { scenePath: string | null };
+    const target = resPathIn ? this.project.toRes(resPathIn) : st.scenePath;
+    if (!target) throw new ProjectError("This scene has never been saved; pass a path like res://scenes/Main.scene.json.");
+    if (!target.endsWith(".scene.json")) throw new ProjectError(`Scene files must end in .scene.json (got ${target}).`);
+    const file = (await this.call("serialize_scene")).data as SceneFile;
+    this.project.write(target, stableStringify(file));
+    await this.call("mark_saved", { path: target, file }, true);
+    await this.call("set_scene_file", { path: target, file });
+    return `Saved ${target} (${file.nodes.length} nodes, ${file.connections.length} connections).`;
+  }
+
+  async close(): Promise<void> {
+    this.project.close();
+    this.browser?.close();
+    this.headless.close();
+    this.wss?.close();
+    await new Promise<void>((r) => (this.server ? this.server.close(() => r()) : r()));
+  }
+}
+
+function defaultPlayerDir(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  for (const c of [path.resolve(here, "../../player/dist"), path.resolve(here, "../player"), path.resolve(here, "player")]) {
+    if (existsSync(path.join(c, "index.html"))) return c;
+  }
+  return path.resolve(here, "../../player/dist");
+}
