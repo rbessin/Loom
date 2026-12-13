@@ -22,8 +22,7 @@ packages/
   commands/  @loom/commands  Command pattern, CommandStack, the edit API used by editor and MCP.
   mcp/       @loom/mcp       Node process: MCP server (stdio/HTTP) <-> WebSocket <-> host (player or editor).
   player/    @loom/player    Minimal browser page that hosts a runtime + WebSocket client. Also the export template.
-apps/
-  editor/    React editor. Hosts runtime + commands. Never owns engine state.
+  editor/    @loom/editor    React editor. Hosts runtime + commands like the player does. Never owns engine state.
 ```
 
 Rules:
@@ -223,13 +222,13 @@ my-game/
 
 ### Play mode
 
-Play serializes the edited scene, instantiates a fresh runtime tree from it and runs it. Stop discards the runtime tree. Runtime mutations are never diffed back into the edited scene. For agents, play is manual by default: the game only advances on `step(n)`, so runs are deterministic. `play({ realtime: true })` runs it live in the browser player for a human.
+Play serializes the edited scene, instantiates a fresh runtime tree from it and runs it. Stop discards the runtime tree. Runtime mutations are never diffed back into the edited scene. For agents, play is manual by default: the game only advances on `step(n)`, so runs are deterministic. `play({ realtime: true })` runs it live in the browser for a human.
 
 ### MCP bridge (`@loom/mcp`)
 
 The browser cannot host an MCP server, so `@loom/mcp` is a Node process: MCP over stdio (Claude Code) or Streamable HTTP to the agent, WebSocket to the host page (player or editor). In Electron, the main process hosts the same module. Started in the browser workflow with `npx loom-mcp` (or `pnpm mcp` in the repo).
 
-When no browser host is connected, the bridge runs a headless runtime in-process (null renderer), so agents can edit and step scenes without a browser; `screenshot` then returns an error that says a host is needed. The bridge forwards calls to the most recently connected browser host, and hands the current scene snapshot over when a host connects or disconnects. It also serves the player page and project files on `http://localhost:7357` (next free port), compiles scripts with esbuild, and watches the project folder so edits made on disk (e.g. by Claude Code) reload live.
+When no browser host is connected, the bridge runs a headless runtime in-process (null renderer), so agents can edit and step scenes without a browser; `screenshot` then returns an error that says a host is needed. The bridge forwards calls to the most recently connected browser host, and hands the current scene snapshot over when a host connects or disconnects. It also serves the editor at `http://localhost:7357/` (next free port), the bare player at `/play/` and project files at `/res/`, compiles scripts with esbuild, and watches the project folder so edits made on disk (e.g. by Claude Code) reload live. If a tab closes mid-call, the call is retried once on the engine that takes over.
 
 Tool surface (path-based, small):
 
@@ -250,7 +249,7 @@ Tool surface (path-based, small):
 | `add_to_group`, `remove_from_group`                                                         |                                                                                                    |
 | `play(scene?, realtime?)`, `stop()`, `step(frames, watch?)`, `send_input(action, pressed?)` | Deterministic when stepped; `watch` takes node paths or `Path.member`                              |
 | `get_logs(since?)`                                                                          | `print` output and errors with node paths                                                          |
-| `screenshot(collisions?)`                                                                   | PNG of the browser player                                                                          |
+| `screenshot(collisions?)`                                                                   | PNG of the game camera's view, from the editor or player tab                                       |
 | `undo()`, `redo()`                                                                          |                                                                                                    |
 
 Example tree output:
@@ -266,6 +265,17 @@ connections: Player.died -> Level.onPlayerDied
 ```
 
 Example error: `No node at "/Level/Plyer". Did you mean "/Level/Player"? Children of /Level: Player, Goblin, Camera.`
+
+### Editor (`@loom/editor`)
+
+The editor is a browser host like the player: it runs its own `EditorSession` and answers the same JSON-RPC, so an agent's edits land in the scene the human is looking at, with one undo history shared by both. React panels re-render from a version number bumped on `CommandStack`, tree and log events (`useSyncExternalStore`); the viewport is the Pixi canvas plus two 2D canvases (grid underneath, selection and gizmos on top).
+
+- Panels: Scene (hierarchy with drag-to-reparent, rename, duplicate, delete, add-node search), FileSystem (from the bridge; drag scenes/images into the scene), Inspector (generated from the prop schema: number scrubbing, vectors, colors, enums, resources, groups, script), Output (the session log), toolbar (save, undo/redo, tools, snap, play/stop).
+- Viewport: an editor camera (pan with middle/right drag or Space+drag, wheel zoom, F frames the selection, Home the game) replaces Camera2D while editing. CanvasLayer content is drawn at the game viewport's place in the world, so HUDs are editable in place. Clicks select like grouped objects in drawing apps: the hit's ancestor at the selection's level (top-level nodes first), double-click goes one level deeper, Alt picks the exact node. Gizmo drags run inside a `CommandStack` merge group so a drag is one undo step.
+- Files and saving go through the bridge (`{type:"request"}` messages over the same WebSocket: `list_files`, `read_file`, `write_file`, `save_scene`, `open_scene`, `new_scene`); the bridge owns the folder. It pushes `files_changed` when the folder changes.
+- UI edits are not in the bridge's replay journal, so the editor sends `{type:"edited", snapshot}` (debounced, and on page hide). If the tab closes, the headless engine takes over from that snapshot (undo history is lost; the unsaved state is kept).
+- `get_status` includes the editor's selection, so an agent can act on "this node".
+- While playing, the canvas switches to the game's resolution (letterboxed) and keyboard/mouse go to the game when the viewport has focus.
 
 ## 12. Scope
 

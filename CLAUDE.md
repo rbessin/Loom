@@ -20,7 +20,7 @@ Loom is a browser-based 2D game engine built to be driven by AI agents (over MCP
 - TypeScript (strict, `exactOptionalPropertyTypes`, ES2022 target), pnpm workspaces.
 - Vite for the player and editor, Vitest for tests, ESLint + Prettier.
 - PixiJS v8 (only in `packages/render-pixi`), Rapier 2D (`@dimforge/rapier2d-compat`) behind `PhysicsServer2D`.
-- React for `apps/editor`.
+- React 19 for `packages/editor` (no UI library; plain CSS).
 - MCP via the official TypeScript SDK (`@modelcontextprotocol/sdk`), WebSocket via `ws`.
 - Before adding any other dependency, say why.
 
@@ -31,8 +31,8 @@ packages/runtime       @loom/runtime      node tree, loop, signals, math, physic
 packages/render-pixi   @loom/render-pixi  Renderer implementation
 packages/commands      @loom/commands     Command, CommandStack, EditorSession, JSON-RPC handler
 packages/mcp           @loom/mcp          MCP server + WebSocket bridge + headless host
-packages/player        @loom/player       browser host page, export template
-apps/editor            React editor
+packages/player        @loom/player       bare browser host page (/play/), export template
+packages/editor        @loom/editor       React editor (the bridge serves it at /)
 examples/              sample projects (each a valid Loom project folder)
 docs/                  engine-model.md and other design docs
 ```
@@ -51,13 +51,14 @@ docs/                  engine-model.md and other design docs
 
 ```
 pnpm install
-pnpm build         # player page + MCP bridge bundle (needed before pnpm mcp / .mcp.json)
+pnpm build         # player, editor and MCP bridge bundle (needed before pnpm mcp / .mcp.json)
 pnpm test          # all Vitest suites (runtime, commands, bridge done-check)
-pnpm test:browser  # E2E in headless Chrome (needs a Chrome install, see tools/e2e-browser.mts)
+pnpm test:browser  # E2E of the bare player in headless Chrome (needs a Chrome install, see tools/e2e-browser.mts)
+pnpm test:editor   # E2E of the editor UI with an agent editing at the same time (tools/e2e-editor.mts)
 pnpm typecheck
 pnpm lint
-pnpm dev           # player dev server (Vite)
-pnpm mcp           # MCP bridge on stdio for examples/platformer, serves http://localhost:7357
+pnpm dev           # editor dev server (Vite; pass ?ws=ws://localhost:7357/ws to reach a running bridge)
+pnpm mcp           # MCP bridge on stdio for examples/platformer; editor at http://localhost:7357, player at /play/
 ```
 
 Decorators: Vite 8/Vitest use Oxc, which only lowers legacy decorators, so `tools/esbuild-decorators.ts` pre-transforms files that use `@prop` with esbuild. Keep it in any new Vite/Vitest config.
@@ -68,7 +69,7 @@ Decorators: Vite 8/Vitest use Oxc, which only lowers legacy decorators, so `tool
 
 - **M0:** this file and `docs/engine-model.md`.
 - **M1:** runtime, null + Pixi renderers, Rapier physics, scene I/O, commands, player page, MCP bridge with headless mode. Done when an agent can build a small platformer through MCP alone.
-- **M2:** React editor (hierarchy, inspector from schemas, viewport + gizmos, undo/redo, File System Access project folders). MCP edits show live.
-- **M3:** play/stop via snapshot, in-browser esbuild-wasm scripting with hot reload, asset import, static export, Electron wrapper.
+- **M2:** React editor (hierarchy, inspector from schemas, viewport + gizmos, undo/redo). MCP edits show live. Done 2026-12-13; File System Access folders moved to M3, where in-browser compiling makes a bridge-less editor complete.
+- **M3:** in-browser esbuild-wasm scripting with hot reload and a script editor, File System Access project folders (editor without the bridge), asset import, static export, Electron wrapper.
 
 Work on the current milestone only. When a milestone's done-check passes, stop and report.
