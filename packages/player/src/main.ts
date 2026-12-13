@@ -13,7 +13,7 @@ const shapes = $<HTMLInputElement>("shapes");
 const canvas = $<HTMLCanvasElement>("view");
 
 const params = new URLSearchParams(location.search);
-const wsUrl = params.get("ws") ?? `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
+const wsUrl = `${params.get("ws") ?? `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`}?client=player`;
 const resBase = params.get("res") ?? new URL("/res/", wsUrl.replace(/^ws/, "http")).toString();
 
 await initRapier();

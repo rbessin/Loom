@@ -48,16 +48,24 @@ export class BrowserHost implements Host {
   private pending = new Map<number, { resolve: (r: RpcResult) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
   closed = false;
   onClose: (() => void) | null = null;
+  /** Requests the tab makes of the bridge (editor: save, list files, ...). */
+  onRequest: ((method: string, params: Record<string, unknown>) => Promise<unknown>) | null = null;
+  /** The tab edited the scene itself (editor UI), outside the bridge's calls; `snapshot` is the scene after the edit. */
+  onEdited: ((snapshot: unknown) => void) | null = null;
 
   constructor(
     private readonly socket: WebSocket,
     readonly label: string,
   ) {
     socket.on("message", (data) => {
-      let msg: RpcResponse | { type: string };
+      let msg: RpcResponse | TabMessage;
       try {
         msg = JSON.parse(data.toString());
       } catch {
+        return;
+      }
+      if ("type" in msg) {
+        this.onTabMessage(msg);
         return;
       }
       if (!("id" in msg)) return;
@@ -72,7 +80,7 @@ export class BrowserHost implements Host {
       this.closed = true;
       for (const p of this.pending.values()) {
         clearTimeout(p.timer);
-        p.reject(new HostCallError("The browser player disconnected during the call."));
+        p.reject(new HostCallError("The browser tab disconnected during the call."));
       }
       this.pending.clear();
       this.onClose?.();
@@ -80,16 +88,31 @@ export class BrowserHost implements Host {
   }
 
   call(method: string, params: Record<string, unknown> = {}, timeoutMs = 30000): Promise<RpcResult> {
-    if (this.closed) return Promise.reject(new HostCallError("The browser player is disconnected."));
+    if (this.closed) return Promise.reject(new HostCallError("The browser tab is disconnected."));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new HostCallError(`The browser player didn't answer "${method}" within ${timeoutMs / 1000}s. Is the tab in the background or frozen?`));
+        reject(new HostCallError(`The browser tab didn't answer "${method}" within ${timeoutMs / 1000}s. Is the tab in the background or frozen?`));
       }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       this.socket.send(JSON.stringify({ id, method, params }));
     });
+  }
+
+  private onTabMessage(msg: TabMessage): void {
+    if (msg.type === "edited") {
+      this.onEdited?.(msg.snapshot ?? null);
+      return;
+    }
+    if (msg.type !== "request" || typeof msg.id !== "number") return;
+    const id = msg.id;
+    const handler = this.onRequest;
+    const run = handler ? handler(String(msg.method), msg.params ?? {}) : Promise.reject(new Error("The bridge isn't ready for requests yet."));
+    run.then(
+      (result) => this.notify({ type: "response", id, ok: true, result: result ?? null }),
+      (e: unknown) => this.notify({ type: "response", id, ok: false, error: e instanceof Error ? e.message : String(e) }),
+    );
   }
 
   notify(message: Record<string, unknown>): void {
@@ -99,4 +122,13 @@ export class BrowserHost implements Host {
   close(): void {
     this.socket.close();
   }
+}
+
+/** Messages a tab sends on its own (not answers to engine calls). */
+interface TabMessage {
+  type: string;
+  id?: number;
+  method?: string;
+  params?: Record<string, unknown>;
+  snapshot?: unknown;
 }

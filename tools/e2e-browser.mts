@@ -1,5 +1,5 @@
 /**
- * End-to-end check with a real browser: starts the built MCP bridge over stdio, opens the player in
+ * End-to-end check with a real browser: starts the built MCP bridge over stdio, opens the bare player (/play/) in
  * headless Chrome, builds a small level through MCP tools, plays it and saves screenshots.
  * Usage: pnpm test:browser [chromePath]  (or set CHROME_PATH; common install paths are tried)
  */
@@ -39,7 +39,8 @@ async function tool(name: string, args: Record<string, unknown> = {}) {
 }
 
 const status = (await tool("get_status")).text;
-const url = /Browser player: (http:\/\/\S+)/.exec(status)![1]!;
+// The bare player (the editor at / has its own test, e2e-editor.mts).
+const url = (/game-only view at (http:\/\/\S+)\)/.exec(status) ?? /player at (http:\/\/\S+?)\./.exec(status))![1]!;
 console.log("player url", url);
 
 await tool("new_scene", { path: "res://scenes/Main.scene.json", rootName: "Level" });
@@ -73,11 +74,11 @@ page.on("console", (m) => {
 page.on("pageerror", (e) => consoleErrors.push(String(e)));
 await page.goto(url);
 for (let i = 0; i < 50; i++) {
-  if ((await tool("get_status")).text.includes("connected; tools run in the browser")) break;
+  if ((await tool("get_status")).text.includes("): tools run in the browser")) break;
   await new Promise((r) => setTimeout(r, 200));
 }
 const st = (await tool("get_status")).text;
-if (!st.includes("connected; tools run in the browser")) throw new Error(`browser never connected:\n${st}\n${consoleErrors.join("\n")}`);
+if (!st.includes("): tools run in the browser")) throw new Error(`browser never connected:\n${st}\n${consoleErrors.join("\n")}`);
 console.log((await tool("get_tree")).text);
 
 const shot1 = await tool("screenshot", { collisions: true });

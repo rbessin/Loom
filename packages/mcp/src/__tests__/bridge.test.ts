@@ -162,7 +162,7 @@ describe("M1 done-check: an agent builds a platformer through MCP alone", () => 
     );
     expect(await toolError("read_file", { path: "../secret.txt" })).toContain("outside the project");
     expect(await toolError("open_scene", { path: "res://scenes/Nope.scene.json" })).toContain("doesn't exist");
-    expect(await toolError("screenshot")).toContain("browser player");
+    expect(await toolError("screenshot")).toContain("browser tab");
     expect(await tool("get_status")).toContain("res://scripts/Broken.ts");
 
     const typo = await tool("write_script", {

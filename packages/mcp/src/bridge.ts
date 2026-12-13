@@ -14,6 +14,8 @@ export interface BridgeOptions {
   port?: number;
   /** Folder with the built player (index.html). Defaults to ../../player/dist next to this file. */
   playerDir?: string;
+  /** Folder with the built editor, served at / (the player moves to /play/). Defaults to ../../editor/dist. */
+  editorDir?: string;
   /** Serve HTTP/WebSocket for browser players (off in some tests). */
   serve?: boolean;
   watch?: boolean;
@@ -51,6 +53,7 @@ export class Bridge {
   private server: Server | null = null;
   private wss: WebSocketServer | null = null;
   port = 0;
+  private hasEditor = false;
   /** Last known scene state, used to move the open scene between hosts. */
   private snapshot: { path: string | null; file: SceneFile | null; dirty: boolean } = { path: null, file: null, dirty: false };
   private compiled = new Map<string, string>();
@@ -59,6 +62,11 @@ export class Bridge {
   /** Host calls since the scene was opened, replayed when the active host changes (keeps undo + running game). */
   private journal: { method: string; params: Record<string, unknown> }[] = [];
   private notices: string[] = [];
+  /** The editor UI changed the scene itself, so replaying the journal wouldn't reproduce it. */
+  private journalStale = false;
+  /** A host handoff in progress. */
+  private switching: Promise<unknown> | null = null;
+  private filesTimer: NodeJS.Timeout | null = null;
   private typeChecker: ScriptTypeChecker | null = null;
   private readonly typeErrors = new Map<string, string[]>();
   private readonly startedAt = new Date().toISOString();
@@ -66,6 +74,7 @@ export class Bridge {
 
   constructor(private readonly options: BridgeOptions) {
     this.project = new Project(options.projectDir);
+    this.project.onWrite = () => this.notifyFilesChanged();
     this.ready = this.init();
   }
 
@@ -91,7 +100,12 @@ export class Bridge {
       }
     }
     if (this.options.serve !== false) await this.listen(this.options.port ?? 7357);
-    if (this.options.watch !== false) this.project.watch((p, deleted) => void (deleted ? this.onFileDeleted(p) : this.onFileChanged(p)));
+    if (this.options.watch !== false) {
+      this.project.watch((p, deleted) => {
+        this.notifyFilesChanged();
+        void (deleted ? this.onFileDeleted(p) : this.onFileChanged(p));
+      });
+    }
     // Type-check existing scripts in the background so get_status can list problems.
     setTimeout(() => {
       for (const s of this.project.scripts()) {
@@ -163,30 +177,35 @@ export class Bridge {
     const problems = await this.syncHost(host);
     const moved = await this.moveSessionTo(host, true);
     this.browser = host;
-    this.notices.push(`The browser player connected and is now the active engine (${moved}).`);
+    host.onEdited = (snap) => this.onTabEdited(snap);
+    this.notices.push(`The ${host.label} connected and is now the active engine (${moved}).`);
     host.onClose = () => {
       if (this.browser !== host) return;
       this.browser = null;
-      this.log("Browser player disconnected; using the headless engine.");
-      void this.moveSessionTo(this.headless, false).then(
-        (m) => this.notices.push(`The browser player disconnected; the headless engine took over (${m}). screenshot needs the browser player.`),
+      this.log(`The ${host.label} disconnected; using the headless engine.`);
+      // Tool calls wait for the handoff so they don't see a half-moved scene.
+      this.switching = this.moveSessionTo(this.headless, false).then(
+        (m) => this.notices.push(`The ${host.label} disconnected; the headless engine took over (${m}). screenshot needs a browser tab.`),
         () => {},
       );
+      void this.switching.finally(() => (this.switching = null));
     };
     if (prev && prev !== host) {
       prev.notify({ type: "superseded" });
       prev.onClose = null;
       prev.close();
     }
-    this.log(`Browser player connected (${host.label}).${problems.length ? ` Problems: ${problems.join("; ")}` : ""}`);
+    this.log(`Connected: ${host.label}.${problems.length ? ` Problems: ${problems.join("; ")}` : ""}`);
   }
 
   // ------------------------------------------------------------------ HTTP + WebSocket
 
   private async listen(startPort: number): Promise<void> {
-    const playerDir = this.options.playerDir ?? defaultPlayerDir();
+    const playerDir = this.options.playerDir ?? defaultAppDir("player");
+    const editorDir = this.options.editorDir ?? defaultAppDir("editor");
+    this.hasEditor = existsSync(path.join(editorDir, "index.html"));
     for (let port = startPort; port < startPort + 20; port++) {
-      const server = createServer((req, res) => this.serveHttp(req, res, playerDir));
+      const server = createServer((req, res) => this.serveHttp(req, res, playerDir, editorDir));
       const ok = await new Promise<boolean>((resolve) => {
         server.once("error", () => resolve(false));
         server.listen(port, "127.0.0.1", () => resolve(true));
@@ -199,21 +218,28 @@ export class Bridge {
       this.port = port;
       this.wss = new WebSocketServer({ server, path: "/ws" });
       this.wss.on("connection", (socket, req) => {
-        const host = new BrowserHost(socket, browserLabel(req.headers["user-agent"] ?? ""));
+        const client = new URL(req.url ?? "/", "http://localhost").searchParams.get("client") === "editor" ? "editor" : "player";
+        const host = new BrowserHost(socket, browserLabel(req.headers["user-agent"] ?? "", client));
+        // Requests (file list, save) may come before the tab becomes the active engine.
+        host.onRequest = (method, params) => this.handleTabRequest(method, params);
         this.attachBrowser(host).catch((e) => {
-          this.log(`Browser player failed to initialize: ${(e as Error).message}`);
+          this.log(`The ${host.label} failed to initialize: ${(e as Error).message}`);
           host.close();
         });
       });
       for (const w of this.portWarnings) this.log(w);
       if (this.portWarnings.length) this.log(`Your browser tab must use ${this.url} to see this bridge's changes (hot reload, edits).`);
-      this.log(`Player: ${this.url}  (project ${this.project.root})`);
+      this.log(
+        this.hasEditor
+          ? `Editor: ${this.url}  Player: ${this.url}play/  (project ${this.project.root})`
+          : `Player: ${this.url}  (project ${this.project.root}; build the editor with "pnpm build" to get it at /)`,
+      );
       return;
     }
-    this.log(`Couldn't find a free port in ${startPort}-${startPort + 19}; browser player disabled.`);
+    this.log(`Couldn't find a free port in ${startPort}-${startPort + 19}; the browser editor and player are disabled.`);
   }
 
-  private serveHttp(req: IncomingMessage, res: ServerResponse, playerDir: string): void {
+  private serveHttp(req: IncomingMessage, res: ServerResponse, playerDir: string, editorDir: string): void {
     const url = new URL(req.url ?? "/", "http://localhost");
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Cache-Control", "no-store");
@@ -235,14 +261,23 @@ export class Bridge {
         file = null;
       }
     } else {
-      const rel = url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname.slice(1));
-      const candidate = path.join(playerDir, rel);
-      if (candidate.startsWith(playerDir)) file = candidate;
+      // The editor lives at / and the bare player at /play/ (the player is at / if the editor isn't built).
+      const toPlayer = url.pathname === "/play" || url.pathname.startsWith("/play/") || !this.hasEditor;
+      if (url.pathname === "/play") {
+        res.writeHead(302, { Location: "/play/" + url.search });
+        res.end();
+        return;
+      }
+      const dir = toPlayer ? playerDir : editorDir;
+      const sub = toPlayer && url.pathname.startsWith("/play/") ? url.pathname.slice("/play".length) : url.pathname;
+      const rel = sub === "/" ? "index.html" : decodeURIComponent(sub.slice(1));
+      const candidate = path.join(dir, rel);
+      if (candidate.startsWith(dir)) file = candidate;
     }
     if (!file || !existsSync(file) || statSync(file).isDirectory()) {
-      if (url.pathname === "/" && !existsSync(path.join(playerDir, "index.html"))) {
+      if ((url.pathname === "/" || url.pathname === "/play/") && !existsSync(path.join(playerDir, "index.html"))) {
         res.writeHead(500, { "Content-Type": "text/plain" });
-        res.end(`The Loom player isn't built. Run "pnpm build" in the Loom repo (looked in ${playerDir}).`);
+        res.end(`Loom isn't built. Run "pnpm build" in the Loom repo (looked in ${playerDir}).`);
         return;
       }
       res.writeHead(404, { "Content-Type": "text/plain" });
@@ -319,14 +354,31 @@ export class Bridge {
   /** Forwards an engine call to the active host and keeps the scene snapshot fresh after edits. */
   async call(method: string, params: Record<string, unknown> = {}, mutates = false): Promise<RpcResult> {
     await this.ready;
-    const r = await this.host.call(method, params);
+    if (this.switching) await this.switching;
+    const r = await this.callActive(method, params);
     this.record(method, params);
     if (mutates) await this.refreshSnapshot();
     return r;
   }
 
+  /** Calls the active host; if a browser tab closes mid-call, retries once on the engine that takes over. */
+  private async callActive(method: string, params: Record<string, unknown> = {}): Promise<RpcResult> {
+    const host = this.host;
+    try {
+      return await host.call(method, params);
+    } catch (e) {
+      if (host.kind !== "browser" || !(host as BrowserHost).closed) throw e;
+      await new Promise((r) => setTimeout(r, 0));
+      if (this.switching) await this.switching;
+      return this.host.call(method, params);
+    }
+  }
+
   private record(method: string, params: Record<string, unknown>): void {
-    if (method === "open_scene" || method === "new_scene") this.journal = [{ method, params }];
+    if (method === "open_scene" || method === "new_scene") {
+      this.journal = [{ method, params }];
+      this.journalStale = false;
+    }
     else if (JOURNALED.has(method) && this.journal.length) this.journal.push({ method, params });
   }
 
@@ -344,7 +396,7 @@ export class Bridge {
   private async moveSessionTo(host: Host, toBrowser: boolean): Promise<string> {
     await host.call("stop").catch(() => {});
     const realtime = this.journal.some((j) => j.method === "play" && j.params.manual === false);
-    if (this.journal.length) {
+    if (this.journal.length && !this.journalStale) {
       try {
         for (const j of this.journal) {
           const params = !toBrowser && j.method === "play" ? { ...j.params, manual: true } : j.params;
@@ -357,9 +409,10 @@ export class Bridge {
       }
     }
     if (this.snapshot.file) {
-      await host.call("open_scene", { path: this.snapshot.path ?? "res://(unsaved).scene.json", file: this.snapshot.file });
+      await host.call("open_scene", { path: this.snapshot.path ?? "res://(unsaved).scene.json", file: this.snapshot.file, dirty: this.snapshot.dirty });
       if (!this.snapshot.dirty && this.snapshot.path) await host.call("mark_saved", { path: this.snapshot.path, file: this.snapshot.file });
       this.journal = [];
+      this.journalStale = false;
       return "scene carried over, but undo history and any running game were reset";
     }
     return "no scene was open";
@@ -367,12 +420,18 @@ export class Bridge {
 
   async status(): Promise<string> {
     await this.ready;
-    const st = await this.host.call("status");
+    if (this.switching) await this.switching;
+    const st = await this.callActive("status");
+    const connected = this.browser && !this.browser.closed;
     const lines = [
       `Loom MCP bridge. Project folder: ${this.project.root}`,
-      this.url
-        ? `Browser player: ${this.url} ${this.browser && !this.browser.closed ? "(connected; tools run in the browser)" : "(not connected; open it in Chrome/Edge to see the game and enable screenshots)"}`
-        : "Browser player: disabled",
+      !this.url
+        ? "Browser: disabled"
+        : `Browser: ${this.hasEditor ? `editor at ${this.url} (game-only view at ${this.url}play/)` : `player at ${this.url}`}. ${
+            connected
+              ? `Connected (${this.browser!.label}): tools run in the browser${this.browser!.label.includes("editor") ? " and the human sees your edits live" : ""}.`
+              : "Not connected: open it in Chrome/Edge to see the game and enable screenshots."
+          }`,
       `Active engine: ${this.host.label}`,
       st.text,
     ];
@@ -522,7 +581,54 @@ export class Bridge {
     return `Saved ${target} (${file.nodes.length} node entries, where an instance counts as one; ${file.connections.length} connections).`;
   }
 
+  // ------------------------------------------------------------------ editor tab requests
+
+  /** Requests from the editor UI: file access and saving go through the bridge, which owns the folder. */
+  private async handleTabRequest(method: string, params: Record<string, unknown>): Promise<unknown> {
+    await this.ready;
+    const str = (k: string): string => {
+      const v = params[k];
+      if (typeof v !== "string") throw new ProjectError(`Missing "${k}".`);
+      return v;
+    };
+    switch (method) {
+      case "info":
+        return { project: this.project.root, name: this.project.config.name, port: this.port };
+      case "list_files":
+        return this.project.list(typeof params.dir === "string" ? params.dir : "res://");
+      case "read_file":
+        return this.project.read(str("path"));
+      case "write_file":
+        return this.writeFile(str("path"), str("content"));
+      case "save_scene":
+        return this.saveScene(typeof params.path === "string" ? params.path : undefined);
+      case "open_scene":
+        return this.openScene(str("path"), params.discardChanges === true);
+      case "new_scene":
+        return this.newScene(str("path"), str("rootType"), str("rootName"), params.discardChanges === true, false);
+      default:
+        throw new ProjectError(`Unknown editor request "${method}".`);
+    }
+  }
+
+  private onTabEdited(snapshot: unknown): void {
+    this.journalStale = true;
+    const snap = snapshot as { path?: unknown; file?: unknown; dirty?: unknown } | null;
+    if (snap && typeof snap === "object" && snap.file && typeof snap.file === "object") {
+      this.snapshot = { path: typeof snap.path === "string" ? snap.path : null, file: snap.file as SceneFile, dirty: snap.dirty === true };
+    }
+  }
+
+  private notifyFilesChanged(): void {
+    if (this.filesTimer) return;
+    this.filesTimer = setTimeout(() => {
+      this.filesTimer = null;
+      this.browser?.notify({ type: "files_changed" });
+    }, 150);
+  }
+
   async close(): Promise<void> {
+    if (this.filesTimer) clearTimeout(this.filesTimer);
     this.project.close();
     this.browser?.close();
     this.headless.close();
@@ -531,19 +637,19 @@ export class Bridge {
   }
 }
 
-function defaultPlayerDir(): string {
+function defaultAppDir(app: "player" | "editor"): string {
   const here = path.dirname(fileURLToPath(import.meta.url));
-  for (const c of [path.resolve(here, "../../player/dist"), path.resolve(here, "../player"), path.resolve(here, "player")]) {
+  for (const c of [path.resolve(here, `../../${app}/dist`), path.resolve(here, `../${app}`), path.resolve(here, app)]) {
     if (existsSync(path.join(c, "index.html"))) return c;
   }
-  return path.resolve(here, "../../player/dist");
+  return path.resolve(here, `../../${app}/dist`);
 }
 
-/** "browser player (Chrome 131)" from a user-agent string. */
-function browserLabel(ua: string): string {
+/** "browser editor (Chrome 131)" from a user-agent string. */
+function browserLabel(ua: string, client: "editor" | "player"): string {
   const m = /(Edg|OPR|Firefox|Chrome|Version)\/(\d+)/.exec(ua.replace(/Chrome\/[\d.]+ (Safari\/[\d.]+ )?(Edg|OPR)/, "$2"));
   const names: Record<string, string> = { Edg: "Edge", OPR: "Opera", Firefox: "Firefox", Chrome: "Chrome", Version: "Safari" };
-  return m ? `browser player (${names[m[1]!]} ${m[2]})` : "browser player";
+  return m ? `browser ${client} (${names[m[1]!]} ${m[2]})` : `browser ${client}`;
 }
 
 const JOURNALED = new Set([

@@ -81,7 +81,11 @@ export class Project {
     mkdirSync(path.dirname(fsPath), { recursive: true });
     writeFileSync(fsPath, content);
     this.recentWrites.set(fsPath, hash(content));
+    this.onWrite?.(this.fromFs(fsPath));
   }
+
+  /** Called after every write() (the bridge tells editor tabs to refresh their file list). */
+  onWrite: ((resPath: string) => void) | null = null;
 
   /** Lists files under a res:// folder. */
   list(dir = "res://", recursive = true): { path: string; size: number }[] {

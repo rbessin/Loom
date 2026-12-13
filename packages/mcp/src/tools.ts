@@ -18,6 +18,7 @@ Key facts:
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
 - Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").
+- The human may have the Loom editor open (get_status says so): your edits show up live there, and they can edit too. When they say "this" or "the selected node", get_status shows the editor selection. Their unsaved edits are part of the scene you see.
 - The game only advances when you call step (play defaults to manual stepping), so runs are deterministic.
 - Input actions come from loom.project.json: move_left, move_right, move_up, move_down, jump, ui_accept, ...
 
@@ -70,7 +71,7 @@ export function createMcpServer(bridge: Bridge): McpServer {
   const strip = (args: Record<string, unknown>) => Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
 
   // ---------------------------------------------------------------- inspect
-  tool("get_status", "Project folder, browser player URL, open scene, whether the game is running, loaded scripts and script errors. Call this first.", {}, () => bridge.status(), true);
+  tool("get_status", "Project folder, editor URL, the editor's selection, open scene, whether the game is running, loaded scripts and script errors. Call this first.", {}, () => bridge.status(), true);
   tool(
     "get_tree",
     "Compact text tree of the scene: one line per node with type, script, non-default props and groups, then signal connections. Use source \"game\" while playing to see live positions and floor/wall state.",
@@ -197,7 +198,7 @@ export function createMcpServer(bridge: Bridge): McpServer {
   // ---------------------------------------------------------------- run
   tool(
     "play",
-    "Starts the game from the edited scene (or another scene file). By default it's paused until you call step (deterministic). realtime: true runs it live in the browser player for a human to play.",
+    "Starts the game from the edited scene (or another scene file). By default it's paused until you call step (deterministic). realtime: true runs it live in the browser for a human to play.",
     { scene: z.string().optional(), realtime: z.boolean().optional() },
     (a) => call("play", { ...strip(a), manual: a.realtime !== true }),
   );
@@ -226,7 +227,7 @@ export function createMcpServer(bridge: Bridge): McpServer {
   );
   tool(
     "screenshot",
-    "PNG of what the browser player shows (the running game, or the edited scene). Requires the browser player to be open. collisions: true outlines collision shapes.",
+    "PNG of the running game, or of the edited scene as the game camera sees it. Needs a browser tab (the editor or the player) to be open. collisions: true outlines collision shapes.",
     { collisions: z.boolean().optional() },
     async (a) => {
       if (a.collisions !== undefined) await bridge.call("set_debug", { collisions: a.collisions === true });
