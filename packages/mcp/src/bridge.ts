@@ -54,6 +54,8 @@ export class Bridge {
   private snapshot: { path: string | null; file: SceneFile | null; dirty: boolean } = { path: null, file: null, dirty: false };
   private compiled = new Map<string, string>();
   private ready: Promise<void>;
+  private portWarnings: string[] = [];
+  private readonly startedAt = new Date().toISOString();
   private log = (msg: string) => process.stderr.write(`[loom] ${msg}\n`);
 
   constructor(private readonly options: BridgeOptions) {
@@ -177,7 +179,10 @@ export class Bridge {
         server.once("error", () => resolve(false));
         server.listen(port, "127.0.0.1", () => resolve(true));
       });
-      if (!ok) continue;
+      if (!ok) {
+        this.portWarnings.push(await describeBusyPort(port));
+        continue;
+      }
       this.server = server;
       this.port = port;
       this.wss = new WebSocketServer({ server, path: "/ws" });
@@ -188,6 +193,8 @@ export class Bridge {
           host.close();
         });
       });
+      for (const w of this.portWarnings) this.log(w);
+      if (this.portWarnings.length) this.log(`Your browser tab must use ${this.url} to see this bridge's changes (hot reload, edits).`);
       this.log(`Player: ${this.url}  (project ${this.project.root})`);
       return;
     }
@@ -198,6 +205,11 @@ export class Bridge {
     const url = new URL(req.url ?? "/", "http://localhost");
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Cache-Control", "no-store");
+    if (url.pathname === "/__loom") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ loom: true, pid: process.pid, project: this.project.root, startedAt: this.startedAt }));
+      return;
+    }
     if (url.pathname === "/favicon.ico") {
       res.writeHead(204);
       res.end();
@@ -394,4 +406,21 @@ function defaultPlayerDir(): string {
     if (existsSync(path.join(c, "index.html"))) return c;
   }
   return path.resolve(here, "../../player/dist");
+}
+
+/** Explains who holds a busy port, so a stale bridge isn't mistaken for this one. */
+async function describeBusyPort(port: number): Promise<string> {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 700);
+    const r = await fetch(`http://127.0.0.1:${port}/__loom`, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (r.ok) {
+      const info = (await r.json()) as { pid?: number; project?: string; startedAt?: string };
+      return `Port ${port} is used by another Loom bridge (pid ${info.pid}, project ${info.project}, started ${info.startedAt}). Stop it if it's left over; browser tabs on port ${port} talk to it, not to this bridge.`;
+    }
+  } catch {
+    // Not reachable or not ours.
+  }
+  return `Port ${port} is busy (another program, or a Loom bridge from before this check existed). Browser tabs on port ${port} don't talk to this bridge.`;
 }
