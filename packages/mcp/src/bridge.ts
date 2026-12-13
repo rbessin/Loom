@@ -56,6 +56,9 @@ export class Bridge {
   private compiled = new Map<string, string>();
   private ready: Promise<void>;
   private portWarnings: string[] = [];
+  /** Host calls since the scene was opened, replayed when the active host changes (keeps undo + running game). */
+  private journal: { method: string; params: Record<string, unknown> }[] = [];
+  private notices: string[] = [];
   private typeChecker: ScriptTypeChecker | null = null;
   private readonly typeErrors = new Map<string, string[]>();
   private readonly startedAt = new Date().toISOString();
@@ -79,7 +82,9 @@ export class Bridge {
     if (this.project.config.mainScene && this.project.exists(this.project.config.mainScene)) {
       try {
         const path = this.project.config.mainScene;
-        await this.host.call("open_scene", { path, file: JSON.parse(this.project.read(path)) });
+        const params = { path, file: JSON.parse(this.project.read(path)) };
+        await this.host.call("open_scene", params);
+        this.record("open_scene", params);
         await this.refreshSnapshot();
       } catch (e) {
         this.log(`Couldn't open main scene: ${(e as Error).message}`);
@@ -156,20 +161,17 @@ export class Bridge {
     const prev = this.browser;
     await this.refreshSnapshot();
     const problems = await this.syncHost(host);
-    if (this.snapshot.file) {
-      await host.call("open_scene", { path: this.snapshot.path ?? "res://(unsaved).scene.json", file: this.snapshot.file });
-      if (!this.snapshot.dirty && this.snapshot.path) await host.call("mark_saved", { path: this.snapshot.path, file: this.snapshot.file });
-    }
+    const moved = await this.moveSessionTo(host, true);
     this.browser = host;
+    this.notices.push(`The browser player connected and is now the active engine (${moved}).`);
     host.onClose = () => {
       if (this.browser !== host) return;
       this.browser = null;
       this.log("Browser player disconnected; using the headless engine.");
-      void (async () => {
-        if (this.snapshot.file) {
-          await this.headless.call("open_scene", { path: this.snapshot.path ?? "res://(unsaved).scene.json", file: this.snapshot.file }).catch(() => {});
-        }
-      })();
+      void this.moveSessionTo(this.headless, false).then(
+        (m) => this.notices.push(`The browser player disconnected; the headless engine took over (${m}). screenshot needs the browser player.`),
+        () => {},
+      );
     };
     if (prev && prev !== host) {
       prev.notify({ type: "superseded" });
@@ -268,6 +270,7 @@ export class Bridge {
         const st = (await this.host.call("status")).data as { scenePath: string | null; dirty: boolean };
         if (st.scenePath === resPath && !st.dirty) {
           await this.host.call("open_scene", { path: resPath, file });
+          this.record("open_scene", { path: resPath, file });
           await this.refreshSnapshot();
           this.log(`Reopened ${resPath} after it changed on disk.`);
         }
@@ -295,8 +298,49 @@ export class Bridge {
   async call(method: string, params: Record<string, unknown> = {}, mutates = false): Promise<RpcResult> {
     await this.ready;
     const r = await this.host.call(method, params);
+    this.record(method, params);
     if (mutates) await this.refreshSnapshot();
     return r;
+  }
+
+  private record(method: string, params: Record<string, unknown>): void {
+    if (method === "open_scene" || method === "new_scene") this.journal = [{ method, params }];
+    else if (JOURNALED.has(method) && this.journal.length) this.journal.push({ method, params });
+  }
+
+  /** Messages for the agent about things that happened between tool calls (host switches). */
+  takeNotices(): string[] {
+    const n = this.notices;
+    this.notices = [];
+    return n;
+  }
+
+  /**
+   * Rebuilds the session on another host by replaying everything since the scene was opened, so
+   * undo history and a stepped game carry over. Falls back to the scene snapshot if replay fails.
+   */
+  private async moveSessionTo(host: Host, toBrowser: boolean): Promise<string> {
+    await host.call("stop").catch(() => {});
+    const realtime = this.journal.some((j) => j.method === "play" && j.params.manual === false);
+    if (this.journal.length) {
+      try {
+        for (const j of this.journal) {
+          const params = !toBrowser && j.method === "play" ? { ...j.params, manual: true } : j.params;
+          await host.call(j.method, params);
+        }
+        const playing = this.journal.some((j) => j.method === "play") && this.journal.findLast((j) => j.method === "play" || j.method === "stop")?.method === "play";
+        return `scene, undo history${playing ? (realtime && !toBrowser ? " and the game (restarted: a real-time run can't be replayed)" : " and the running game") : ""} carried over`;
+      } catch (e) {
+        this.log(`Replay on the new host failed (${(e as Error).message}); falling back to the saved snapshot.`);
+      }
+    }
+    if (this.snapshot.file) {
+      await host.call("open_scene", { path: this.snapshot.path ?? "res://(unsaved).scene.json", file: this.snapshot.file });
+      if (!this.snapshot.dirty && this.snapshot.path) await host.call("mark_saved", { path: this.snapshot.path, file: this.snapshot.file });
+      this.journal = [];
+      return "scene carried over, but undo history and any running game were reset";
+    }
+    return "no scene was open";
   }
 
   async status(): Promise<string> {
@@ -442,6 +486,12 @@ function defaultPlayerDir(): string {
   }
   return path.resolve(here, "../../player/dist");
 }
+
+const JOURNALED = new Set([
+  "add_node", "set_prop", "delete_node", "rename_node", "reparent_node", "instance_scene", "attach_script",
+  "connect_signal", "disconnect_signal", "add_to_group", "remove_from_group", "undo", "redo", "mark_saved",
+  "play", "stop", "step", "send_input", "set_debug",
+]);
 
 /** Explains who holds a busy port, so a stale bridge isn't mistaken for this one. */
 async function describeBusyPort(port: number): Promise<string> {

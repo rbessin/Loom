@@ -53,11 +53,14 @@ export function createMcpServer(bridge: Bridge): McpServer {
         try {
           const r = await handler(args);
           const res = typeof r === "string" ? { text: r } : r;
+          const notices = bridge.takeNotices();
+          if (notices.length) res.text = `${notices.map((n) => `Note: ${n}`).join("\n")}\n\n${res.text}`;
           const content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[] = [{ type: "text", text: res.text }];
           if (res.image) content.push({ type: "image", data: res.image, mimeType: "image/png" });
           return { content };
         } catch (e) {
-          return { content: [{ type: "text" as const, text: (e as Error).message }], isError: true };
+          const notices = bridge.takeNotices().map((n) => `Note: ${n}\n\n`).join("");
+          return { content: [{ type: "text" as const, text: notices + (e as Error).message }], isError: true };
         }
       },
     );
