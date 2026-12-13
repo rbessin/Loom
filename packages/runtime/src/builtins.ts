@@ -18,7 +18,7 @@ export function registerBuiltins(registry: NodeRegistry): NodeRegistry {
   registry.register(CanvasItem, { abstract: true, description: "Base for anything drawn in 2D (visible, modulate, zIndex)." });
   registry.register(Node2D, { description: "2D transform (position, rotation, scale). Base of all 2D nodes." });
   registry.register(Sprite2D, { description: "Draws a texture or one frame of a sprite sheet." });
-  registry.register(ColorRect, { description: "Solid-color rectangle, centered by default. Good for prototyping without art." });
+  registry.register(ColorRect, { description: "Solid-color rectangle, centered by default; cornerRadius rounds it (half the size = circle). Good for prototyping without art." });
   registry.register(Label, { description: "Draws text." });
   registry.register(Camera2D, { description: "Current camera's position is the screen center. Supports zoom, limits, smoothing." });
   registry.register(CanvasLayer, { description: "Draws its children in screen space, ignoring the camera. Use for HUDs and menus." });

@@ -167,14 +167,15 @@ export class PixiRenderer implements Renderer {
   private updateContent(n: CanvasItem, e: Entry): void {
     const mod = n.getEffectiveModulate();
     if (n instanceof ColorRect) {
-      const key = `${n.size.x},${n.size.y},${n.centered},${n.color.toHex()},${mod.toHex()}`;
+      const key = `${n.size.x},${n.size.y},${n.centered},${n.cornerRadius},${n.color.toHex()},${mod.toHex()}`;
       if (key !== e.key) {
         e.child?.destroy();
         const g = new Graphics();
         const x = n.centered ? -n.size.x / 2 : 0;
         const y = n.centered ? -n.size.y / 2 : 0;
         const c = n.color;
-        g.rect(x, y, n.size.x, n.size.y).fill({ color: rgb(c.r * mod.r, c.g * mod.g, c.b * mod.b), alpha: c.a * mod.a });
+        const radius = Math.min(n.cornerRadius, Math.abs(n.size.x) / 2, Math.abs(n.size.y) / 2);
+        (radius > 0 ? g.roundRect(x, y, n.size.x, n.size.y, radius) : g.rect(x, y, n.size.x, n.size.y)).fill({ color: rgb(c.r * mod.r, c.g * mod.g, c.b * mod.b), alpha: c.a * mod.a });
         e.root.addChild(g);
         e.child = g;
         e.key = key;

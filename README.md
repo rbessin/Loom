@@ -13,7 +13,7 @@ pnpm install
 pnpm build
 ```
 
-Then open this folder in Claude Code. `.mcp.json` registers the `loom` MCP server for `examples/platformer`; approve it when asked. Open http://localhost:7357 to watch the game in the browser player (the bridge picks the next free port if 7357 is taken; it prints the URL on stderr). Without the page open, the agent works against a headless engine; `screenshot` needs the page.
+Then open this folder in Claude Code. `.mcp.json` registers the `loom` MCP server for `examples/platformer`; approve it when asked. Open http://localhost:7357 to watch the game in the browser player (if 7357 is taken the bridge uses the next free port and says who holds 7357; the URL is printed on stderr and shown by the `get_status` tool). Without the page open, the agent works against a headless engine; `screenshot` needs the page.
 
 Try: "Using the loom tools, add a moving platform between the second and third ledge and test that the player can ride it."
 

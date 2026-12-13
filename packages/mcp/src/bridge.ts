@@ -199,7 +199,7 @@ export class Bridge {
       this.port = port;
       this.wss = new WebSocketServer({ server, path: "/ws" });
       this.wss.on("connection", (socket, req) => {
-        const host = new BrowserHost(socket, req.headers["user-agent"]?.slice(0, 60) ?? "browser");
+        const host = new BrowserHost(socket, browserLabel(req.headers["user-agent"] ?? ""));
         this.attachBrowser(host).catch((e) => {
           this.log(`Browser player failed to initialize: ${(e as Error).message}`);
           host.close();
@@ -461,7 +461,7 @@ export class Bridge {
       const file = parseSceneFile(content, resPath);
       this.project.write(resPath, stableStringify(file));
       await this.call("set_scene_file", { path: resPath, file });
-      return `Saved ${resPath} (${file.nodes.length} nodes). It's available for instance_scene and open_scene.`;
+      return `Saved ${resPath} (${file.nodes.length} node entries; an instance counts as one). It's available for instance_scene and open_scene.`;
     }
     if (resPath === `res://${PROJECT_FILE}`) {
       JSON.parse(content);
@@ -519,7 +519,7 @@ export class Bridge {
     this.project.write(target, stableStringify(file));
     await this.call("mark_saved", { path: target, file }, true);
     await this.call("set_scene_file", { path: target, file });
-    return `Saved ${target} (${file.nodes.length} nodes, ${file.connections.length} connections).`;
+    return `Saved ${target} (${file.nodes.length} node entries, where an instance counts as one; ${file.connections.length} connections).`;
   }
 
   async close(): Promise<void> {
@@ -537,6 +537,13 @@ function defaultPlayerDir(): string {
     if (existsSync(path.join(c, "index.html"))) return c;
   }
   return path.resolve(here, "../../player/dist");
+}
+
+/** "browser player (Chrome 131)" from a user-agent string. */
+function browserLabel(ua: string): string {
+  const m = /(Edg|OPR|Firefox|Chrome|Version)\/(\d+)/.exec(ua.replace(/Chrome\/[\d.]+ (Safari\/[\d.]+ )?(Edg|OPR)/, "$2"));
+  const names: Record<string, string> = { Edg: "Edge", OPR: "Opera", Firefox: "Firefox", Chrome: "Chrome", Version: "Safari" };
+  return m ? `browser player (${names[m[1]!]} ${m[2]})` : "browser player";
 }
 
 const JOURNALED = new Set([

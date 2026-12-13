@@ -89,7 +89,7 @@ await t("write_script", {
   path: "res://scripts/Enemy.ts",
   source: `import { CharacterBody2D, prop } from "@loom/runtime";
 
-/** Walks back and forth, turning around at walls and ledges. */
+/** Walks back and forth, turning around at walls. */
 export class Enemy extends CharacterBody2D {
   @prop speed = 80;
   @prop({ enum: ["left", "right"] }) startDirection: "left" | "right" = "left";

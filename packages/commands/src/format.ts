@@ -63,7 +63,7 @@ export function formatTree(root: Node, registry: NodeRegistry, opts: TreeFormatO
     const label = isRoot ? n.getPath() : n.name;
     const typeLabel = n._instanceOf ? `instance ${n._instanceOf}` : n.scriptPath ? `${n.nativeTypeName}` : n.typeName;
     const bits: string[] = [];
-    if (n.scriptPath && !n._instanceOf) bits.push(`script=${n.scriptPath}`);
+    if (n.scriptPath) bits.push(`script=${n.scriptPath}`);
     const sum = summarizeNode(n, registry);
     if (sum) bits.push(sum);
     const groups = n.getGroups();

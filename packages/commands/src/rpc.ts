@@ -213,7 +213,7 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       return {
         text:
           `Game running from ${optStr(p, "scene") ?? session.scenePath ?? "the edited scene"} (${manual ? "manual: advance with step" : "real time"}). ` +
-          `ready() has run for ${tree.getNodeCount()} nodes.` +
+          `ready() has run for ${tree.getNodeCount()} nodes (instance contents included).` +
           (logs.length ? `\nLogs:\n${logs.map((e) => `[${e.level}]${e.source ? ` ${e.source}` : ""}: ${e.message}`).join("\n")}` : ""),
       };
     },

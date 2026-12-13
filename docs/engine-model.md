@@ -38,20 +38,20 @@ A **scene tree** (`SceneTree`) owns a root `Node` and runs the frame loop. Each 
 
 Built-in node types for the MVP (Godot names):
 
-| Type                                                       | Purpose                                                                                                        |
-| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `Node`                                                     | Base. No transform. Dimension-agnostic.                                                                        |
-| `CanvasItem`                                               | Abstract base for anything drawn in 2D: `visible`, `modulate`, `zIndex`.                                       |
-| `Node2D`                                                   | 2D transform: `position`, `rotation`, `scale`, `skew`, `globalPosition`, `toLocal`, `toGlobal`.                |
-| `Sprite2D`                                                 | Texture, `frame`, `hframes`/`vframes`, `flipH`/`flipV`, `offset`, `centered`.                                  |
-| `ColorRect`                                                | Solid rectangle (`size`, `color`, `centered`). A `Node2D` here, for art-free prototypes.                       |
-| `Label`                                                    | Text: `text`, `fontSize`, `color`, `horizontalAlignment`, `font`.                                              |
-| `CanvasLayer`                                              | Draws its descendants in screen space, ignoring the camera (`layer`, `offset`, `visible`). For HUDs and menus. |
-| `Camera2D`                                                 | `enabled` + `makeCurrent()`, `zoom`, `offset`, limits, position smoothing.                                     |
-| `CollisionShape2D`                                         | Inline shape: rectangle (`size`), circle (`radius`), capsule (`radius`, `height`). Child of a body or area.    |
-| `StaticBody2D`, `RigidBody2D`, `CharacterBody2D`, `Area2D` | Physics, backed by Rapier (§8).                                                                                |
-| `AnimatableBody2D`                                         | Static body moved from code (moving platforms, doors). Characters standing on it ride along.                   |
-| `Timer`                                                    | `waitTime`, `oneShot`, `autostart`, `timeout` signal.                                                          |
+| Type                                                       | Purpose                                                                                                                                 |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `Node`                                                     | Base. No transform. Dimension-agnostic.                                                                                                 |
+| `CanvasItem`                                               | Abstract base for anything drawn in 2D: `visible`, `modulate`, `zIndex`.                                                                |
+| `Node2D`                                                   | 2D transform: `position`, `rotation`, `scale`, `skew`, `globalPosition`, `toLocal`, `toGlobal`.                                         |
+| `Sprite2D`                                                 | Texture, `frame`, `hframes`/`vframes`, `flipH`/`flipV`, `offset`, `centered`.                                                           |
+| `ColorRect`                                                | Solid rectangle (`size`, `color`, `centered`, `cornerRadius` for rounded shapes and circles). A `Node2D` here, for art-free prototypes. |
+| `Label`                                                    | Text: `text`, `fontSize`, `color`, `horizontalAlignment`, `font`.                                                                       |
+| `CanvasLayer`                                              | Draws its descendants in screen space, ignoring the camera (`layer`, `offset`, `visible`). For HUDs and menus.                          |
+| `Camera2D`                                                 | `enabled` + `makeCurrent()`, `zoom`, `offset`, limits, position smoothing.                                                              |
+| `CollisionShape2D`                                         | Inline shape: rectangle (`size`), circle (`radius`), capsule (`radius`, `height`). Child of a body or area.                             |
+| `StaticBody2D`, `RigidBody2D`, `CharacterBody2D`, `Area2D` | Physics, backed by Rapier (§8).                                                                                                         |
+| `AnimatableBody2D`                                         | Static body moved from code (moving platforms, doors). Characters standing on it ride along.                                            |
+| `Timer`                                                    | `waitTime`, `oneShot`, `autostart`, `timeout` signal.                                                                                   |
 
 Planned but not in M1: `AnimatedSprite2D`, `AudioStreamPlayer`, tweens.
 

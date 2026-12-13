@@ -127,7 +127,7 @@ describe("M1 done-check: an agent builds a platformer through MCP alone", () => 
 
     const tree = await tool("get_tree");
     expect(tree).toContain("Player (CharacterBody2D) script=res://scripts/Player.ts pos=(200,540) groups=[player]");
-    expect(tree).toContain("Coin1 (instance res://scenes/Coin.scene.json) pos=(700,430)");
+    expect(tree).toContain("Coin1 (instance res://scenes/Coin.scene.json) script=res://scripts/Coin.ts pos=(700,430)");
 
     // The saved file is clean JSON an agent could also edit by hand.
     const saved = JSON.parse(readFileSync(path.join(dir, "scenes", "Main.scene.json"), "utf8"));
