@@ -1,0 +1,265 @@
+import { LoomError, parseSceneFile, type LogLevel, type ProjectConfig } from "@loom/runtime";
+import type { EditorSession, Source } from "./EditorSession";
+
+export interface RpcRequest {
+  id: number;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+export interface RpcResult {
+  /** Agent-readable text. */
+  text: string;
+  /** Structured data for programmatic callers (the bridge uses this for save/serialize). */
+  data?: unknown;
+  /** PNG as base64 (no data: prefix). */
+  image?: string;
+}
+
+export type RpcResponse = { id: number; ok: true; result: RpcResult } | { id: number; ok: false; error: string };
+
+export interface HostExtras {
+  /** Host kind shown in status ("browser" or "headless"). */
+  kind: string;
+  screenshot?: () => Promise<string>;
+}
+
+type Params = Record<string, unknown>;
+
+function str(p: Params, key: string, required = true): string {
+  const v = p[key];
+  if (v === undefined || v === null) {
+    if (required) throw new LoomError(`Missing required parameter "${key}".`);
+    return "";
+  }
+  if (typeof v !== "string") throw new LoomError(`Parameter "${key}" must be a string, got ${JSON.stringify(v)}.`);
+  return v;
+}
+function optStr(p: Params, key: string): string | undefined {
+  return p[key] === undefined || p[key] === null ? undefined : str(p, key);
+}
+function optNum(p: Params, key: string): number | undefined {
+  const v = p[key];
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "number") throw new LoomError(`Parameter "${key}" must be a number, got ${JSON.stringify(v)}.`);
+  return v;
+}
+function source(p: Params): Source {
+  const s = p.source ?? "scene";
+  if (s !== "scene" && s !== "game") throw new LoomError(`"source" must be "scene" or "game", got ${JSON.stringify(s)}.`);
+  return s;
+}
+
+/** Brief one-line descriptions, used by the bridge for MCP tool descriptions. */
+export const TOOL_DOCS: Record<string, string> = {};
+
+/**
+ * Dispatches host RPC calls onto an EditorSession. Both the browser player and the headless
+ * host use this, so agents see identical behavior either way.
+ */
+export function createRpcHandler(session: EditorSession, extras: HostExtras) {
+  const handlers: Record<string, (p: Params) => Promise<RpcResult> | RpcResult> = {
+    status: () => {
+      const lines = [
+        `host: ${extras.kind}`,
+        `project: ${session.project.name}`,
+        `scene: ${session.hasScene ? `${session.scenePath ?? "(unsaved)"} root=${session.sceneRoot.getPath()} nodes=${session.editTree.getNodeCount()}${session.isDirty ? " (unsaved changes)" : ""}` : "(none open)"}`,
+        `game: ${session.isPlaying ? `running${session.isManual ? " (manual stepping)" : " (real time)"} frame=${session.gameTree!.physicsFrames}` : "stopped"}`,
+        `scripts loaded: ${session.registry.scriptPaths().join(", ") || "(none)"}`,
+      ];
+      if (session.scriptErrors.size) {
+        lines.push("script errors:");
+        for (const [p, e] of session.scriptErrors) lines.push(`  ${p}: ${e}`);
+      }
+      lines.push(`undo: ${session.stack.undoLabel() ?? "(nothing)"}; redo: ${session.stack.redoLabel() ?? "(nothing)"}`);
+      return { text: lines.join("\n"), data: { playing: session.isPlaying, scenePath: session.scenePath, dirty: session.hasScene && session.isDirty } };
+    },
+
+    set_project: (p) => {
+      session.setProject(p.config as ProjectConfig);
+      return { text: "Project settings updated." };
+    },
+    set_scene_file: (p) => {
+      const path = str(p, "path");
+      session.scenes.set(path, parseSceneFile(p.file, path));
+      return { text: `Registered ${path}.` };
+    },
+    remove_scene_file: (p) => {
+      session.scenes.delete(str(p, "path"));
+      return { text: "ok" };
+    },
+    open_scene: (p) => {
+      const path = str(p, "path");
+      const warnings = session.openScene(path, parseSceneFile(p.file, path));
+      const tree = session.getTreeText();
+      return { text: `Opened ${path}.${warnings.length ? `\nWarnings:\n- ${warnings.join("\n- ")}` : ""}\n${tree}` };
+    },
+    new_scene: (p) => {
+      session.newScene(str(p, "rootType"), str(p, "name"), optStr(p, "path") ?? null);
+      return { text: `New scene${session.scenePath ? ` ${session.scenePath}` : ""} with root ${session.sceneRoot.getPath()} (${str(p, "rootType")}). Save it with save_scene.` };
+    },
+    serialize_scene: () => ({ text: "ok", data: session.serialize() }),
+    mark_saved: (p) => {
+      const path = str(p, "path");
+      session.markSaved(path, parseSceneFile(p.file, path));
+      return { text: `Saved ${path}.` };
+    },
+    load_script: (p) => {
+      const path = str(p, "path");
+      const r = session.loadScript(path, str(p, "code"));
+      return {
+        text: `Loaded ${path}: class ${r.className} extends ${r.base}.${r.replaced ? ` Hot-reloaded ${r.replaced} node(s) in the scene.` : ""}`,
+        data: r,
+      };
+    },
+    script_error: (p) => {
+      session.setScriptError(str(p, "path"), str(p, "message"));
+      return { text: "ok" };
+    },
+
+    get_tree: (p) => ({ text: session.getTreeText(optStr(p, "path") ?? ".", optNum(p, "depth"), source(p)) }),
+    get_node: (p) => {
+      const info = session.getNodeInfo(str(p, "path"), source(p));
+      return { text: JSON.stringify(info, null, 2), data: info };
+    },
+    list_node_types: (p) => ({ text: session.listNodeTypes(optStr(p, "type")) }),
+
+    add_node: (p) => {
+      const n = session.addNode(str(p, "parent"), str(p, "type"), optStr(p, "name"), (p.props as Params) ?? {}, {
+        ...(optNum(p, "index") === undefined ? {} : { index: optNum(p, "index")! }),
+        ...(optStr(p, "script") ? { script: optStr(p, "script")! } : {}),
+      });
+      return { text: `Added ${n.getPath()} (${n.nativeTypeName}${n.scriptPath ? `, script ${n.scriptPath}` : ""}).` };
+    },
+    set_prop: (p) => {
+      const path = str(p, "path");
+      if (p.props !== undefined) {
+        session.setProps(path, p.props as Params);
+        return { text: `Set ${Object.keys(p.props as Params).join(", ")} on ${session.resolve(path).getPath()}.` };
+      }
+      session.setProp(path, str(p, "prop"), p.value);
+      const node = session.resolve(path);
+      const def = session.registry.getPropDef(node, str(p, "prop"));
+      return { text: `${node.getPath()}.${def.name} = ${JSON.stringify(session.getNodeInfo(path).props && (session.getNodeInfo(path).props as Params)[def.name])}` };
+    },
+    delete_node: (p) => {
+      const path = session.resolve(str(p, "path")).getPath();
+      session.deleteNode(str(p, "path"));
+      return { text: `Deleted ${path}.` };
+    },
+    rename_node: (p) => {
+      const node = session.resolve(str(p, "path"));
+      const old = node.getPath();
+      session.renameNode(str(p, "path"), str(p, "name"));
+      return { text: `Renamed ${old} to ${session.editTree.getNodeById(node.id)!.getPath()}.` };
+    },
+    reparent_node: (p) => {
+      const node = session.resolve(str(p, "path"));
+      session.reparentNode(str(p, "path"), str(p, "newParent"), optNum(p, "index"), p.keepGlobalTransform !== false);
+      return { text: `Moved to ${session.editTree.getNodeById(node.id)!.getPath()}.` };
+    },
+    instance_scene: (p) => {
+      const n = session.instanceScene(str(p, "parent"), str(p, "scene"), optStr(p, "name"), (p.props as Params) ?? {}, optNum(p, "index"));
+      return { text: `Instanced ${str(p, "scene")} at ${n.getPath()}.` };
+    },
+    attach_script: (p) => {
+      const script = p.script === null ? null : str(p, "script");
+      session.attachScript(str(p, "path"), script);
+      const n = session.resolve(str(p, "path"));
+      return { text: script ? `${n.getPath()} now runs ${script} (class ${session.registry.infoForNode(n).name}).` : `Detached the script from ${n.getPath()}.` };
+    },
+    connect_signal: (p) => {
+      session.connectSignal(str(p, "from"), str(p, "signal"), str(p, "to"), str(p, "method"), p.flags as never);
+      return { text: `Connected ${session.resolve(str(p, "from")).getPath()}.${str(p, "signal")} -> ${session.resolve(str(p, "to")).getPath()}.${str(p, "method")}.` };
+    },
+    disconnect_signal: (p) => {
+      session.disconnectSignal(str(p, "from"), str(p, "signal"), str(p, "to"), str(p, "method"));
+      return { text: "Disconnected." };
+    },
+    add_to_group: (p) => {
+      session.addToGroup(str(p, "path"), str(p, "group"));
+      return { text: `${session.resolve(str(p, "path")).getPath()} is in groups: ${session.resolve(str(p, "path")).getGroups().join(", ")}.` };
+    },
+    remove_from_group: (p) => {
+      session.removeFromGroup(str(p, "path"), str(p, "group"));
+      return { text: "Removed." };
+    },
+    undo: () => ({ text: `Undid: ${session.undo()}.` }),
+    redo: () => ({ text: `Redid: ${session.redo()}.` }),
+
+    play: async (p) => {
+      const seq = session.logger.lastSeq;
+      const manual = p.manual !== false && p.realtime !== true;
+      const tree = await session.play({ manual, ...(optStr(p, "scene") ? { scene: optStr(p, "scene")! } : {}) });
+      const logs = session.logger.getEntries(seq).filter((e) => e.source !== "play");
+      return {
+        text:
+          `Game running from ${optStr(p, "scene") ?? session.scenePath ?? "the edited scene"} (${manual ? "manual: advance with step" : "real time"}). ` +
+          `ready() has run for ${tree.getNodeCount()} nodes.` +
+          (logs.length ? `\nLogs:\n${logs.map((e) => `[${e.level}]${e.source ? ` ${e.source}` : ""}: ${e.message}`).join("\n")}` : ""),
+      };
+    },
+    stop: () => ({ text: session.stopGame() ? "Game stopped. The edited scene is unchanged." : "The game wasn't running." }),
+    step: (p) => {
+      const frames = optNum(p, "frames") ?? 1;
+      if (!Number.isInteger(frames) || frames < 0 || frames > 36000) {
+        throw new LoomError(`"frames" must be an integer between 0 and 36000 (10 minutes at 60 fps), got ${frames}.`);
+      }
+      const seq = session.logger.lastSeq;
+      const tree = session.step(frames);
+      const lines = [`Advanced ${frames} frame(s): now frame ${tree.physicsFrames}, t=${tree.time.toFixed(2)}s.`];
+      const watch = (p.watch as string[] | undefined) ?? [];
+      for (const w of watch) {
+        try {
+          const info = session.getNodeInfo(w, "game");
+          const props = info.props as Params;
+          const r = (v: unknown) => JSON.stringify(v, (_k, x) => (typeof x === "number" ? Math.round(x * 100) / 100 : x));
+          const bits = [`pos=${r(props.position ?? null)}`];
+          if (props.velocity) bits.push(`velocity=${r(props.velocity)}`);
+          if (info.live) bits.push(Object.entries(info.live as Params).map(([k, v]) => `${k}=${r(v)}`).join(" "));
+          lines.push(`${info.path}: ${bits.join(" ")}`);
+        } catch (e) {
+          lines.push(`${w}: ${(e as Error).message}`);
+        }
+      }
+      const logs = session.logger.getEntries(seq);
+      if (logs.length) {
+        lines.push(`New logs (${logs.length}):`);
+        for (const e of logs.slice(-30)) lines.push(`#${e.seq} [${e.level}] f${e.frame}${e.source ? ` ${e.source}` : ""}: ${e.message}${e.count > 1 ? ` (x${e.count})` : ""}`);
+      }
+      return { text: lines.join("\n") };
+    },
+    send_input: (p) => {
+      const action = str(p, "action");
+      const pressed = p.pressed !== false;
+      session.sendInput(action, pressed);
+      return { text: `${pressed ? "Pressed" : "Released"} "${action}" (applies on the next frame).` };
+    },
+    get_logs: (p) => ({ text: session.getLogs(optNum(p, "since") ?? 0, optStr(p, "level") as LogLevel | undefined) }),
+    set_debug: (p) => {
+      const on = p.collisions !== false;
+      session.editTree.debugCollisions = on;
+      if (session.gameTree) session.gameTree.debugCollisions = on;
+      return { text: `Collision shapes ${on ? "shown" : "hidden"}.` };
+    },
+    screenshot: async () => {
+      if (!extras.screenshot) {
+        throw new LoomError(
+          "Screenshots need the browser player. Open the URL from get_status in a Chromium browser; the bridge will route calls to it.",
+        );
+      }
+      const image = await extras.screenshot();
+      return { text: `Screenshot of ${session.isPlaying ? "the running game" : "the edited scene"} (${session.cameraInfo()}).`, image };
+    },
+  };
+
+  return async (req: RpcRequest): Promise<RpcResponse> => {
+    const h = handlers[req.method];
+    if (!h) return { id: req.id, ok: false, error: `Unknown host method "${req.method}".` };
+    try {
+      return { id: req.id, ok: true, result: await h(req.params ?? {}) };
+    } catch (e) {
+      return { id: req.id, ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  };
+}

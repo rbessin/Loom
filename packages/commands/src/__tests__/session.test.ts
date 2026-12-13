@@ -1,0 +1,171 @@
+import { transformSync } from "esbuild";
+import { beforeEach, describe, expect, test } from "vitest";
+import * as Loom from "@loom/runtime";
+import { RapierPhysicsServer2D, type SceneFile } from "@loom/runtime";
+import { EditorSession, createRpcHandler } from "../index";
+
+const compile = (src: string) =>
+  transformSync(src, { loader: "ts", format: "cjs", target: "es2022", tsconfigRaw: { compilerOptions: { useDefineForClassFields: true } } }).code;
+
+const PLAYER = `
+import { CharacterBody2D, Input, prop, signal } from "@loom/runtime";
+export class Player extends CharacterBody2D {
+  @prop speed = 200;
+  @prop jumpVelocity = 450;
+  coins = 0;
+  collected = signal<[total: number]>();
+  physicsProcess(delta: number) {
+    if (!this.isOnFloor()) this.velocity.y += 980 * delta;
+    if (Input.isActionJustPressed("jump") && this.isOnFloor()) this.velocity.y = -this.jumpVelocity;
+    this.velocity.x = Input.getAxis("move_left", "move_right") * this.speed;
+    this.moveAndSlide();
+  }
+  collect() { this.coins++; this.collected.emit(this.coins); }
+}
+`;
+
+let session: EditorSession;
+let rpc: ReturnType<typeof createRpcHandler>;
+let nextId = 1;
+const call = async (method: string, params: Record<string, unknown> = {}) => {
+  const r = await rpc({ id: nextId++, method, params });
+  if (!r.ok) throw new Error(r.error);
+  return r.result.text;
+};
+const fail = async (method: string, params: Record<string, unknown> = {}) => {
+  const r = await rpc({ id: nextId++, method, params });
+  if (r.ok) throw new Error(`expected ${method} to fail, got: ${r.result.text}`);
+  return r.error;
+};
+
+beforeEach(() => {
+  session = new EditorSession({
+    modules: { "@loom/runtime": Loom },
+    createPhysics: (g) => RapierPhysicsServer2D.create(g),
+  });
+  rpc = createRpcHandler(session, { kind: "test" });
+});
+
+describe("editing", () => {
+  test("build a scene, undo/redo, get_tree output", async () => {
+    await call("new_scene", { rootType: "Node2D", name: "Level" });
+    await call("add_node", { parent: ".", type: "StaticBody2D", name: "Floor", props: { position: [0, 400] } });
+    await call("add_node", { parent: "Floor", type: "CollisionShape2D", name: "Shape", props: { size: [800, 40] } });
+    await call("add_node", { parent: "/Level/Floor", type: "ColorRect", props: { size: [800, 40], color: "#445566" } });
+    const tree = await call("get_tree");
+    expect(tree).toContain("/Level (Node2D)");
+    expect(tree).toContain("  Floor (StaticBody2D) pos=(0,400)");
+    expect(tree).toContain("    Shape (CollisionShape2D) rect 800x40");
+    expect(tree).toContain('    ColorRect (ColorRect) size=(800,40) color=#445566ff');
+    await call("set_prop", { path: "Floor", prop: "position", value: { x: 10, y: 420 } });
+    expect(session.resolve("Floor").getPath()).toBe("/Level/Floor");
+    expect((session.resolve("Floor") as Loom.Node2D).position.toArray()).toEqual([10, 420]);
+    await call("undo");
+    expect((session.resolve("Floor") as Loom.Node2D).position.toArray()).toEqual([0, 400]);
+    await call("undo");
+    expect(session.resolve("Floor").getChildCount()).toBe(1);
+    await call("redo");
+    expect(session.resolve("Floor/ColorRect").id).toBeTruthy();
+    await call("delete_node", { path: "Floor" });
+    expect(await fail("get_node", { path: "Floor" })).toMatch(/No node at "Floor"/);
+    await call("undo");
+    expect(session.resolve("Floor/Shape").getPath()).toBe("/Level/Floor/Shape");
+  });
+
+  test("errors are specific and suggest fixes", async () => {
+    await call("new_scene", { rootType: "Node2D", name: "Level" });
+    await call("add_node", { parent: ".", type: "Node2D", name: "Player" });
+    expect(await fail("add_node", { parent: ".", type: "Sprite", name: "X" })).toMatch(/Unknown node type "Sprite". Did you mean "Sprite2D"\?/);
+    expect(await fail("set_prop", { path: "/Level/Plyer", prop: "position", value: [0, 0] })).toBe(
+      'No node at "/Level/Plyer". Did you mean "/Level/Player"? Children of /Level: Player.',
+    );
+    expect(await fail("set_prop", { path: "Player", prop: "positon", value: [0, 0] })).toMatch(/has no prop "positon". Did you mean "position"\?/);
+    expect(await fail("set_prop", { path: "Player", prop: "position", value: "10,20" })).toMatch(/Expected \[x, y\]/);
+    expect(await fail("get_tree", { path: "/Lvl/Player" })).toMatch(/the scene root is "\/Level"/);
+    expect(await fail("connect_signal", { from: "Player", signal: "ready", to: ".", method: "x" })).toMatch(/has no signal "ready"/);
+    expect(await fail("step", { frames: 1 })).toMatch(/isn't running/);
+  });
+
+  test("list_node_types summary and detail", async () => {
+    const all = await call("list_node_types");
+    expect(all).toContain("CharacterBody2D (extends CollisionObject2D)");
+    const detail = await call("list_node_types", { type: "CharacterBody2D" });
+    expect(detail).toContain("velocity: vector2 = (0,0)");
+    expect(detail).toContain("signals: treeEntered, treeExiting");
+  });
+
+  test("scripts: write, attach, hot reload keeps prop values, connect to script method", async () => {
+    await call("new_scene", { rootType: "Node2D", name: "Level" });
+    await call("load_script", { path: "res://scripts/Player.ts", code: compile(PLAYER) });
+    await call("add_node", { parent: ".", type: "CharacterBody2D", name: "Player", script: "res://scripts/Player.ts", props: { speed: 300 } });
+    expect(await call("get_tree")).toContain("Player (CharacterBody2D) script=res://scripts/Player.ts speed=300");
+    expect(await fail("attach_script", { path: ".", script: "res://scripts/Player.ts" })).toMatch(/extends CharacterBody2D, but the node is a Node2D/);
+    const r = await call("load_script", { path: "res://scripts/Player.ts", code: compile(PLAYER.replace("jumpVelocity = 450", "jumpVelocity = 500")) });
+    expect(r).toMatch(/Hot-reloaded 1 node/);
+    const info = session.getNodeInfo("Player") as { props: Record<string, unknown> };
+    expect(info.props.speed).toBe(300);
+    expect(info.props.jumpVelocity).toBe(500);
+    await call("add_node", { parent: ".", type: "Area2D", name: "Coin" });
+    expect(await fail("connect_signal", { from: "Coin", signal: "bodyEntered", to: "Player", method: "colect" })).toMatch(/Did you mean "collect"/);
+    await call("connect_signal", { from: "Coin", signal: "bodyEntered", to: "Player", method: "collect" });
+    const file = session.serialize();
+    expect(file.connections).toHaveLength(1);
+    await call("delete_node", { path: "Coin" });
+    expect(session.connections).toHaveLength(0);
+    await call("undo");
+    expect(session.connections).toHaveLength(1);
+  });
+
+  test("instances: add with overrides, set_prop on internals is an override, structure edits are refused", async () => {
+    const enemy: SceneFile = {
+      format: "loom.scene",
+      version: 1,
+      nodes: [
+        { id: "e1", name: "Enemy", type: "StaticBody2D", groups: ["enemies"] },
+        { id: "e2", name: "Body", type: "ColorRect", parent: "e1", props: { color: "#ff0000ff" } },
+      ],
+      connections: [],
+    };
+    await call("set_scene_file", { path: "res://scenes/Enemy.scene.json", file: enemy });
+    await call("new_scene", { rootType: "Node2D", name: "Level" });
+    await call("instance_scene", { parent: ".", scene: "res://scenes/Enemy.scene.json", name: "Goblin", props: { position: [100, 50] } });
+    await call("set_prop", { path: "Goblin/Body", prop: "color", value: "#00ff00" });
+    expect(await fail("delete_node", { path: "Goblin/Body" })).toMatch(/inside an instance of res:\/\/scenes\/Enemy.scene.json/);
+    const g = session.serialize().nodes.find((n) => n.name === "Goblin")!;
+    expect(g).toMatchObject({ instance: "res://scenes/Enemy.scene.json", overrides: { ".": { position: [100, 50] }, Body: { color: "#00ff00ff" } } });
+    expect(await call("get_tree")).toContain("Goblin (instance res://scenes/Enemy.scene.json) pos=(100,50) groups=[enemies]");
+  });
+});
+
+describe("play mode", () => {
+  test("play, send_input, step with watch, stop leaves the scene untouched", async () => {
+    await call("new_scene", { rootType: "Node2D", name: "Level" });
+    await call("load_script", { path: "res://scripts/Player.ts", code: compile(PLAYER) });
+    await call("add_node", { parent: ".", type: "StaticBody2D", name: "Floor", props: { position: [0, 400] } });
+    await call("add_node", { parent: "Floor", type: "CollisionShape2D", props: { size: [2000, 40] } });
+    await call("add_node", { parent: ".", type: "CharacterBody2D", name: "Player", script: "res://scripts/Player.ts", props: { position: [0, 300] } });
+    await call("add_node", { parent: "Player", type: "CollisionShape2D", props: { size: [24, 40] } });
+    expect(await call("play")).toMatch(/manual/);
+    const s1 = await call("step", { frames: 60, watch: ["Player"] });
+    expect(s1).toMatch(/\/Level\/Player: pos=\[0,359.5\] velocity=\[0,0\] isOnFloor=true/);
+    await call("send_input", { action: "move_right" });
+    const s2 = await call("step", { frames: 30, watch: ["/Level/Player"] });
+    expect(s2).toMatch(/pos=\[100,359\.\d+\]/);
+    expect(await call("get_tree", { source: "game" })).toMatch(/Player \(CharacterBody2D\) script=res:\/\/scripts\/Player.ts pos=\(100,359\.\d+\) velocity=\(200,0\) on=floor/);
+    expect(await fail("send_input", { action: "jmup" })).toMatch(/Did you mean "jump"/);
+    await call("stop");
+    expect((session.resolve("Player") as Loom.Node2D).position.toArray()).toEqual([0, 300]);
+  });
+
+  test("script runtime errors show up in step output with node path", async () => {
+    await call("new_scene", { rootType: "Node2D", name: "Level" });
+    await call("load_script", {
+      path: "res://scripts/Bad.ts",
+      code: compile(`import { Node2D } from "@loom/runtime"; export class Bad extends Node2D { process() { (this as any).nope(); } }`),
+    });
+    await call("add_node", { parent: ".", type: "Node2D", name: "B", script: "res://scripts/Bad.ts" });
+    await call("play");
+    const out = await call("step", { frames: 10 });
+    expect(out).toMatch(/\[error\] f\d+ \/Level\/B.process \[res:\/\/scripts\/Bad.ts\]: this.nope is not a function \(x10\)/);
+  });
+});

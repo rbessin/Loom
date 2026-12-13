@@ -1,0 +1,684 @@
+import {
+  Camera2D,
+  closestMatch,
+  decodePropValue,
+  defaultProjectConfig,
+  didYouMean,
+  encodePropValue,
+  InputMap,
+  InputState,
+  instantiateScene,
+  listOrNone,
+  loadScriptModule,
+  Logger,
+  LoomError,
+  newId,
+  Node,
+  Node2D,
+  NodeRegistry,
+  normalizeProjectConfig,
+  registerBuiltins,
+  replaceNode,
+  SCENE_FORMAT,
+  SCENE_VERSION,
+  SceneTree,
+  serializeScene,
+  Transform2D,
+  validateName,
+  Vector2,
+  walk,
+  type ConnectionData,
+  type PhysicsServer2D,
+  type ProjectConfig,
+  type Renderer,
+  type SceneContext,
+  type SceneFile,
+  type LogLevel,
+} from "@loom/runtime";
+import { CommandStack, type Command } from "./Command";
+import {
+  AddNodeCommand,
+  BatchCommand,
+  ConnectSignalCommand,
+  DeleteNodeCommand,
+  GroupCommand,
+  RenameNodeCommand,
+  ReparentNodeCommand,
+  SetPropCommand,
+  SetScriptCommand,
+  encodeCurrent,
+} from "./commands";
+import { describeType, formatTree } from "./format";
+
+export interface EditorSessionOptions {
+  /** Modules scripts may import, e.g. { "@loom/runtime": await import("@loom/runtime") }. */
+  modules: Record<string, unknown>;
+  /** Creates a physics server for play mode. */
+  createPhysics: (gravity: Vector2) => Promise<PhysicsServer2D>;
+  /** Renderer shared by the edited scene and the running game (null when headless). */
+  renderer?: Renderer | null;
+  project?: ProjectConfig;
+  logger?: Logger;
+}
+
+export type Source = "scene" | "game";
+
+/**
+ * The editing state of one open scene plus the running game, independent of any UI.
+ * The browser player, the headless MCP host and the React editor all wrap one of these.
+ * Every mutation goes through `stack.execute(command)`.
+ */
+export class EditorSession {
+  readonly registry: NodeRegistry;
+  readonly logger: Logger;
+  readonly stack: CommandStack;
+  project: ProjectConfig;
+  editTree: SceneTree;
+  /** Path of the open scene file, or null for an unsaved scene. */
+  scenePath: string | null = null;
+  /** Editor-made signal connections of the open scene. */
+  connections: ConnectionData[] = [];
+  /** Known scene files (for instancing), by res:// path. */
+  readonly scenes = new Map<string, SceneFile>();
+  /** Script load errors, by res:// path. */
+  readonly scriptErrors = new Map<string, string>();
+  private savedVersion = 0;
+  /** Exports of loaded scripts by res:// path, so scripts can import each other. */
+  private scriptModules: Record<string, unknown> = {};
+  private game: { tree: SceneTree; manual: boolean; startedFrom: string } | null = null;
+  private renderer: Renderer | null;
+
+  constructor(private readonly options: EditorSessionOptions) {
+    this.registry = registerBuiltins(new NodeRegistry());
+    this.logger = options.logger ?? new Logger();
+    this.project = options.project ?? defaultProjectConfig();
+    this.renderer = options.renderer ?? null;
+    this.stack = new CommandStack(this);
+    this.editTree = this.makeEditTree();
+  }
+
+  private makeEditTree(): SceneTree {
+    return new SceneTree({
+      editMode: true,
+      renderer: this.renderer,
+      logger: this.logger,
+      viewportSize: new Vector2(this.project.display.width, this.project.display.height),
+    });
+  }
+
+  setProject(config: unknown): void {
+    this.project = normalizeProjectConfig(config);
+    this.editTree.viewportSize.set(this.project.display.width, this.project.display.height);
+  }
+
+  // ------------------------------------------------------------------ scene
+
+  get sceneRoot(): Node {
+    const r = this.editTree.currentScene;
+    if (!r) throw new LoomError("No scene is open. Use open_scene or new_scene first.");
+    return r;
+  }
+
+  get hasScene(): boolean {
+    return this.editTree.currentScene !== null;
+  }
+
+  get isDirty(): boolean {
+    return this.stack.version !== this.savedVersion;
+  }
+
+  sceneContext(editMode: boolean): SceneContext {
+    return {
+      registry: this.registry,
+      editMode,
+      loadScene: (p) => {
+        const s = this.scenes.get(p);
+        if (!s) {
+          throw new LoomError(
+            `Scene "${p}" not found.${didYouMean(p, this.scenes.keys())} Known scenes: ${listOrNone([...this.scenes.keys()])}.`,
+          );
+        }
+        return s;
+      },
+    };
+  }
+
+  /** Opens a scene file for editing. Returns load warnings. */
+  openScene(path: string | null, file: SceneFile): string[] {
+    if (path) this.scenes.set(path, file);
+    const { root, connections, warnings } = instantiateScene(file, this.sceneContext(true), path ?? "(scene)");
+    this.stopGame();
+    this.editTree.dispose();
+    this.editTree = this.makeEditTree();
+    this.editTree.changeSceneToNode(root);
+    this.scenePath = path;
+    this.connections = connections.map((c) => ({ ...c }));
+    this.stack.clear();
+    this.savedVersion = this.stack.version;
+    for (const w of warnings) this.logger.warn(w, path ?? "scene");
+    this.editTree.emitChange({ type: "reset" });
+    return warnings;
+  }
+
+  /** Starts a new unsaved scene with a root of `rootType`. */
+  newScene(rootType: string, name: string, path: string | null = null): void {
+    validateName(name);
+    const file: SceneFile = {
+      format: SCENE_FORMAT,
+      version: SCENE_VERSION,
+      nodes: [{ id: newId(), name, type: this.checkType(rootType) }],
+      connections: [],
+    };
+    this.openScene(null, file);
+    this.scenePath = path;
+    this.savedVersion = -1;
+  }
+
+  /** Serializes the open scene. */
+  serialize(): SceneFile {
+    return serializeScene(this.sceneRoot, this.sceneContext(true), this.connections);
+  }
+
+  /** Records that the scene was saved (to `path`). */
+  markSaved(path: string, file: SceneFile): void {
+    this.scenePath = path;
+    this.scenes.set(path, file);
+    this.savedVersion = this.stack.version;
+  }
+
+  // ------------------------------------------------------------------ scripts
+
+  /** Loads compiled script code and hot-swaps nodes in the edited scene that use it. */
+  loadScript(path: string, compiledCjs: string): { className: string; base: string; replaced: number } {
+    try {
+      const { ctor, exports } = loadScriptModule(this.registry, path, compiledCjs, { ...this.scriptModules, ...this.options.modules });
+      this.scriptModules[path] = exports;
+      this.scriptErrors.delete(path);
+      let replaced = 0;
+      if (this.hasScene) {
+        const targets: Node[] = [];
+        walk(this.sceneRoot, (n) => {
+          if (n._scriptPath === path) targets.push(n);
+        });
+        for (const n of targets) {
+          replaceNode(n, this.registry.createScripted(path), this.registry);
+          replaced++;
+        }
+        if (replaced) this.editTree.emitChange({ type: "reset" });
+      }
+      const info = this.registry.infoForClass(ctor);
+      return { className: info.name, base: info.base ?? "Node", replaced };
+    } catch (e) {
+      this.scriptErrors.set(path, (e as Error).message);
+      throw e;
+    }
+  }
+
+  setScriptError(path: string, message: string): void {
+    this.scriptErrors.set(path, message);
+  }
+
+  // ------------------------------------------------------------------ lookup
+
+  nodeById(id: string): Node {
+    const n = this.editTree.getNodeById(id);
+    if (!n) throw new LoomError(`Node #${id} no longer exists in the edited scene.`);
+    return n;
+  }
+
+  private treeFor(source: Source): SceneTree {
+    if (source === "game") {
+      if (!this.game) throw new LoomError(`The game isn't running. Call play first, or use source "scene" to inspect the edited scene.`);
+      return this.game.tree;
+    }
+    return this.editTree;
+  }
+
+  /**
+   * Resolves a path in the edited scene (or the running game). Accepts "/Level/Player",
+   * "Player" (relative to the scene root) or "." (the root).
+   */
+  resolve(path: string, source: Source = "scene"): Node {
+    const tree = this.treeFor(source);
+    const root = tree.currentScene;
+    if (!root) throw new LoomError("No scene is open. Use open_scene or new_scene first.");
+    const p = path.trim();
+    if (p === "" || p === "." || p === "/") return root;
+    if (p.startsWith("/")) {
+      const first = p.split("/")[1] ?? "";
+      if (first !== root.name) {
+        const hint = closestMatch(first, [root.name]) ? ` Did you mean "/${root.name}${p.slice(first.length + 1)}"?` : "";
+        throw new LoomError(`No node at "${p}": the scene root is "/${root.name}", so absolute paths start with "/${root.name}/".${hint}`);
+      }
+      return tree.root.getNode(p);
+    }
+    return root.getNode(p);
+  }
+
+  // ------------------------------------------------------------------ queries
+
+  getTreeText(path = ".", depth?: number, source: Source = "scene"): string {
+    const node = this.resolve(path, source);
+    const live = source === "game";
+    const conns = source === "scene" ? this.connections : [];
+    const header =
+      source === "game"
+        ? `Running game (frame ${this.game!.tree.physicsFrames}, ${this.game!.tree.time.toFixed(2)}s${this.game!.tree.paused ? ", paused" : ""}):`
+        : `Scene ${this.scenePath ?? "(unsaved)"}${this.isDirty ? " (unsaved changes)" : ""}${this.game ? " — game is running; pass source \"game\" for live state" : ""}:`;
+    return `${header}\n${formatTree(node, this.registry, { connections: conns, live, ...(depth === undefined ? {} : { depth }) })}`;
+  }
+
+  getNodeInfo(path: string, source: Source = "scene"): Record<string, unknown> {
+    const node = this.resolve(path, source);
+    const info = this.registry.infoForNode(node);
+    const props: Record<string, unknown> = {};
+    for (const def of info.props) props[def.name] = encodePropValue(def, (node as unknown as Record<string, unknown>)[def.name]);
+    const signals: Record<string, string[]> = {};
+    for (const s of info.signals) {
+      const out: string[] = [];
+      if (source === "scene") {
+        for (const c of this.connections.filter((c) => c.from === node.id && c.signal === s)) {
+          const to = this.editTree.getNodeById(c.to);
+          out.push(`${to ? to.getPath() : "#" + c.to}.${c.method}`);
+        }
+      } else {
+        for (const c of node.getSignal(s).getConnections()) {
+          out.push(c.target ? `${c.target.node.getPath()}.${c.target.method}` : c.owner ? `(code in ${c.owner.getPath()})` : "(code)");
+        }
+      }
+      signals[s] = out;
+    }
+    const result: Record<string, unknown> = {
+      path: node.getPath(),
+      type: node.nativeTypeName,
+      ...(node.scriptPath ? { script: node.scriptPath, scriptClass: info.name } : {}),
+      ...(node._instanceOf ? { instance: node._instanceOf } : {}),
+      groups: node.getGroups(),
+      children: node.getChildren().map((c) => c.name),
+      props,
+      signals,
+    };
+    if (node instanceof Node2D) {
+      const g = node.globalPosition;
+      result.globalPosition = [round(g.x), round(g.y)];
+    }
+    if (source === "game") {
+      const live: Record<string, unknown> = {};
+      const n = node as unknown as Record<string, unknown>;
+      for (const k of ["isOnFloor", "isOnWall", "isOnCeiling", "isStopped", "hasOverlappingBodies"]) {
+        if (typeof n[k] === "function") live[k] = (n[k] as () => unknown).call(node);
+      }
+      if ("linearVelocity" in node) {
+        const v = (node as unknown as { linearVelocity: Vector2 }).linearVelocity;
+        live.linearVelocity = [round(v.x), round(v.y)];
+      }
+      if (Object.keys(live).length) result.live = live;
+    }
+    return result;
+  }
+
+  listNodeTypes(filter?: string): string {
+    if (filter) {
+      const exact = this.registry.typeNames(true).find((t) => t.toLowerCase() === filter.toLowerCase());
+      const script = this.registry.scriptPaths().find((p) => p === filter || p.endsWith(`/${filter}.ts`));
+      if (exact) return describeType(this.registry.info(exact), this.registry);
+      if (script) return describeType(this.registry.infoForClass(this.registry.getScript(script)), this.registry);
+    }
+    const types = this.registry.typeNames().filter((t) => !filter || t.toLowerCase().includes(filter.toLowerCase()));
+    if (filter && types.length === 0) {
+      throw new LoomError(`No node type matches "${filter}".${didYouMean(filter, this.registry.typeNames())}`);
+    }
+    const lines = types.map((t) => {
+      const info = this.registry.info(t);
+      return `${t}${info.base ? ` (extends ${info.base})` : ""}: ${info.description}`;
+    });
+    const scripts = this.registry.scriptPaths().map((p) => {
+      const info = this.registry.infoForClass(this.registry.getScript(p));
+      return `${info.name} (script ${p}, extends ${info.base})`;
+    });
+    return [
+      ...lines,
+      ...(scripts.length ? ["", "Script classes:", ...scripts] : []),
+      "",
+      `Pass a type name (e.g. "CharacterBody2D") to see its props and signals.`,
+    ].join("\n");
+  }
+
+  // ------------------------------------------------------------------ edits
+
+  private checkType(type: string): string {
+    if (!this.registry.has(type)) throw new LoomError(this.registry.unknownTypeMessage(type));
+    if (this.registry.info(type).abstract) {
+      throw new LoomError(`"${type}" is abstract and can't be created. Use list_node_types to see concrete types.`);
+    }
+    return type;
+  }
+
+  private assertEditable(node: Node, action: string): void {
+    if (node._instanceOwner) {
+      throw new LoomError(
+        `Can't ${action} ${node.getPath()}: it's inside an instance of ${node._instanceOwner._instanceOf} (at ${node._instanceOwner.getPath()}). ` +
+          `Edit ${node._instanceOwner._instanceOf} instead, or set props on it with set_prop (overrides are allowed).`,
+      );
+    }
+  }
+
+  /** Runs a command on the edited scene (never the running game). */
+  execute(cmd: Command): void {
+    this.stack.execute(cmd);
+  }
+
+  /** Adds a node. `props` are JSON values validated against the type's schema. */
+  addNode(
+    parentPath: string,
+    type: string,
+    name: string | undefined,
+    props: Record<string, unknown> = {},
+    options: { index?: number; script?: string } = {},
+  ): Node {
+    const parent = this.resolve(parentPath);
+    this.assertEditable(parent, "add children to");
+    if (parent._instanceOf && parent !== this.sceneRoot) {
+      throw new LoomError(`Can't add children to instance ${parent.getPath()} (${parent._instanceOf}). Add them in ${parent._instanceOf} instead.`);
+    }
+    const native = this.checkType(type);
+    const probe = options.script ? this.registry.createScripted(options.script) : this.registry.create(native);
+    const nativeCtor = this.registry.getClass(native);
+    if (options.script && !Object.prototype.isPrototypeOf.call(nativeCtor.prototype, probe)) {
+      const actual = probe.nativeTypeName;
+      throw new LoomError(`Script ${options.script} extends ${actual}, so it can't run on a ${native}. Use type "${actual}".`);
+    }
+    const nodeName = name ?? (options.script ? this.registry.infoForNode(probe).name : native);
+    validateName(nodeName);
+    const encoded = this.validateProps(probe, props, `${parent.getPath()}/${nodeName}`);
+    probe.free();
+    const id = newId();
+    const snapshot: SceneFile = {
+      format: SCENE_FORMAT,
+      version: SCENE_VERSION,
+      nodes: [{ id, name: nodeName, type: native, ...(options.script ? { script: options.script } : {}), ...(Object.keys(encoded).length ? { props: encoded } : {}) }],
+      connections: [],
+    };
+    this.execute(new AddNodeCommand(parent.id, snapshot, options.index, `Add ${nodeName} (${type})`));
+    return this.nodeById(id);
+  }
+
+  instanceScene(parentPath: string, scenePath: string, name?: string, overrides: Record<string, unknown> = {}, index?: number): Node {
+    const parent = this.resolve(parentPath);
+    this.assertEditable(parent, "add children to");
+    const file = this.sceneContext(true).loadScene(scenePath);
+    if (scenePath === this.scenePath) throw new LoomError(`Can't instance ${scenePath} inside itself.`);
+    const id = newId();
+    const nodeName = name ?? file.nodes[0]!.name;
+    validateName(nodeName);
+    const probe = instantiateScene(file, this.sceneContext(true), scenePath).root;
+    const encoded = this.validateProps(probe, overrides, `${parent.getPath()}/${nodeName}`);
+    probe.free();
+    const snapshot: SceneFile = {
+      format: SCENE_FORMAT,
+      version: SCENE_VERSION,
+      nodes: [{ id, name: nodeName, instance: scenePath, ...(Object.keys(encoded).length ? { overrides: { ".": encoded } } : {}) }],
+      connections: [],
+    };
+    this.execute(new AddNodeCommand(parent.id, snapshot, index, `Instance ${scenePath}`));
+    return this.nodeById(id);
+  }
+
+  /** Validates JSON props for a node; returns them re-encoded in canonical form. */
+  private validateProps(node: Node, props: Record<string, unknown>, where: string): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(props ?? {})) {
+      const def = this.registry.getPropDef(node, k);
+      out[k] = encodePropValue(def, decodePropValue(def, v, `${where}.${k}`));
+    }
+    return out;
+  }
+
+  setProp(path: string, prop: string, value: unknown): void {
+    const node = this.resolve(path);
+    const def = this.registry.getPropDef(node, prop);
+    const json = encodePropValue(def, decodePropValue(def, value, `${node.getPath()}.${prop}`));
+    const old = encodeCurrent(this, node, prop);
+    this.execute(new SetPropCommand(node.id, prop, old, json));
+  }
+
+  /** Sets several props on one node as a single undo step. */
+  setProps(path: string, props: Record<string, unknown>): void {
+    const node = this.resolve(path);
+    const cmds = Object.entries(props).map(([prop, value]) => {
+      const def = this.registry.getPropDef(node, prop);
+      const json = encodePropValue(def, decodePropValue(def, value, `${node.getPath()}.${prop}`));
+      return new SetPropCommand(node.id, prop, encodeCurrent(this, node, prop), json);
+    });
+    this.execute(new BatchCommand(`Set ${Object.keys(props).join(", ")}`, cmds));
+  }
+
+  deleteNode(path: string): void {
+    const node = this.resolve(path);
+    this.assertEditable(node, "delete");
+    if (node === this.sceneRoot) throw new LoomError("Can't delete the scene root. Use new_scene to start over.");
+    this.execute(new DeleteNodeCommand(node.id, node.name));
+  }
+
+  renameNode(path: string, newName: string): void {
+    const node = this.resolve(path);
+    this.assertEditable(node, "rename");
+    validateName(newName);
+    const sib = node.getParent()?.getChildren().find((c) => c !== node && c.name === newName);
+    if (sib) throw new LoomError(`Can't rename ${node.getPath()} to "${newName}": ${sib.getPath()} already exists.`);
+    this.execute(new RenameNodeCommand(node.id, node.name, newName));
+  }
+
+  reparentNode(path: string, newParentPath: string, index?: number, keepGlobalTransform = true): void {
+    const node = this.resolve(path);
+    const newParent = this.resolve(newParentPath);
+    this.assertEditable(node, "move");
+    this.assertEditable(newParent, "add children to");
+    if (node === this.sceneRoot) throw new LoomError("Can't move the scene root.");
+    if (node === newParent || node.isAncestorOf(newParent)) {
+      throw new LoomError(`Can't move ${node.getPath()} under ${newParent.getPath()}: that's the node itself or one of its descendants.`);
+    }
+    if (newParent._instanceOf && newParent !== this.sceneRoot) throw new LoomError(`Can't add children to instance ${newParent.getPath()}.`);
+    this.execute(new ReparentNodeCommand(node.id, newParent.id, index, keepGlobalTransform));
+  }
+
+  attachScript(path: string, script: string | null): void {
+    const node = this.resolve(path);
+    this.assertEditable(node, "change the script of");
+    if (node._instanceOf && node !== this.sceneRoot) throw new LoomError(`Can't change the script of instance ${node.getPath()}; edit ${node._instanceOf} instead.`);
+    if (script) {
+      const err = this.scriptErrors.get(script);
+      if (err && !this.registry.hasScript(script)) throw new LoomError(`Script ${script} failed to load: ${err}`);
+      const ctor = this.registry.getScript(script);
+      const base = this.registry.infoForClass(ctor).nativeType;
+      if (base !== node.nativeTypeName) {
+        // A script class *is* the node's class, so its built-in base must match the node's type exactly.
+        throw new LoomError(
+          `Can't attach ${script} to ${node.getPath()}: the script extends ${base}, but the node is a ${node.nativeTypeName}. ` +
+            `Change the script's base class to ${node.nativeTypeName}, or add a ${base} node and attach it there.`,
+        );
+      }
+    }
+    this.execute(new SetScriptCommand(node.id, node._scriptPath, script));
+  }
+
+  connectSignal(fromPath: string, signal: string, toPath: string, method: string, flags?: ConnectionData["flags"]): void {
+    const from = this.resolve(fromPath);
+    const to = this.resolve(toPath);
+    from.getSignal(signal);
+    const fn = (to as unknown as Record<string, unknown>)[method];
+    if (typeof fn !== "function") {
+      const methods = listMethods(to);
+      throw new LoomError(
+        `${to.getPath()} (${this.registry.infoForNode(to).name}) has no method "${method}".${didYouMean(method, methods)} ` +
+          (to.scriptPath
+            ? `Add "${method}(...) { }" to ${to.scriptPath}, or pick one of: ${listOrNone(methods)}.`
+            : `It has no script; attach one that defines ${method}().`),
+      );
+    }
+    if (this.connections.some((c) => c.from === from.id && c.signal === signal && c.to === to.id && c.method === method)) {
+      throw new LoomError(`${from.getPath()}.${signal} is already connected to ${to.getPath()}.${method}.`);
+    }
+    const conn: ConnectionData = { from: from.id, signal, to: to.id, method, ...(flags ? { flags } : {}) };
+    this.execute(new ConnectSignalCommand(conn, true));
+  }
+
+  disconnectSignal(fromPath: string, signal: string, toPath: string, method: string): void {
+    const from = this.resolve(fromPath);
+    const to = this.resolve(toPath);
+    const conn = this.connections.find((c) => c.from === from.id && c.signal === signal && c.to === to.id && c.method === method);
+    if (!conn) {
+      const existing = this.connections.filter((c) => c.from === from.id).map((c) => `${c.signal} -> ${this.editTree.getNodeById(c.to)?.getPath()}.${c.method}`);
+      throw new LoomError(`${from.getPath()}.${signal} is not connected to ${to.getPath()}.${method}. Connections from ${from.getPath()}: ${listOrNone(existing)}.`);
+    }
+    this.execute(new ConnectSignalCommand(conn, false));
+  }
+
+  addToGroup(path: string, group: string): void {
+    const node = this.resolve(path);
+    if (node.isInGroup(group)) return;
+    this.execute(new GroupCommand(node.id, group, true));
+  }
+
+  removeFromGroup(path: string, group: string): void {
+    const node = this.resolve(path);
+    if (!node.isInGroup(group)) throw new LoomError(`${node.getPath()} is not in group "${group}". Its groups: ${listOrNone(node.getGroups())}.`);
+    this.execute(new GroupCommand(node.id, group, false));
+  }
+
+  undo(): string {
+    const c = this.stack.undo();
+    if (!c) throw new LoomError("Nothing to undo.");
+    return c.label;
+  }
+  redo(): string {
+    const c = this.stack.redo();
+    if (!c) throw new LoomError("Nothing to redo.");
+    return c.label;
+  }
+
+  // ------------------------------------------------------------------ transforms (for reparent)
+
+  transformSnapshot(node: Node): Record<string, unknown> | null {
+    if (!(node instanceof Node2D)) return null;
+    return { position: node.position.toArray(), rotation: node.rotation, scale: node.scale.toArray() };
+  }
+  restoreTransform(node: Node, snap: Record<string, unknown>): void {
+    if (!(node instanceof Node2D)) return;
+    const [px, py] = snap.position as [number, number];
+    const [sx, sy] = snap.scale as [number, number];
+    node.position.set(px, py);
+    node.rotation = snap.rotation as number;
+    node.scale.set(sx, sy);
+  }
+  globalTransformOf(node: Node): Transform2D | null {
+    return node instanceof Node2D ? node.getGlobalTransform() : null;
+  }
+  setGlobalTransform(node: Node, t: Transform2D): void {
+    if (node instanceof Node2D) node.setGlobalTransform(t);
+  }
+
+  // ------------------------------------------------------------------ play mode
+
+  get isPlaying(): boolean {
+    return this.game !== null;
+  }
+  get gameTree(): SceneTree | null {
+    return this.game?.tree ?? null;
+  }
+  /** The tree the renderer should draw: the game while playing, else the edited scene. */
+  get activeTree(): SceneTree {
+    return this.game?.tree ?? this.editTree;
+  }
+
+  /**
+   * Starts the game from a snapshot of the edited scene (or `scenePath`). In manual mode the game
+   * only advances via `step()`, which makes runs deterministic for agents and tests.
+   */
+  async play(options: { manual?: boolean; scene?: string } = {}): Promise<SceneTree> {
+    this.stopGame();
+    const file = options.scene ? this.sceneContext(false).loadScene(options.scene) : this.serialize();
+    const g = this.project.physics.gravity;
+    const physics = await this.options.createPhysics(new Vector2(g[0], g[1]));
+    const input = new InputState(InputMap.fromJSON(this.project.input));
+    const tree = new SceneTree({
+      physics,
+      renderer: this.renderer,
+      input,
+      logger: this.logger,
+      seed: this.project.seed,
+      physicsTicksPerSecond: this.project.physics.ticksPerSecond,
+      viewportSize: new Vector2(this.project.display.width, this.project.display.height),
+    });
+    const { root, warnings } = instantiateScene(file, this.sceneContext(false), options.scene ?? this.scenePath ?? "(scene)");
+    for (const w of warnings) this.logger.warn(w, "play");
+    this.game = { tree, manual: options.manual ?? false, startedFrom: options.scene ?? this.scenePath ?? "(unsaved scene)" };
+    this.logger.info(`Game started from ${this.game.startedFrom}${this.game.manual ? " (manual stepping)" : ""}.`, "play");
+    tree.changeSceneToNode(root);
+    return tree;
+  }
+
+  stopGame(): boolean {
+    if (!this.game) return false;
+    const t = this.game.tree;
+    this.game = null;
+    t.dispose();
+    this.logger.info("Game stopped.", "play");
+    this.editTree.emitChange({ type: "reset" });
+    return true;
+  }
+
+  get isManual(): boolean {
+    return this.game?.manual ?? false;
+  }
+  setManual(manual: boolean): void {
+    if (this.game) this.game.manual = manual;
+  }
+
+  step(frames: number): SceneTree {
+    if (!this.game) throw new LoomError("The game isn't running. Call play first.");
+    this.game.manual = true;
+    this.game.tree.step(frames);
+    return this.game.tree;
+  }
+
+  /** Advances the game by wall-clock time (the browser's animation loop calls this). */
+  tick(elapsed: number): void {
+    if (this.game && !this.game.manual) this.game.tree.advance(elapsed);
+    else this.activeTree.renderer?.render(this.activeTree);
+  }
+
+  sendInput(action: string, pressed: boolean): void {
+    if (!this.game) throw new LoomError("The game isn't running. Call play first.");
+    this.game.tree.input.pushAction(action, pressed);
+  }
+
+  getLogs(since = 0, level?: LogLevel): string {
+    const entries = this.logger.getEntries(since, level);
+    if (!entries.length) return `No log entries${since ? ` after #${since}` : ""}.`;
+    return entries
+      .map((e) => `#${e.seq} [${e.level}] f${e.frame}${e.source ? ` ${e.source}` : ""}: ${e.message}${e.count > 1 ? ` (x${e.count})` : ""}`)
+      .join("\n");
+  }
+
+  /** Current camera info for screenshots/status. */
+  cameraInfo(): string {
+    const cam = Camera2D.getCurrent(this.activeTree);
+    return cam ? `camera ${cam.getPath()} centered at ${cam.getScreenCenterPosition().toString()}` : "no camera (view origin at top-left)";
+  }
+}
+
+function round(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+
+function listMethods(node: Node): string[] {
+  const out = new Set<string>();
+  for (const k of Object.keys(node)) if (typeof (node as unknown as Record<string, unknown>)[k] === "function") out.add(k);
+  for (let p = Object.getPrototypeOf(node); p && p !== Node.prototype; p = Object.getPrototypeOf(p)) {
+    if (!Object.hasOwn(p.constructor, "_isScript")) break;
+    for (const k of Object.getOwnPropertyNames(p)) if (k !== "constructor" && typeof p[k] === "function") out.add(k);
+  }
+  return [...out].filter((m) => !m.startsWith("_"));
+}

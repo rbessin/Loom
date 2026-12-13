@@ -1,0 +1,90 @@
+import type { EditorSession } from "./EditorSession";
+
+/** One undoable edit. Commands address nodes by id so they survive hot reload and re-instantiation. */
+export interface Command {
+  readonly label: string;
+  do(session: EditorSession): void;
+  undo(session: EditorSession): void;
+  /** Merge `next` into this command (e.g. consecutive drags of the same prop). Return true if merged. */
+  merge?(next: Command): boolean;
+}
+
+export interface CommandStackEvent {
+  type: "execute" | "undo" | "redo" | "clear";
+  command?: Command;
+}
+
+/** Undo/redo history. Every edit (editor UI, MCP, tests) goes through `execute`. */
+export class CommandStack {
+  private done: Command[] = [];
+  private undone: Command[] = [];
+  private listeners = new Set<(e: CommandStackEvent) => void>();
+  private lastExecTime = 0;
+  /** Commands executed within this many ms may merge. */
+  mergeWindowMs = 600;
+  /** Increments on every change; compare with a saved value to know if the scene is dirty. */
+  version = 0;
+
+  constructor(private readonly session: EditorSession) {}
+
+  execute(cmd: Command): void {
+    cmd.do(this.session);
+    const now = Date.now();
+    const last = this.done[this.done.length - 1];
+    if (!(last && now - this.lastExecTime < this.mergeWindowMs && last.merge?.(cmd))) this.done.push(cmd);
+    this.lastExecTime = now;
+    this.undone = [];
+    this.version++;
+    this.emit({ type: "execute", command: cmd });
+  }
+
+  undo(): Command | null {
+    const cmd = this.done.pop();
+    if (!cmd) return null;
+    cmd.undo(this.session);
+    this.undone.push(cmd);
+    this.lastExecTime = 0;
+    this.version++;
+    this.emit({ type: "undo", command: cmd });
+    return cmd;
+  }
+
+  redo(): Command | null {
+    const cmd = this.undone.pop();
+    if (!cmd) return null;
+    cmd.do(this.session);
+    this.done.push(cmd);
+    this.lastExecTime = 0;
+    this.version++;
+    this.emit({ type: "redo", command: cmd });
+    return cmd;
+  }
+
+  clear(): void {
+    this.done = [];
+    this.undone = [];
+    this.version++;
+    this.emit({ type: "clear" });
+  }
+
+  canUndo(): boolean {
+    return this.done.length > 0;
+  }
+  canRedo(): boolean {
+    return this.undone.length > 0;
+  }
+  undoLabel(): string | null {
+    return this.done[this.done.length - 1]?.label ?? null;
+  }
+  redoLabel(): string | null {
+    return this.undone[this.undone.length - 1]?.label ?? null;
+  }
+
+  onChange(fn: (e: CommandStackEvent) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+  private emit(e: CommandStackEvent): void {
+    for (const l of this.listeners) l(e);
+  }
+}
