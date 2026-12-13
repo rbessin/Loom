@@ -81,9 +81,13 @@ export function createMcpServer(bridge: Bridge): McpServer {
   tool("get_node", "Everything about one node as JSON: all props (with defaults), signals and their connections, groups, children, global position. With source \"game\", adds live state (isOnFloor, velocities).", { path: pathArg, source: sourceArg }, (a) => call("get_node", strip(a)), true);
   tool(
     "list_node_types",
-    "Without arguments: every node type with a one-line description. With type: that type's props (type, default, limits) and signals. Also works for script classes.",
+    "Without arguments: every node type with a one-line description. With type: that type's props (type, default, limits), signals and methods. Also works for script classes.",
     { type: z.string().optional().describe('e.g. "CharacterBody2D", or a script class name') },
-    (a) => call("list_node_types", strip(a)),
+    async (a) => {
+      const text = await call("list_node_types", strip(a));
+      const api = typeof a.type === "string" ? bridge.describeApi(a.type) : "";
+      return api ? `${text}\n${api}` : text;
+    },
     true,
   );
   tool("list_files", "Lists project files (res:// paths).", { dir: z.string().optional().describe('Folder, default "res://"') }, async (a) => {

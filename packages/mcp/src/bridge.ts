@@ -404,6 +404,16 @@ export class Bridge {
     return `Saved ${resPath}. ${r.text}${this.typeCheckReport(resPath)}`;
   }
 
+  /** Methods of a built-in node type, from the engine's type declarations ("" if unavailable). */
+  describeApi(typeName: string): string {
+    this.typeChecker ??= new ScriptTypeChecker(this.project);
+    try {
+      return this.typeChecker.describeApi(typeName) ?? "";
+    } catch {
+      return "";
+    }
+  }
+
   /** Type-checks a script and returns text to append to a tool result ("" when clean). */
   private typeCheckReport(resPath: string): string {
     this.typeChecker ??= new ScriptTypeChecker(this.project);
