@@ -1,0 +1,312 @@
+import {
+  Application,
+  Assets,
+  Container,
+  Graphics,
+  Matrix,
+  Rectangle,
+  Sprite,
+  Text,
+  Texture,
+  type TextureSource,
+} from "pixi.js";
+import {
+  Camera2D,
+  CanvasItem,
+  CanvasLayer,
+  CollisionShape2D,
+  ColorRect,
+  Label,
+  Node2D,
+  Sprite2D,
+  walk,
+  type Node,
+  type Renderer,
+  type SceneTree,
+} from "@loom/runtime";
+
+export interface PixiRendererOptions {
+  canvas?: HTMLCanvasElement;
+  width: number;
+  height: number;
+  background: string;
+  /** Maps res:// paths to URLs the browser can fetch. */
+  resolveUrl: (resPath: string) => string;
+  pixelArt?: boolean;
+  /** Called when a texture fails to load (so it can be logged). */
+  onError?: (message: string) => void;
+}
+
+interface Entry {
+  root: Container;
+  kind: string;
+  child: Container | null;
+  key: string;
+  seen: number;
+}
+
+/**
+ * Renderer backed by PixiJS v8. Keeps one Pixi display object per visible CanvasItem, synced
+ * from the node's global transform each frame. Pixi types never leak into the node API.
+ */
+export class PixiRenderer implements Renderer {
+  readonly name = "pixi";
+  readonly app: Application;
+  private world = new Container();
+  /** One screen-space container per CanvasLayer `layer` value. */
+  private layers = new Map<number, Container>();
+  private entries = new Map<Node, Entry>();
+  private frame = 0;
+  private textures = new Map<string, Texture>();
+  private loading = new Set<string>();
+  private lastTree: SceneTree | null = null;
+
+  private constructor(
+    app: Application,
+    private readonly options: PixiRendererOptions,
+  ) {
+    this.app = app;
+    this.world.sortableChildren = true;
+    this.world.zIndex = 0;
+    app.stage.sortableChildren = true;
+    app.stage.addChild(this.world);
+  }
+
+  static async create(options: PixiRendererOptions): Promise<PixiRenderer> {
+    const app = new Application();
+    await app.init({
+      ...(options.canvas ? { canvas: options.canvas } : {}),
+      width: options.width,
+      height: options.height,
+      background: options.background,
+      antialias: !options.pixelArt,
+      autoStart: false,
+      preference: "webgl",
+      preserveDrawingBuffer: true,
+    });
+    return new PixiRenderer(app, options);
+  }
+
+  get canvas(): HTMLCanvasElement {
+    return this.app.canvas as HTMLCanvasElement;
+  }
+
+  setBackground(color: string): void {
+    this.app.renderer.background.color = color;
+  }
+
+  resize(width: number, height: number): void {
+    this.app.renderer.resize(width, height);
+  }
+
+  render(tree: SceneTree): void {
+    if (this.lastTree && this.lastTree !== tree) this.clear();
+    this.lastTree = tree;
+    this.frame++;
+    this.applyCamera(tree);
+    let order = 0;
+    walk(tree.root, (n) => {
+      order++;
+      if (!(n instanceof CanvasItem)) return;
+      if (!n.isVisibleInTree()) return;
+      const kind = kindOf(n, tree.debugCollisions);
+      if (!kind) return;
+      let e = this.entries.get(n);
+      const layer = CanvasLayer.of(n);
+      const parent = layer ? this.layerContainer(layer.layer) : this.world;
+      if (!e || e.kind !== kind) {
+        if (e) e.root.destroy({ children: true });
+        e = { root: new Container(), kind, child: null, key: "", seen: 0 };
+        this.entries.set(n, e);
+      }
+      if (e.root.parent !== parent) parent.addChild(e.root);
+      e.seen = this.frame;
+      const g = (n as Node2D).getGlobalTransform();
+      const ox = layer ? layer.offset.x : 0;
+      const oy = layer ? layer.offset.y : 0;
+      e.root.setFromMatrix(new Matrix(g.a, g.b, g.c, g.d, g.tx + ox, g.ty + oy));
+      e.root.zIndex = n.getEffectiveZIndex() * 1_000_000 + order;
+      e.root.visible = true;
+      this.updateContent(n, e);
+    });
+    for (const [n, e] of this.entries) {
+      if (e.seen !== this.frame) {
+        e.root.destroy({ children: true });
+        this.entries.delete(n);
+      }
+    }
+    this.app.render();
+  }
+
+  private layerContainer(layer: number): Container {
+    let c = this.layers.get(layer);
+    if (!c) {
+      c = new Container();
+      c.sortableChildren = true;
+      c.zIndex = layer;
+      this.layers.set(layer, c);
+      this.app.stage.addChild(c);
+    }
+    return c;
+  }
+
+  private applyCamera(tree: SceneTree): void {
+    const cam = Camera2D.getCurrent(tree);
+    const w = this.app.renderer.width;
+    const h = this.app.renderer.height;
+    if (!cam) {
+      this.world.position.set(0, 0);
+      this.world.scale.set(1, 1);
+      return;
+    }
+    const c = cam.getScreenCenterPosition();
+    this.world.scale.set(cam.zoom.x, cam.zoom.y);
+    this.world.position.set(w / 2 - c.x * cam.zoom.x, h / 2 - c.y * cam.zoom.y);
+  }
+
+  private updateContent(n: CanvasItem, e: Entry): void {
+    const mod = n.getEffectiveModulate();
+    if (n instanceof ColorRect) {
+      const key = `${n.size.x},${n.size.y},${n.centered},${n.color.toHex()},${mod.toHex()}`;
+      if (key !== e.key) {
+        e.child?.destroy();
+        const g = new Graphics();
+        const x = n.centered ? -n.size.x / 2 : 0;
+        const y = n.centered ? -n.size.y / 2 : 0;
+        const c = n.color;
+        g.rect(x, y, n.size.x, n.size.y).fill({ color: rgb(c.r * mod.r, c.g * mod.g, c.b * mod.b), alpha: c.a * mod.a });
+        e.root.addChild(g);
+        e.child = g;
+        e.key = key;
+      }
+      return;
+    }
+    if (n instanceof Sprite2D) {
+      let sprite = e.child as Sprite | null;
+      if (!sprite) {
+        sprite = new Sprite(Texture.EMPTY);
+        e.root.addChild(sprite);
+        e.child = sprite;
+      }
+      const tex = n.texture ? this.texture(n.texture, n) : null;
+      if (tex) {
+        const hf = Math.max(1, n.hframes);
+        const vf = Math.max(1, n.vframes);
+        const fw = tex.source.width / hf;
+        const fh = tex.source.height / vf;
+        const frame = Math.min(n.frame, hf * vf - 1);
+        const key = `${n.texture}|${hf}|${vf}|${frame}`;
+        if (key !== e.key) {
+          sprite.texture =
+            hf === 1 && vf === 1
+              ? tex
+              : new Texture({ source: tex.source as TextureSource, frame: new Rectangle((frame % hf) * fw, Math.floor(frame / hf) * fh, fw, fh) });
+          e.key = key;
+        }
+        sprite.anchor.set(n.centered ? 0.5 : 0, n.centered ? 0.5 : 0);
+        sprite.position.set(n.offset.x, n.offset.y);
+        sprite.scale.set(n.flipH ? -1 : 1, n.flipV ? -1 : 1);
+        sprite.visible = true;
+      } else {
+        sprite.visible = false;
+      }
+      sprite.tint = rgb(mod.r, mod.g, mod.b);
+      sprite.alpha = mod.a;
+      return;
+    }
+    if (n instanceof Label) {
+      let text = e.child as Text | null;
+      if (!text) {
+        text = new Text({ text: "" });
+        e.root.addChild(text);
+        e.child = text;
+      }
+      const key = `${n.text}|${n.fontSize}|${n.color.toHex()}|${n.horizontalAlignment}`;
+      if (key !== e.key) {
+        text.text = n.text;
+        text.style = { fontSize: n.fontSize, fill: n.color.toHex().slice(0, 7), fontFamily: "system-ui, sans-serif", align: n.horizontalAlignment };
+        text.anchor.set(n.horizontalAlignment === "left" ? 0 : n.horizontalAlignment === "center" ? 0.5 : 1, 0);
+        e.key = key;
+      }
+      text.alpha = mod.a * n.color.a;
+      return;
+    }
+    if (n instanceof CollisionShape2D) {
+      const key = `${n.shape}|${n.size.x}|${n.size.y}|${n.radius}|${n.height}|${n.disabled}`;
+      if (key !== e.key) {
+        e.child?.destroy();
+        const g = new Graphics();
+        const color = n.disabled ? 0x888888 : 0x3fa9f5;
+        if (n.shape === "rectangle") g.rect(-n.size.x / 2, -n.size.y / 2, n.size.x, n.size.y);
+        else if (n.shape === "circle") g.circle(0, 0, n.radius);
+        else g.roundRect(-n.radius, -n.height / 2, n.radius * 2, n.height, n.radius);
+        g.fill({ color, alpha: 0.25 }).stroke({ color, width: 1, alpha: 0.9 });
+        e.root.addChild(g);
+        e.child = g;
+        e.key = key;
+      }
+      e.root.zIndex += 4096 * 1_000_000;
+    }
+  }
+
+  private texture(resPath: string, n: Node): Texture | null {
+    const t = this.textures.get(resPath);
+    if (t) return t;
+    if (!this.loading.has(resPath)) {
+      this.loading.add(resPath);
+      const url = this.options.resolveUrl(resPath);
+      Assets.load<Texture>({ src: url, ...(this.options.pixelArt ? { data: { scaleMode: "nearest" } } : {}) })
+        .then((tex) => {
+          if (this.options.pixelArt) tex.source.scaleMode = "nearest";
+          this.textures.set(resPath, tex);
+        })
+        .catch((err: unknown) => {
+          this.options.onError?.(`Couldn't load texture ${resPath} for ${n.getPath()}: ${(err as Error)?.message ?? err}`);
+        });
+    }
+    return null;
+  }
+
+  /** True when every requested texture has loaded (or failed). */
+  get texturesSettled(): boolean {
+    return [...this.loading].every((p) => this.textures.has(p)) || this.loading.size === 0;
+  }
+
+  /** Forget cached textures (e.g. after an asset changes on disk). */
+  invalidateTexture(resPath: string): void {
+    this.textures.delete(resPath);
+    this.loading.delete(resPath);
+  }
+
+  async screenshot(): Promise<string> {
+    if (this.lastTree) this.render(this.lastTree);
+    const dataUrl = await this.app.renderer.extract.base64({
+      target: this.app.stage,
+      frame: new Rectangle(0, 0, this.app.renderer.width, this.app.renderer.height),
+      clearColor: this.app.renderer.background.color.toHex(),
+    });
+    return dataUrl.replace(/^data:image\/png;base64,/, "");
+  }
+
+  private clear(): void {
+    for (const e of this.entries.values()) e.root.destroy({ children: true });
+    this.entries.clear();
+  }
+
+  detach(): void {
+    this.clear();
+  }
+}
+
+function kindOf(n: CanvasItem, debugCollisions: boolean): string | null {
+  if (n instanceof ColorRect) return "rect";
+  if (n instanceof Sprite2D) return "sprite";
+  if (n instanceof Label) return "label";
+  if (n instanceof CollisionShape2D) return debugCollisions ? "shape" : null;
+  return null;
+}
+
+function rgb(r: number, g: number, b: number): number {
+  const c = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 255);
+  return (c(r) << 16) | (c(g) << 8) | c(b);
+}

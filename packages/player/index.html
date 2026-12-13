@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Loom Player</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #111318; color: #d8dbe2; font: 13px/1.4 system-ui, sans-serif; }
+      body { display: flex; flex-direction: column; }
+      header { display: flex; gap: 10px; align-items: center; padding: 6px 10px; background: #1a1d24; border-bottom: 1px solid #2a2e38; }
+      header .title { font-weight: 600; }
+      header .status { color: #9aa0ad; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      header button { background: #2b3040; color: #e6e8ee; border: 1px solid #3a4050; border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+      header button:disabled { opacity: 0.4; cursor: default; }
+      .dot { width: 8px; height: 8px; border-radius: 50%; background: #c0392b; }
+      .dot.on { background: #27ae60; }
+      main { flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+      canvas { max-width: 100%; max-height: 100%; outline: none; box-shadow: 0 0 0 1px #2a2e38; }
+      #log { position: fixed; left: 8px; bottom: 8px; max-width: 60%; font: 12px ui-monospace, monospace; color: #e8b4b4; white-space: pre-wrap; pointer-events: none; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span class="dot" id="dot" title="MCP bridge connection"></span>
+      <span class="title">Loom</span>
+      <span class="status" id="status">Starting…</span>
+      <button id="play">Play</button>
+      <button id="stop" disabled>Stop</button>
+      <label><input type="checkbox" id="shapes" /> shapes</label>
+    </header>
+    <main><canvas id="view" tabindex="0"></canvas></main>
+    <div id="log"></div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

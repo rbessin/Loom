@@ -1,0 +1,9 @@
+{
+  "name": "@loom/render-pixi",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "@loom/runtime": "workspace:*", "pixi.js": "^8.23.0" }
+}
