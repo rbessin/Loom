@@ -4,7 +4,7 @@
 
 **Inherits:** [CanvasItem](CanvasItem.md) < [Node](Node.md)
 
-**Inherited by:** [Sprite2D](Sprite2D.md), [AnimatedSprite2D](AnimatedSprite2D.md), [ColorRect](ColorRect.md), [Label](Label.md), [Camera2D](Camera2D.md), [CollisionObject2D](CollisionObject2D.md), [CollisionShape2D](CollisionShape2D.md)
+**Inherited by:** [Sprite2D](Sprite2D.md), [AnimatedSprite2D](AnimatedSprite2D.md), [ColorRect](ColorRect.md), [Label](Label.md), [Button](Button.md), [Camera2D](Camera2D.md), [CollisionObject2D](CollisionObject2D.md), [CollisionShape2D](CollisionShape2D.md)
 
 2D transform (position, rotation, scale). Base of all 2D nodes.
 
@@ -36,6 +36,7 @@ Inherited: `treeEntered`, `treeExiting`.
 - `setGlobalTransform(t: Transform2D): void` — Sets the global transform (position, rotation, scale).
 - `toLocal(globalPoint: Vector2): Vector2` — Converts a global point to this node's local space.
 - `toGlobal(localPoint: Vector2): Vector2` — Converts a local point to global space.
+- `getLocalMousePosition(): Vector2` — Mouse position in this node's local coordinates (see getGlobalMousePosition).
 - `translate(offset: Vector2): void`
 - `globalTranslate(offset: Vector2): void`
 - `rotate(radians: number): void`

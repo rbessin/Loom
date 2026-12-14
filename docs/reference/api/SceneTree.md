@@ -51,6 +51,8 @@ Owns the node hierarchy and runs the frame loop.
 - `step(frames?: number): void` — Deterministic stepping: runs exactly `frames` physics steps, each followed by a process frame with the same fixed delta. Same seed + same inputs => same result.
 - `canProcess(n: Node): boolean`
 - `setInputAsHandled(event: InputEvent): void` — Stops the current input event from reaching other nodes.
+- `createTween(): Tween` — Creates a tween that isn't bound to a node (it runs until it finishes, and stops while the tree is paused). Usually you want `node.createTween()` instead. It starts on the next frame.
+- `getProcessedTweens(): Tween[]` — Tweens that are still valid (running or paused).
 - `callDeferred(fn: () => void): void`
 - `flushDeferred(): void` — Runs deferred calls and deletions. Called at the end of each process frame.
 - `onChange(fn: (e: TreeChangeEvent) => void): () => void`

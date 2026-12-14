@@ -1,4 +1,7 @@
 # Saving and loading
+<!-- summary: High score and progress in `user://` files with `saveData`/`loadData`; testing with `user_data`. -->
+<!-- agent: Saving: saveData("user://save.json", plainData) / loadData<T>(path) (null if none), imported from "@loom/runtime". Plain JSON only (store a Vector2 as [x, y]). Saves survive stop/play; inspect or stage them with user_data. -->
+<!-- order: 65 -->
 
 Keep a high score and the player's progress between runs. `saveData(path, data)` writes plain data as JSON to a `user://` file; `loadData(path)` reads it back, or returns `null` the first time.
 

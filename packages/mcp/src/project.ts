@@ -17,6 +17,8 @@ export class Project {
   readonly root: string;
   config: ProjectConfig;
   private recentWrites = new Map<string, string>();
+  /** Files removed through remove(), so the watcher doesn't report them again. */
+  private recentDeletes = new Set<string>();
   private watcher: FSWatcher | null = null;
 
   constructor(root: string) {
@@ -126,6 +128,16 @@ export class Project {
     }
   }
 
+  /** Deletes one project file (not a folder). */
+  remove(resPath: string): void {
+    this.read(resPath); // Same "doesn't exist / is a folder" errors as read_file.
+    const fsPath = this.toFs(resPath);
+    rmSync(fsPath);
+    this.recentWrites.delete(fsPath);
+    this.recentDeletes.add(fsPath);
+    this.onWrite?.(this.fromFs(fsPath));
+  }
+
   /** Called after every write() (the bridge tells editor tabs to refresh their file list). */
   onWrite: ((resPath: string) => void) | null = null;
 
@@ -182,9 +194,11 @@ export class Project {
             pending.delete(fsPath);
             if (!existsSync(fsPath)) {
               this.recentWrites.delete(fsPath);
+              if (this.recentDeletes.delete(fsPath)) return;
               onChange(this.fromFs(fsPath), true);
               return;
             }
+            this.recentDeletes.delete(fsPath);
             if (statSync(fsPath).isDirectory()) return;
             const h = hash(readFileSync(fsPath, "utf8"));
             if (this.recentWrites.get(fsPath) === h) return;

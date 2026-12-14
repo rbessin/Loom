@@ -1,4 +1,6 @@
 # Exporting a game for the web
+<!-- summary: `export_web`, testing locally, publishing to itch.io and static hosts. -->
+<!-- order: 90 -->
 
 An export is a static website: the standalone player, `game.json` (project settings, saved scenes and precompiled scripts) and your asset files. Upload the folder to any static host.
 

@@ -1,5 +1,5 @@
 import { LoomError, didYouMean, missingUserFile, parseSceneFile, walk, type LogLevel, type ProjectConfig } from "@loom/runtime";
-import type { EditorSession, NodeSpec, Source } from "./EditorSession";
+import type { EditorSession, NodeSpec, PointerButton, PointerKind, PointerTarget, Source } from "./EditorSession";
 import { formatTree } from "./format";
 
 export interface RpcRequest {
@@ -174,7 +174,9 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       const path = str(p, "path");
       const r = session.loadScript(path, str(p, "code"));
       return {
-        text: `Loaded ${path}: class ${r.className} extends ${r.base}.${r.replaced ? ` Hot-reloaded ${r.replaced} node(s) in the scene.` : ""}${r.live ? ` Updated ${r.live} node(s) in the running game (state kept; arrow-function handlers update on the next play).` : ""}`,
+        text: `Loaded ${path}: class ${r.className} extends ${r.base}.${r.replaced ? ` Hot-reloaded ${r.replaced} node(s) in the scene.` : ""}${r.live ? ` Updated ${r.live} node(s) in the running game (state kept; arrow-function handlers update on the next play).` : ""}` +
+          (r.reloaded.length ? ` Also reloaded the scripts that import it: ${r.reloaded.join(", ")}.` : "") +
+          (r.failed.length ? `\nScripts that import it failed to reload (they keep the old version until fixed):\n- ${r.failed.join("\n- ")}` : ""),
         data: r,
       };
     },
@@ -322,6 +324,20 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       return { text: lines.join("\n") };
     },
     send_input: (p) => {
+      if (p.pointer !== undefined) {
+        if (p.action !== undefined) throw new LoomError(`Pass either action (a key/button action) or pointer (mouse input), not both. Send them as two calls.`);
+        const opts = {
+          ...(p.to !== undefined ? { to: p.to as PointerTarget } : {}),
+          ...(p.space !== undefined ? { space: p.space as "world" | "screen" } : {}),
+          ...(p.button !== undefined ? { button: p.button as PointerButton } : {}),
+          ...(p.frames !== undefined ? { frames: p.frames as number } : {}),
+        };
+        if (p.at === undefined) throw new LoomError(`pointer input needs "at": a node path (e.g. "Hud/Start") or a position [x, y].`);
+        return { text: session.sendPointer(p.pointer as PointerKind, p.at as PointerTarget, opts) };
+      }
+      if (p.action === undefined) {
+        throw new LoomError(`send_input needs either action (e.g. {"action": "jump"}) or pointer (e.g. {"pointer": "click", "at": "Hud/Start"}).`);
+      }
       const action = str(p, "action");
       const pressed = p.pressed !== false;
       session.sendInput(action, pressed);
