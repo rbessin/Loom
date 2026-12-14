@@ -1,5 +1,19 @@
 import { parseSceneFile, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
-import { compileScriptWith, isExportedAsset, ScriptCompileError, type EditorSession, type GameManifest, type TransformFn } from "@loom/commands";
+import {
+  compileScriptWith,
+  describeExport,
+  exportGame,
+  isIgnoredEntry,
+  isScenePath,
+  isScriptPath,
+  loadScriptsInOrder,
+  ScriptCompileError,
+  type EditorSession,
+  type ExportTarget,
+  type PlayerFiles,
+  type ProjectFs,
+  type TransformFn,
+} from "@loom/commands";
 import type { BridgeConnection, ProjectFile } from "./backend";
 
 /** Result of saving a file: a message, plus a compile error for scripts that saved but don't compile. */
@@ -85,7 +99,6 @@ export class BridgeProject implements ProjectBackend {
 
 // ---------------------------------------------------------------------------- local folder
 
-const IGNORED_DIRS = new Set(["node_modules", "dist", "export", ".git", ".loom"]);
 const IMAGE = /\.(png|jpe?g|gif|webp|svg)$/i;
 
 let esbuildReady: Promise<TransformFn> | null = null;
@@ -143,14 +156,18 @@ export class FolderProject implements ProjectBackend {
       throw new Error(`This folder has no ${PROJECT_FILE}, so it isn't a Loom project. Pick the folder that contains it.`);
     }
     this.session.setProject(JSON.parse(await this.read(`res://${PROJECT_FILE}`)));
-    for (const p of this.paths().filter((p) => p.endsWith(".scene.json"))) {
+    for (const p of this.paths().filter(isScenePath)) {
       try {
         this.session.scenes.set(p, parseSceneFile(await this.read(p), p));
       } catch (e) {
         problems.push(`${p}: ${(e as Error).message}`);
       }
     }
-    problems.push(...(await this.loadScripts(this.paths().filter(isScript))));
+    const errors = await loadScriptsInOrder(this.paths().filter(isScriptPath), async (p) => {
+      this.session.loadScript(p, await compileInBrowser(p, await this.read(p)));
+    });
+    for (const [p, m] of errors) this.session.setScriptError(p, m);
+    problems.push(...[...errors].map(([p, m]) => `${p}: ${m}`));
     const main = this.session.project.mainScene;
     if (main && this.session.scenes.has(main)) this.session.openScene(main, this.session.scenes.get(main)!);
     this.timer = setInterval(() => void this.poll(), 1500);
@@ -162,28 +179,6 @@ export class FolderProject implements ProjectBackend {
     for (const u of this.urls.values()) URL.revokeObjectURL(u);
   }
 
-  /** Compiles and loads scripts, retrying so scripts that import each other load in order. */
-  private async loadScripts(paths: string[]): Promise<string[]> {
-    let pending = paths;
-    const errors = new Map<string, string>();
-    for (let pass = 0; pass < 5 && pending.length; pass++) {
-      const next: string[] = [];
-      for (const p of pending) {
-        try {
-          this.session.loadScript(p, await compileInBrowser(p, await this.read(p)));
-          errors.delete(p);
-        } catch (e) {
-          errors.set(p, (e as Error).message);
-          next.push(p);
-        }
-      }
-      if (next.length === pending.length) break;
-      pending = next;
-    }
-    for (const [p, m] of errors) this.session.setScriptError(p, m);
-    return [...errors].map(([p, m]) => `${p}: ${m}`);
-  }
-
   private paths(): string[] {
     return [...this.entries.keys()].sort();
   }
@@ -192,9 +187,9 @@ export class FolderProject implements ProjectBackend {
     const found = new Map<string, Entry>();
     const walk = async (dir: FileSystemDirectoryHandle, prefix: string) => {
       for await (const [name, handle] of dir as unknown as AsyncIterable<[string, FileSystemHandle]>) {
-        if (name.startsWith(".")) continue;
+        if (isIgnoredEntry(name, handle.kind === "directory", prefix === "")) continue;
         if (handle.kind === "directory") {
-          if (!IGNORED_DIRS.has(name)) await walk(handle as FileSystemDirectoryHandle, `${prefix}${name}/`);
+          await walk(handle as FileSystemDirectoryHandle, `${prefix}${name}/`);
         } else {
           const file = await (handle as FileSystemFileHandle).getFile();
           found.set(`res://${prefix}${name}`, { handle: handle as FileSystemFileHandle, size: file.size, modified: file.lastModified });
@@ -224,7 +219,7 @@ export class FolderProject implements ProjectBackend {
       }
       try {
         if (p === `res://${PROJECT_FILE}`) this.session.setProject(JSON.parse(await this.read(p)));
-        else if (isScript(p)) await this.reloadScript(p, await this.read(p));
+        else if (isScriptPath(p)) await this.reloadScript(p, await this.read(p));
         else if (p.endsWith(".scene.json")) {
           const file = parseSceneFile(await this.read(p), p);
           this.session.scenes.set(p, file);
@@ -235,7 +230,7 @@ export class FolderProject implements ProjectBackend {
       }
     }
     for (const p of removed) {
-      if (isScript(p)) this.session.unloadScript(p);
+      if (isScriptPath(p)) this.session.unloadScript(p);
       else if (p.endsWith(".scene.json")) this.session.markSceneFileDeleted(p);
       this.dropUrl(p);
     }
@@ -296,7 +291,7 @@ export class FolderProject implements ProjectBackend {
 
   async write(path: string, content: string): Promise<WriteResult> {
     await this.writeRaw(path, content);
-    if (isScript(path)) {
+    if (isScriptPath(path)) {
       try {
         const r = this.session.loadScript(path, await compileInBrowser(path, content));
         return { message: `Saved ${path}. Loaded class ${r.className}${r.replaced ? `; ${r.replaced} node(s) updated` : ""}.` };
@@ -348,63 +343,40 @@ export class FolderProject implements ProjectBackend {
     return `Created ${path}.`;
   }
 
+  /** The folder as the shared ProjectFs (used by exportGame). */
+  private asProjectFs(): ProjectFs {
+    return {
+      files: () => this.list(),
+      readText: (p) => this.read(p),
+      readBytes: async (p) => new Uint8Array(await (await this.entry(p).handle.getFile()).arrayBuffer()),
+    };
+  }
+
   async exportWeb(): Promise<string> {
     await this.scan();
-    const raw: unknown = JSON.parse(await this.read(`res://${PROJECT_FILE}`));
-    const main = this.session.project.mainScene;
-    if (!main) throw new Error(`The project has no main scene. Save a scene first (the first saved scene becomes the main one), then export.`);
-    if (!this.entries.has(main)) throw new Error(`The main scene ${main} doesn't exist.`);
-    const scenes: Record<string, unknown> = {};
-    const scripts: Record<string, string> = {};
-    const errors: string[] = [];
-    for (const p of this.paths()) {
-      if (p.endsWith(".scene.json")) scenes[p] = parseSceneFile(await this.read(p), p);
-      else if (isScript(p)) {
-        try {
-          scripts[p] = await compileInBrowser(p, await this.read(p));
-        } catch (e) {
-          errors.push(`${p}: ${(e as Error).message}`);
-        }
-      }
-    }
-    if (errors.length) throw new Error(`Can't export because scripts don't compile:\n${errors.join("\n")}`);
+    const r = await exportGame(this.asProjectFs(), compileInBrowser, bundledPlayer(), this.exportTarget());
+    return describeExport(r, "export/web/ in the project folder", this.session.isDirty ? (this.session.scenePath ?? "(unsaved)") : null);
+  }
 
-    const base = new URL("player-game/", document.baseURI);
-    const listRes = await fetch(new URL("files.json", base)).catch(() => null);
-    if (!listRes?.ok) throw new Error("This editor build doesn't include the game player, so it can't export. Use a built editor (pnpm build) rather than the dev server.");
-    const playerFiles = (await listRes.json()) as string[];
-
-    await this.root.removeEntry("export", { recursive: true }).catch(() => undefined);
-    const out = await (await this.root.getDirectoryHandle("export", { create: true })).getDirectoryHandle("web", { create: true });
-    const put = async (rel: string, data: Blob | string): Promise<void> => {
-      const parts = rel.split("/");
-      let dir = out;
-      for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part, { create: true });
-      const w = await (await dir.getFileHandle(parts[parts.length - 1]!, { create: true })).createWritable();
-      await w.write(data);
-      await w.close();
+  /** export/web/ in the project folder, emptied first. */
+  private exportTarget(): ExportTarget {
+    let out: FileSystemDirectoryHandle | null = null;
+    return {
+      clear: async () => {
+        const exportDir = await this.root.getDirectoryHandle("export", { create: true });
+        await exportDir.removeEntry("web", { recursive: true }).catch(() => undefined);
+        out = await exportDir.getDirectoryHandle("web", { create: true });
+      },
+      write: async (rel, data) => {
+        if (!out) throw new Error("Export target used before clear().");
+        const parts = rel.split("/");
+        let dir = out;
+        for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part, { create: true });
+        const w = await (await dir.getFileHandle(parts[parts.length - 1]!, { create: true })).createWritable();
+        await w.write(data as FileSystemWriteChunkType);
+        await w.close();
+      },
     };
-    for (const f of playerFiles) {
-      if (f === "files.json") continue;
-      const r = await fetch(new URL(f, base));
-      if (!r.ok) throw new Error(`Couldn't read the game player file ${f} (HTTP ${r.status}).`);
-      await put(f === "game.html" ? "index.html" : f, await r.blob());
-    }
-    let assets = 0;
-    for (const p of this.paths()) {
-      const rel = p.slice("res://".length);
-      if (!isExportedAsset(rel)) continue;
-      await put(`res/${rel}`, await this.entry(p).handle.getFile());
-      assets++;
-    }
-    const manifest: GameManifest = { format: "loom.game", version: 1, project: raw, scenes, scripts };
-    await put("game.json", JSON.stringify(manifest));
-    const lines = [
-      `Exported to export/web/ in the project folder (${Object.keys(scenes).length} scenes, ${Object.keys(scripts).length} scripts, ${assets} asset files).`,
-      "Upload that folder to any static host (itch.io, GitHub Pages, Netlify), or run `npx serve` in it to try it. Opening index.html from disk won't work.",
-    ];
-    if (this.session.isDirty) lines.push("The open scene has unsaved changes, which aren't in the export.");
-    return lines.join("\n");
   }
 
   resUrl(path: string): string | null {
@@ -426,8 +398,21 @@ export class FolderProject implements ProjectBackend {
   }
 }
 
-function isScript(p: string): boolean {
-  return p.endsWith(".ts") && !p.endsWith(".d.ts") && !p.includes("/test/");
+/** The standalone player the editor build bundles as player-game/ (with a files.json list). */
+function bundledPlayer(): PlayerFiles {
+  const base = new URL("player-game/", document.baseURI);
+  return {
+    list: async () => {
+      const r = await fetch(new URL("files.json", base)).catch(() => null);
+      if (!r?.ok) throw new Error("This editor build doesn't include the game player, so it can't export. Use a built editor (pnpm build) rather than the dev server.");
+      return ((await r.json()) as string[]).filter((f) => f !== "files.json");
+    },
+    read: async (rel) => {
+      const r = await fetch(new URL(rel, base));
+      if (!r.ok) throw new Error(`Couldn't read the game player file ${rel} (HTTP ${r.status}).`);
+      return new Uint8Array(await r.arrayBuffer());
+    },
+  };
 }
 
 function toBase64(bytes: Uint8Array): string {

@@ -2,15 +2,13 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import path from "node:path";
 import { transform } from "esbuild";
-import { compileScriptWith, ScriptCompileError, type TransformFn } from "@loom/commands";
+import { compileScriptWith, EXPORT_DIR, IGNORED_DIRS, isIgnoredEntry, isScenePath, isScriptPath, ScriptCompileError, type ProjectFs, type TransformFn } from "@loom/commands";
 import { defaultProjectConfig, normalizeProjectConfig, PROJECT_FILE, stableStringify, type ProjectConfig } from "@loom/runtime";
 
 /** Thrown for bad paths and file problems; messages are shown to agents as-is. */
 export class ProjectError extends Error {}
 
-const IGNORED_DIRS = new Set(["node_modules", ".git", "dist", ".loom"]);
-/** Top-level folder that export_web writes to; not part of the project. */
-export const EXPORT_DIR = "export";
+export { EXPORT_DIR };
 
 /** A Loom project folder on disk. All paths in and out are res:// paths. */
 export class Project {
@@ -97,10 +95,9 @@ export class Project {
     const out: { path: string; size: number }[] = [];
     const visit = (d: string) => {
       for (const ent of readdirSync(d, { withFileTypes: true })) {
-        if (ent.name.startsWith(".") && ent.name !== ".gitignore") continue;
+        if (isIgnoredEntry(ent.name, ent.isDirectory(), d === this.root)) continue;
         const full = path.join(d, ent.name);
         if (ent.isDirectory()) {
-          if (IGNORED_DIRS.has(ent.name) || (d === this.root && ent.name === EXPORT_DIR)) continue;
           if (recursive) visit(full);
           else out.push({ path: this.fromFs(full) + "/", size: 0 });
         } else out.push({ path: this.fromFs(full), size: statSync(full).size });
@@ -111,10 +108,19 @@ export class Project {
   }
 
   scripts(): string[] {
-    return this.list().map((f) => f.path).filter((p) => p.endsWith(".ts") && !p.endsWith(".d.ts") && !p.includes("/test/"));
+    return this.list().map((f) => f.path).filter(isScriptPath);
   }
   scenes(): string[] {
-    return this.list().map((f) => f.path).filter((p) => p.endsWith(".scene.json"));
+    return this.list().map((f) => f.path).filter(isScenePath);
+  }
+
+  /** The project as the shared ProjectFs (used by exportGame). */
+  asProjectFs(): ProjectFs {
+    return {
+      files: () => Promise.resolve(this.list()),
+      readText: (p) => Promise.resolve(this.read(p)),
+      readBytes: (p) => Promise.resolve(new Uint8Array(readFileSync(this.toFs(p)))),
+    };
   }
 
   /** Watches the project folder; ignores changes made through write(). */
