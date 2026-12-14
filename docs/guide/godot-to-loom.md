@@ -54,7 +54,10 @@ Everything a script uses is imported from `"@loom/runtime"`.
 | `CollisionShape2D` + `RectangleShape2D` / `CircleShape2D` / `CapsuleShape2D` | `CollisionShape2D` with `shape: "rectangle" \| "circle" \| "capsule"` and `size` / `radius` / `height` | No separate shape resource. |
 | `ColorRect` (a `Control`) | `ColorRect` (a `Node2D`, centered by default, `cornerRadius`) | Placeholder art: rectangles, circles, pills. |
 | `Control`, containers, anchors | not yet | Use a `CanvasLayer` with positioned `Label`s and `ColorRect`s. |
-| `AnimatedSprite2D`, `AnimationPlayer`, `Tween`, `AudioStreamPlayer`, `TileMap`, particles | not yet | `Sprite2D` has `hframes`/`vframes`/`frame` for sprite sheets. |
+| `AnimatedSprite2D` + `SpriteFrames` | `AnimatedSprite2D` + a `.frames.json` file | See [Art and assets](assets.md). A file's frames all come from one image. |
+| `AtlasTexture` | `texture: "res://x.frames.json#frame"` on a `Sprite2D` | |
+| `AudioStreamPlayer` | same | `stream` is a file path; `loop` is a prop of the player, not the stream. No buses yet. |
+| `AudioStreamPlayer2D`, `AnimationPlayer`, `Tween`, `TileMap`, particles | not yet | |
 | `PackedScene`, `load()` / `preload("x.tscn")`, `instantiate()` | `load("res://x.scene.json").instantiate()` | One `load`; it is safe at module top level, so it covers `preload` too. |
 | `get_tree().change_scene_to_file()`, `change_scene_to_packed()`, `reload_current_scene()` | `getTree().changeSceneToFile()`, `changeSceneToPacked()`, `reloadCurrentScene()` | Deferred to the end of the frame, like Godot 4. |
 
@@ -66,6 +69,7 @@ Everything a script uses is imported from `"@loom/runtime"`.
 - **A script extends the node's exact type.** Godot allows a less derived base; Loom requires `extends CharacterBody2D` for a `CharacterBody2D`, so every prop and method the script uses exists.
 - **Collision layers are 16 bits, and the check is symmetric:** two objects interact only if each one's layer is in the other's mask. In Godot, only the detecting object's mask matters.
 - **`CharacterBody2D.moveAndSlide()` uses only the first `CollisionShape2D`.**
+- **SpriteFrames and atlas regions are one file.** A `.frames.json` names regions of one image (grid cells or rectangles) and groups them into animations. `Sprite2D.texture` takes `file#frame` where Godot uses an `AtlasTexture`.
 - **No `Control` layout yet.** `ColorRect` and `Label` are `Node2D`s; HUDs are a `CanvasLayer` with positioned children.
 - **Agents step the game manually.** `play` from MCP waits for `step(frames)`, so runs are deterministic. In the editor the game runs in real time.
 - **`Math.random()` is allowed but not reproducible.** The seeded helpers (`randf`, `getTree().rng`) are.

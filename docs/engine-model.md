@@ -28,6 +28,7 @@ packages/
 Rules:
 
 - `runtime` must run in Node with the null renderer and no DOM. Tests and headless MCP sessions depend on this.
+- Platform capabilities are adapter interfaces the hosts fill in: `Renderer` (Pixi in browsers, null headless) and `AudioBackend` (`WebAudioBackend` from `@loom/render-pixi` in browsers, `NullAudioBackend` headless). `@loom/render-pixi` holds the browser implementations of both.
 - `runtime` never imports `pixi.js`, React or any editor code. Pixi types never appear in the public node API.
 - Engine state never lives in React state. The editor subscribes to `CommandStack` and tree change events and re-renders panels from them; the viewport is drawn by the renderer, not React.
 
@@ -42,7 +43,8 @@ Built-in node types for the MVP (Godot names):
 | `Node`                                                     | Base. No transform. Dimension-agnostic.                                                                                                 |
 | `CanvasItem`                                               | Abstract base for anything drawn in 2D: `visible`, `modulate`, `zIndex`.                                                                |
 | `Node2D`                                                   | 2D transform: `position`, `rotation`, `scale`, `skew`, `globalPosition`, `toLocal`, `toGlobal`.                                         |
-| `Sprite2D`                                                 | Texture, `frame`, `hframes`/`vframes`, `flipH`/`flipV`, `offset`, `centered`.                                                           |
+| `Sprite2D`                                                 | Texture (an image, or one frame of a SpriteFrames file: `res://x.frames.json#name`), `frame`, `hframes`/`vframes`, `flipH`/`flipV`, `offset`, `centered`. |
+| `AnimatedSprite2D`                                         | Plays animations from a SpriteFrames file (`spriteFrames`, `animation`, `autoplay`, `speedScale`, `play()`), advanced in process.      |
 | `ColorRect`                                                | Solid rectangle (`size`, `color`, `centered`, `cornerRadius` for rounded shapes and circles). A `Node2D` here, for art-free prototypes. |
 | `Label`                                                    | Text: `text`, `fontSize`, `color`, `horizontalAlignment`, `font`.                                                                       |
 | `CanvasLayer`                                              | Draws its descendants in screen space, ignoring the camera (`layer`, `offset`, `visible`). For HUDs and menus.                          |
@@ -50,9 +52,10 @@ Built-in node types for the MVP (Godot names):
 | `CollisionShape2D`                                         | Inline shape: rectangle (`size`), circle (`radius`), capsule (`radius`, `height`). Child of a body or area.                             |
 | `StaticBody2D`, `RigidBody2D`, `CharacterBody2D`, `Area2D` | Physics, backed by Rapier (§8).                                                                                                         |
 | `AnimatableBody2D`                                         | Static body moved from code (moving platforms, doors). Characters standing on it ride along.                                            |
+| `AudioStreamPlayer`                                        | Plays a sound (`stream`, `volumeDb`, `pitchScale`, `autoplay`, `loop`, `finished`) through the tree's `AudioBackend`.                     |
 | `Timer`                                                    | `waitTime`, `oneShot`, `autostart`, `timeout` signal.                                                                                   |
 
-Planned but not in M1: `AnimatedSprite2D`, `AudioStreamPlayer`, tweens.
+Planned: positional audio (`AudioStreamPlayer2D`), tweens.
 
 Each node has **at most one script**. A script is a TypeScript class that extends the node's type (§6). Composition means children, not multiple components.
 
@@ -212,6 +215,14 @@ A running `SceneTree` gets a `SceneSource` (the session's known scene files and 
 
 Runtime loading reads the saved files the host knows (`EditorSession.scenes`, the export manifest), not unsaved edits of other scenes.
 
+### Resource files
+
+A resource file is a JSON file nodes read at runtime, loaded by every host like scene files: the bridge sends it to the active host (`set_resource_file`), the editor's folder mode reads it, and exports put it in `game.json` (`resources`). `EditorSession.resources` (a `ResourceLibrary`) holds the parsed files and is shared by the edited tree and the game tree (`tree.resources`), so nodes read them synchronously and headless runs match the browser.
+
+Hosts also register every sound file's length (`set_audio_lengths`; `audio` in `game.json`), read from WAV/OGG headers by `audioLength()`. `AudioStreamPlayer` tracks its position from frame deltas and emits `finished` when it passes the length, so timing doesn't depend on the backend and matches headless. MP3 lengths aren't read (no `finished`). Each tree keeps the last 100 sounds started (`soundsPlayed`); `step` reports new ones.
+
+The only resource file kind so far is **SpriteFrames** (`*.frames.json`, format `loom.spriteframes`): one `image`, frames as a `grid` (cells named `"0"`, `"1"`, ... row-major) and/or named `frames` (`[x, y, w, h]`), and `animations` (`{frames, fps, loop}`). `AnimatedSprite2D.spriteFrames` points at the file; any Texture prop accepts `file#frame`. The renderer gets frame rectangles from `tree.resources` and loads only the image. `create_sprite_frames` builds the file from a PNG (reading its size), a grid, a Starling/Kenney XML or TexturePacker JSON atlas, or named rectangles.
+
 ### Project layout
 
 ```
@@ -260,6 +271,8 @@ Tool surface (path-based, small):
 | `play(scene?, realtime?)`, `stop()`, `step(frames, watch?)`, `send_input(action, pressed?)` | Deterministic when stepped; `watch` takes node paths or `Path.member`                              |
 | `get_logs(since?)`                                                                          | `print` output and errors with node paths                                                          |
 | `screenshot(collisions?)`                                                                   | PNG of the game camera's view, from the editor or player tab                                       |
+| `create_sprite_frames(path, image, grid?, atlas?, frames?, animations?)`                    | Writes a SpriteFrames file from a PNG sheet                                                        |
+| `preview_asset(path, frame?, animation?)`                                                   | Image of a PNG, a SpriteFrames sheet with frames outlined, one frame or an animation strip (headless) |
 | `undo()`, `redo()`                                                                          |                                                                                                    |
 | `export_web(outDir?)`                                                                       | Static web export of the saved project (default `<project>/export/web`)                            |
 
@@ -320,6 +333,7 @@ An Electron main process that embeds the `Bridge` (from `@loom/mcp/dist`, the bu
 - Signals are typed fields (`died = signal<[string]>()`) instead of `signal died(cause)`.
 - Scene files are JSON with a flat node list instead of `.tscn`.
 - `@prop` instead of `@export`. Names the concept (configuration vs runtime state) and matches `props` in scene files and `set_prop` in MCP.
+- A SpriteFrames file (`.frames.json`) is Godot's `SpriteFrames` and `AtlasTexture` in one: named regions of one image plus animations. `Sprite2D.texture` takes `file#frame` instead of an `AtlasTexture` resource. Agents make and inspect one file instead of a resource per frame.
 - `CollisionShape2D` holds its shape inline (`shape: "rectangle" | "circle" | "capsule"` plus size/radius/height) instead of a separate `Shape2D` resource. Shape resources can come later with resources in general.
 - `ColorRect` is a `Node2D` (not a `Control`) and centered by default. There is no `Control`/anchor layout system yet; `CanvasLayer` + positioned nodes cover HUDs.
 - Collision layers and masks are 16 bits, and the layer/mask test is symmetric (§8).
