@@ -118,8 +118,8 @@ await gpage.keyboard.down("ArrowRight");
 await gpage.waitForTimeout(1200);
 await gpage.keyboard.up("ArrowRight");
 const game = await gpage.evaluate(() => {
-  const s = (window as unknown as { loomGame: { session: { gameTree: { currentScene: { getNode(p: string): { position: { x: number; y: number }; isOnFloor(): boolean } } } | null } } }).loomGame.session;
-  const p = s.gameTree!.currentScene.getNode("Player");
+  const s = (window as unknown as { loomGame: { runner: { tree: { currentScene: { getNode(p: string): { position: { x: number; y: number }; isOnFloor(): boolean } } } | null } } }).loomGame.runner;
+  const p = s.tree!.currentScene.getNode("Player");
   return { x: p.position.x, y: p.position.y, floor: p.isOnFloor(), title: document.title };
 });
 console.log("exported game:", game);

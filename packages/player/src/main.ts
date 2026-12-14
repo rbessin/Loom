@@ -108,7 +108,7 @@ function connect(): void {
 connect();
 
 // ------------------------------------------------------------ input
-attachInput(canvas, session);
+attachInput(canvas, session.runner);
 
 // ------------------------------------------------------------ toolbar
 playBtn.onclick = async () => {
