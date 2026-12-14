@@ -65,6 +65,8 @@ pnpm desktop       # Electron app
 pnpm test:desktop  # Electron smoke test (xvfb-run on Linux)
 ```
 
+CI (`.github/workflows/ci.yml`) runs typecheck, lint and Vitest, then build plus the browser, editor and desktop e2e. Work happens on branches with PRs into `main`; CI must be green before merging. Every feature or fix comes with a test that would have caught it (unit test first, e2e check when it's UI or browser-only), but keep tests fast and focused: no sleeps where a wait-for works, no snapshotting large outputs.
+
 Decorators: Vite 8/Vitest use Oxc, which only lowers legacy decorators, so `tools/esbuild-decorators.ts` pre-transforms files that use `@prop` with esbuild. Keep it in any new Vite/Vitest config.
 
 `examples/platformer` is generated through MCP by `tools/make-example.mts`; regenerate it rather than hand-editing when the API changes.
