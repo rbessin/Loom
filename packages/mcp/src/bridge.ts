@@ -68,6 +68,7 @@ export class Bridge {
   /** A host handoff in progress. */
   private switching: Promise<unknown> | null = null;
   private filesTimer: NodeJS.Timeout | null = null;
+  private typeCheckTimer: NodeJS.Timeout | null = null;
   private typeChecker: ScriptTypeChecker | null = null;
   private readonly typeErrors = new Map<string, string[]>();
   private readonly startedAt = new Date().toISOString();
@@ -108,7 +109,7 @@ export class Bridge {
       });
     }
     // Type-check existing scripts in the background so get_status can list problems.
-    setTimeout(() => {
+    this.typeCheckTimer = setTimeout(() => {
       for (const s of this.project.scripts()) {
         const r = this.typeCheckReport(s);
         if (this.typeErrors.has(s)) this.log(`${s}:${r}`);
@@ -661,6 +662,7 @@ export class Bridge {
 
   async close(): Promise<void> {
     if (this.filesTimer) clearTimeout(this.filesTimer);
+    if (this.typeCheckTimer) clearTimeout(this.typeCheckTimer);
     this.project.close();
     this.browser?.close();
     this.headless.close();

@@ -27,9 +27,12 @@ export class Node {
   /** Stable id. Preserved through save/load and rename. */
   id: string = newId();
 
+  /** Whether the node runs while `tree.paused` is set. "inherit" takes the parent's mode (the root counts as "pausable"). */
   @prop({ enum: ["inherit", "pausable", "whenPaused", "always", "disabled"] })
   processMode: ProcessMode = "inherit";
+  /** Lower runs process() earlier among nodes; ties keep tree order. */
   @prop({ type: "int" }) processPriority = 0;
+  /** Lower runs physicsProcess() earlier among nodes; ties keep tree order. */
   @prop({ type: "int" }) processPhysicsPriority = 0;
   /** Lets other nodes in this scene find it with `%Name`. */
   @prop uniqueName = false;

@@ -317,6 +317,14 @@ describe("props", () => {
     expect(defaultRegistry.info("Node2D").props.some((p) => p.name === "speed")).toBe(false);
   });
 
+  test("declaredBy names the class that declared the prop, not a subclass without decorators", () => {
+    const animatable = defaultRegistry.info("AnimatableBody2D").props.find((p) => p.name === "friction");
+    expect(animatable!.declaredBy).toBe("StaticBody2D");
+    class Plain extends Node2D {}
+    defaultRegistry.registerScript("res://Plain.ts", Plain);
+    expect(defaultRegistry.infoForClass(Plain).props.every((p) => p.declaredBy !== "Plain")).toBe(true);
+  });
+
   test("unknown prop error", () => {
     const n = new Node2D("N");
     expect(() => defaultRegistry.getPropDef(n, "positon")).toThrow(/Did you mean "position"/);

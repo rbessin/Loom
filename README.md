@@ -1,6 +1,6 @@
 # Loom
 
-A browser-based 2D game engine built to be driven by AI agents over MCP, and by humans in the browser. Godot-style node tree, TypeScript scripts, Rapier physics, PixiJS rendering. Architecture: [`docs/engine-model.md`](docs/engine-model.md). Contributor and agent rules: [`CLAUDE.md`](CLAUDE.md).
+A browser-based 2D game engine built to be driven by AI agents over MCP, and by humans in the browser. Godot-style node tree, TypeScript scripts, Rapier physics, PixiJS rendering. Docs: [getting started](docs/guide/getting-started.md), [concepts](docs/guide/concepts.md), [recipes](docs/recipes/README.md), [reference](docs/reference/README.md), [Godot to Loom](docs/guide/godot-to-loom.md), and [`llms.txt`](docs/llms.txt) for agents. Architecture: [`docs/engine-model.md`](docs/engine-model.md). Contributor and agent rules: [`CLAUDE.md`](CLAUDE.md).
 
 Status: M3 (runtime, MCP bridge, editor with a script editor, local folder projects, web export, desktop app).
 

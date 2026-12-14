@@ -83,10 +83,15 @@ export class AnimatableBody2D extends StaticBody2D {
 export class RigidBody2D extends CollisionObject2D {
   static override readonly typeName: string = "RigidBody2D";
 
+  /** Mass in kilograms-equivalent; affects impulses and collisions with other rigid bodies. */
   @prop({ min: 0.001 }) mass = 1;
+  /** Multiplier on the project gravity. 0 floats. */
   @prop gravityScale = 1;
+  /** Slows linear motion over time (air drag). */
   @prop({ min: 0 }) linearDamp = 0;
+  /** Slows rotation over time. */
   @prop({ min: 0 }) angularDamp = 0;
+  /** Never rotate from collisions. */
   @prop lockRotation = false;
   @prop({ min: 0 }) friction = 1;
   @prop({ min: 0, max: 1 }) bounce = 0;
@@ -173,6 +178,7 @@ export class RigidBody2D extends CollisionObject2D {
   }
 }
 
+/** One collision from the last moveAndSlide(): what was hit, where, and the contact normal. Read with getSlideCollision(i). */
 export interface KinematicCollision2D {
   /** Normal pointing away from the obstacle, toward this body. */
   normal: Vector2;
@@ -189,7 +195,9 @@ export interface KinematicCollision2D {
 export class CharacterBody2D extends CollisionObject2D {
   static override readonly typeName: string = "CharacterBody2D";
 
+  /** Pixels/second. Set it, then call moveAndSlide(); moveAndSlide removes the part that pushed into surfaces. */
   @prop velocity = new Vector2(0, 0);
+  /** Which way is up for isOnFloor/isOnCeiling. (0, -1) is up on screen. */
   @prop upDirection = new Vector2(0, -1);
   /** Max slope (radians) still considered floor. */
   @prop({ degrees: true, min: 0, max: Math.PI / 2 }) floorMaxAngle = Math.PI / 4;
@@ -363,7 +371,9 @@ export class CharacterBody2D extends CollisionObject2D {
 export class Area2D extends CollisionObject2D {
   static override readonly typeName: string = "Area2D";
 
+  /** Detect bodies and areas entering (emit the signals). */
   @prop monitoring = true;
+  /** Other areas can detect this one. */
   @prop monitorable = true;
 
   bodyEntered = signal<[body: CollisionObject2D]>();

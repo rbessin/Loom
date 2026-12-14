@@ -35,7 +35,8 @@ packages/player        @loom/player       bare browser host page (/play/); game.
 packages/editor        @loom/editor       React editor (the bridge serves it at /; also runs bridge-less on a local folder)
 packages/desktop       @loom/desktop      Electron app; embeds the Bridge from @loom/mcp/dist
 examples/              sample projects (each a valid Loom project folder)
-docs/                  engine-model.md and other design docs
+docs/                  engine-model.md (architecture), guide/, recipes/, reference/ (generated), llms.txt, llms-full.txt (generated)
+.claude/skills/loom/   Claude skill that teaches agents the Loom MCP workflow
 ```
 
 ## Conventions
@@ -53,7 +54,8 @@ docs/                  engine-model.md and other design docs
 ```
 pnpm install
 pnpm build         # player, editor, MCP bridge bundle and desktop main (needed before pnpm mcp / .mcp.json)
-pnpm test          # all Vitest suites (runtime, commands, bridge done-check)
+pnpm test          # all Vitest suites (runtime, commands, bridge done-check, docs freshness, recipes)
+pnpm docs:gen      # regenerate docs/reference and docs/llms-full.txt from the engine
 pnpm test:browser  # E2E of the bare player in headless Chrome (needs a Chrome install, see tools/e2e-browser.mts)
 pnpm test:editor   # E2E of the editor UI with an agent editing at the same time (tools/e2e-editor.mts)
 pnpm typecheck
@@ -68,6 +70,8 @@ pnpm test:desktop  # Electron smoke test (xvfb-run on Linux)
 CI (`.github/workflows/ci.yml`) has one job per slice: Typecheck, Lint, Unit (runtime / commands / mcp), Build, and E2E (player / editor / desktop) on Build's output. A new package with tests gets its own Unit slice. Work happens on branches with PRs into `main`; CI must be green before merging. Every feature or fix comes with a test that would have caught it (unit test first, e2e check when it's UI or browser-only), but keep tests fast and focused: no sleeps where a wait-for works, no snapshotting large outputs.
 
 Decorators: Vite 8/Vitest use Oxc, which only lowers legacy decorators, so `tools/esbuild-decorators.ts` pre-transforms files that use `@prop` with esbuild. Keep it in any new Vite/Vitest config.
+
+Docs: `docs/reference/` and `docs/llms-full.txt` are generated (`packages/mcp/src/reference.ts`) from the node registry, the runtime's TypeScript sources and the MCP tool schemas; `pnpm test` fails when they're stale, so run `pnpm docs:gen` after changing a node type, a public runtime API, an MCP tool, or any guide/recipe (llms-full.txt inlines them). Doc comments on props and public methods end up in the reference. Recipes in `docs/recipes/` are executable: ```ts blocks starting with `// res://...` and ```mcp blocks (`tool_name {json}` per line) are run by `recipes.test.ts`; keep them working and add a test case for a new recipe. Update the guides and the skill when a change alters how games are built.
 
 `examples/platformer` is generated through MCP by `tools/make-example.mts`; regenerate it rather than hand-editing when the API changes.
 

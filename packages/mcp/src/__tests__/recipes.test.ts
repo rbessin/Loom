@@ -1,0 +1,225 @@
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { Bridge } from "../bridge";
+import { DOCS_DIR } from "../reference";
+import { createMcpServer } from "../tools";
+
+/**
+ * Runs the recipes in docs/recipes the way an agent would: every ```ts block that starts with
+ * `// res://...` is written with write_script, and every ```mcp block is sent as tool calls
+ * (one `tool_name {json}` per entry). Each test then checks the behavior the recipe promises.
+ */
+
+interface Recipe {
+  scripts: Map<string, string>;
+  /** One entry per ```mcp block, each a list of tool calls. */
+  blocks: { tool: string; args: Record<string, unknown> }[][];
+}
+
+function parseRecipe(file: string): Recipe {
+  return parseMarkdown(readFileSync(path.join(DOCS_DIR, "recipes", file), "utf8"));
+}
+
+function parseMarkdown(md: string): Recipe {
+  const scripts = new Map<string, string>();
+  const blocks: Recipe["blocks"] = [];
+  for (const m of md.matchAll(/^```(\w+)\n([\s\S]*?)^```$/gm)) {
+    const [, lang, body] = m as unknown as [string, string, string];
+    if (lang === "ts") {
+      const first = /^\/\/ (res:\/\/\S+\.ts)\b.*\n/.exec(body);
+      if (first) scripts.set(first[1]!, body);
+    } else if (lang === "mcp") {
+      const calls: Recipe["blocks"][number] = [];
+      for (const line of body.split("\n")) {
+        if (/^[a-z_]+(\s|$)/.test(line)) {
+          const sp = line.indexOf(" ");
+          calls.push({ tool: sp < 0 ? line : line.slice(0, sp), args: {} });
+          if (sp >= 0) (calls.at(-1) as { json?: string }).json = line.slice(sp + 1);
+        } else if (line.trim() && calls.length) {
+          const last = calls.at(-1) as { json?: string };
+          last.json = (last.json ?? "") + "\n" + line;
+        }
+      }
+      for (const c of calls as ({ json?: string } & (typeof calls)[number])[]) {
+        if (c.json?.trim()) c.args = JSON.parse(c.json) as Record<string, unknown>;
+        delete c.json;
+      }
+      blocks.push(calls);
+    }
+  }
+  return { scripts, blocks };
+}
+
+let dir: string;
+let bridge: Bridge;
+let client: Client;
+
+async function tool(name: string, args: Record<string, unknown> = {}): Promise<string> {
+  const r = (await client.callTool({ name, arguments: args })) as { content: { type: string; text?: string }[]; isError?: boolean };
+  const text = r.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+  if (r.isError) throw new Error(`${name} ${JSON.stringify(args)} failed:\n${text}`);
+  return text;
+}
+
+/** Writes the recipe's scripts (failing on type errors) and runs its mcp blocks (all, or the given ones). */
+async function runRecipe(file: string, blockIndexes?: number[]): Promise<void> {
+  const r = parseRecipe(file);
+  for (const [p, source] of r.scripts) {
+    const out = await tool("write_script", { path: p, source });
+    expect(out, `${file}: ${p}`).toContain("Type check: OK");
+  }
+  const blocks = blockIndexes ? blockIndexes.map((i) => r.blocks[i]!) : r.blocks;
+  for (const calls of blocks) for (const c of calls) await tool(c.tool, c.args);
+}
+
+/** Steps and returns the watched values, e.g. {"Player.isOnFloor": true}. */
+async function stepWatch(frames: number, watch: string[]): Promise<Record<string, unknown>> {
+  const out = await tool("step", { frames, watch });
+  const values: Record<string, unknown> = {};
+  for (const w of watch) {
+    const line = out.split("\n").find((l) => l.trimStart().startsWith(w));
+    if (!line) throw new Error(`step output has no line for ${w}:\n${out}`);
+    const raw = line.trimStart().slice(w.length).replace(/^[\s:=]+/, "").trim();
+    try {
+      values[w] = JSON.parse(raw);
+    } catch {
+      values[w] = raw;
+    }
+  }
+  return values;
+}
+
+async function gameNode(p: string): Promise<{ globalPosition: [number, number]; [k: string]: unknown }> {
+  return JSON.parse(await tool("get_node", { path: p, source: "game" })) as { globalPosition: [number, number] };
+}
+
+async function gameTree(): Promise<string> {
+  return tool("get_tree", { source: "game" });
+}
+
+// Each test gets a fresh project, like an agent starting a new game.
+beforeEach(async () => {
+  dir = mkdtempSync(path.join(tmpdir(), "loom-recipes-"));
+  bridge = new Bridge({ projectDir: dir, serve: false, watch: false });
+  const server = createMcpServer(bridge);
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  client = new Client({ name: "recipes", version: "0" });
+  await Promise.all([server.connect(a), client.connect(b)]);
+  await bridge.whenReady();
+});
+
+afterEach(async () => {
+  await client.close();
+  await bridge.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("every recipe with runnable blocks has a test here", () => {
+  const files = readdirSync(path.join(DOCS_DIR, "recipes")).filter((f) => f.endsWith(".md"));
+  const runnable = files.filter((f) => parseRecipe(f).blocks.length > 0);
+  expect(runnable.sort()).toEqual(["character-movement.md", "hud.md", "moving-platforms.md", "scene-instancing.md", "stomp.md"]);
+});
+
+test("scripts in the guides and the Claude skill compile and type-check", async () => {
+  const sources = [
+    ...readdirSync(path.join(DOCS_DIR, "guide")).map((f) => path.join(DOCS_DIR, "guide", f)),
+    path.join(DOCS_DIR, "..", ".claude", "skills", "loom", "SKILL.md"),
+  ];
+  let checked = 0;
+  for (const file of sources) {
+    for (const [p, source] of parseMarkdown(readFileSync(file, "utf8")).scripts) {
+      expect(await tool("write_script", { path: p, source }), `${path.basename(file)}: ${p}`).toContain("Type check: OK");
+      checked++;
+    }
+  }
+  expect(checked).toBeGreaterThanOrEqual(2);
+});
+
+describe("docs/recipes", () => {
+  test("character-movement: platformer runs and jumps", async () => {
+    await runRecipe("character-movement.md", [0]);
+    await tool("play");
+    expect((await stepWatch(40, ["Player.isOnFloor"]))["Player.isOnFloor"]).toBe(true);
+    const x0 = (await gameNode("Player")).globalPosition[0];
+    await tool("send_input", { action: "move_right" });
+    await tool("step", { frames: 30 });
+    expect((await gameNode("Player")).globalPosition[0]).toBeGreaterThan(x0 + 50);
+    await tool("send_input", { action: "move_right", pressed: false });
+    await tool("send_input", { action: "jump" });
+    const y0 = (await gameNode("Player")).globalPosition[1];
+    await tool("step", { frames: 10 });
+    expect((await gameNode("Player")).globalPosition[1]).toBeLessThan(y0 - 30);
+    await tool("send_input", { action: "jump", pressed: false });
+    expect((await stepWatch(90, ["Player.isOnFloor"]))["Player.isOnFloor"]).toBe(true);
+  });
+
+  test("character-movement: top-down moves diagonally", async () => {
+    await runRecipe("character-movement.md", [1]);
+    await tool("play");
+    const [x0, y0] = (await gameNode("Hero")).globalPosition;
+    await tool("send_input", { action: "move_right" });
+    await tool("send_input", { action: "move_down" });
+    await tool("step", { frames: 30 });
+    const [x1, y1] = (await gameNode("Hero")).globalPosition;
+    expect(x1 - x0).toBeGreaterThan(50);
+    expect(y1 - y0).toBeGreaterThan(50);
+  });
+
+  test("stomp: landing on an enemy removes it, walking into one respawns the player", async () => {
+    await runRecipe("stomp.md");
+    await tool("play");
+    await tool("step", { frames: 20 });
+    const [ex] = (await gameNode("Enemy")).globalPosition;
+    await tool("set_prop", { path: "Player", prop: "globalPosition", value: [ex, 450], source: "game" });
+    const w = await stepWatch(40, ["/Level.deaths"]);
+    expect(w["/Level.deaths"]).toBe(0);
+    expect(await gameTree()).not.toContain("Enemy");
+    expect((await gameNode("Player")).globalPosition[1]).toBeLessThan(560);
+    await tool("stop");
+
+    await tool("play");
+    // The enemy walks left from x=700 toward the player at x=200.
+    const w2 = await stepWatch(600, ["/Level.deaths"]);
+    expect(w2["/Level.deaths"]).toBeGreaterThanOrEqual(1);
+    expect(await tool("get_logs")).toContain("player died: enemy");
+  });
+
+  test("moving-platforms: the player rides the platform and the conveyor", async () => {
+    await runRecipe("moving-platforms.md");
+    await tool("play");
+    expect((await stepWatch(30, ["Player.isOnFloor"]))["Player.isOnFloor"]).toBe(true);
+    const p0 = (await gameNode("Player")).globalPosition[0];
+    const r0 = (await gameNode("Rider")).globalPosition[0];
+    await tool("step", { frames: 60 });
+    const p1 = (await gameNode("Player")).globalPosition[0];
+    const plat = (await gameNode("Platform")).globalPosition[0];
+    expect(p1 - p0).toBeGreaterThan(40);
+    expect(Math.abs(p1 - plat)).toBeLessThan(20);
+    expect((await gameNode("Rider")).globalPosition[0] - r0).toBeGreaterThan(60);
+  });
+
+  test("hud: collecting coins updates the score label", async () => {
+    await runRecipe("hud.md");
+    await tool("play");
+    expect((await stepWatch(5, ["Hud/Score.text"]))["Hud/Score.text"]).toBe("Score: 1");
+    await tool("set_prop", { path: "Player", prop: "globalPosition", value: [600, 300], source: "game" });
+    expect((await stepWatch(5, ["Hud/Score.text"]))["Hud/Score.text"]).toBe("Score: 6");
+  });
+
+  test("scene-instancing: instances keep overrides and the spawner drops crates", async () => {
+    await runRecipe("scene-instancing.md");
+    const tree = await tool("get_tree");
+    expect(tree).toContain("RedCoin (instance res://scenes/Coin.scene.json)");
+    const scene = readFileSync(path.join(dir, "scenes", "Coins.scene.json"), "utf8");
+    expect(scene).toContain('"#ef5350');
+    await tool("play");
+    await tool("step", { frames: 100 });
+    const game = await gameTree();
+    expect(game).toMatch(/Crate2? \(RigidBody2D\)/);
+    expect((game.match(/Crate\d* \(RigidBody2D\)/g) ?? []).length).toBeGreaterThanOrEqual(3);
+  });
+});
