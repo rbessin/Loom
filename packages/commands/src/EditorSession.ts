@@ -16,6 +16,7 @@ import {
   Node,
   Node2D,
   NodeRegistry,
+  PackedScene,
   normalizeProjectConfig,
   registerBuiltins,
   replaceNode,
@@ -849,12 +850,18 @@ export class EditorSession {
       seed: this.project.seed,
       physicsTicksPerSecond: this.project.physics.ticksPerSecond,
       viewportSize: new Vector2(this.project.display.width, this.project.display.height),
+      scenes: this.sceneContext(false),
     });
-    const { root, warnings } = instantiateScene(file, this.sceneContext(false), options.scene ?? this.scenePath ?? "(scene)");
-    for (const w of warnings) this.logger.warn(w, "play");
-    this.game = { tree, manual: options.manual ?? false, startedFrom: options.scene ?? this.scenePath ?? "(unsaved scene)" };
-    this.logger.info(`Game started from ${this.game.startedFrom}${this.game.manual ? " (manual stepping)" : ""}.`, "play");
-    tree.changeSceneToNode(root);
+    const startedFrom = options.scene ?? this.scenePath ?? "(unsaved scene)";
+    // The file is passed along so reloadCurrentScene() restarts from what was played, saved or not.
+    try {
+      tree._setCurrentScenePacked(new PackedScene(startedFrom, file));
+    } catch (e) {
+      tree.dispose();
+      throw e;
+    }
+    this.game = { tree, manual: options.manual ?? false, startedFrom };
+    this.logger.info(`Game started from ${startedFrom}${this.game.manual ? " (manual stepping)" : ""}.`, "play");
     return tree;
   }
 
