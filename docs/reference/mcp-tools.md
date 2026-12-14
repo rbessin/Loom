@@ -4,7 +4,7 @@
 
 The `loom` MCP server (`loom-mcp`, started by `.mcp.json` or `node packages/mcp/dist/cli.js --project <dir>`) exposes these tools. Node arguments are paths (`/Level/Player`, or `Player` relative to the scene root). Errors say what exists instead and what to do next.
 
-[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [create_sprite_frames](#create_sprite_frames) · [preview_asset](#preview_asset) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
+[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [search_assets](#search_assets) · [import_asset](#import_asset) · [create_sprite_frames](#create_sprite_frames) · [preview_asset](#preview_asset) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
 
 ## get_status
 
@@ -93,6 +93,31 @@ Writes any project file. .ts files are compiled and loaded like write_script; .s
 | --- | --- | --- | --- |
 | `path` | string | yes |  |
 | `content` | string | yes |  |
+
+## search_assets
+
+Finds free (CC0) game art in the built-in Kenney library: platformer, top-down, space, puzzle, characters, effects, UI and icons, in pixel or vector style. No arguments: the packs. With query and/or pack: matching files, best first, plus an image with numbered thumbnails so you can pick by look. Animation sequences (walk_a, walk_b) come back as one result with all frames. Grid-tile packs (tile_0042) have no meaningful names: search by pack and look at the image.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `query` | string |  | Words, e.g. "player walk", "coin", "grass platform", "spaceship", "explosion", "button" |
+| `pack` | string |  | Limit to one pack, e.g. "pixel-platformer" |
+| `style` | "pixel" \| "vector" \| "sketch" |  | Keep a game's art consistent: pick one style |
+| `limit` | integer 1..200 |  | Default 24 (the image shows them all) |
+| `preview` | boolean |  | Image of the results (default true) |
+
+_Read-only._
+
+## import_asset
+
+Copies library assets (ids from search_assets) into the project under res://assets/<pack>/ and credits the pack in CREDITS.md. Give name + animations to pack animation frames into one sheet with a SpriteFrames file, ready for AnimatedSprite2D.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ids` | string[] |  | Files to copy, e.g. ["new-platformer-pack:Sprites/Tiles/terrain_grass_block.png"] |
+| `name` | string |  | Sheet name for animations, e.g. "player" -> res://assets/<pack>/player.png + player.frames.json |
+| `animations` | object |  | e.g. {"walk": {"frames": ["pack:a_walk_a.png", "pack:a_walk_b.png"], "fps": 8}, "idle": ["pack:a_idle.png"]} |
+| `dir` | string |  | Destination folder (default res://assets/<pack>) |
 
 ## create_sprite_frames
 
@@ -359,7 +384,7 @@ Key facts:
 - Bouncy walls: StaticBody2D and RigidBody2D have bounce (0..1, larger of the two wins) and friction (smaller wins).
 - Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
-- Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Turn a sprite sheet into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3".
+- Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Find free art with search_assets (look at the numbered thumbnails, keep one style), copy it in with import_asset (it packs animation frames into a .frames.json). Turn other sprite sheets into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3".
 - Sound: AudioStreamPlayer (stream "res://assets/jump.ogg", play(), volumeDb, loop, finished). Headless runs are silent; step lists "Sounds played:" so you can check a sound fires.
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
 - Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").

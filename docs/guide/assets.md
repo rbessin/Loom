@@ -2,6 +2,29 @@
 
 How images and sounds get into a Loom game, and how agents can check them. Assets are plain files in the project (`res://assets/...`). Nodes reference them by `res://` path.
 
+## The asset library
+
+Loom indexes about 35 free Kenney packs (8,500 images: platformer, top-down, space, puzzle, characters, effects, UI, icons), all CC0: usable in any game, credit optional. Nothing is downloaded until you import it.
+
+```mcp
+search_assets {}
+search_assets {"query": "player walk", "style": "vector"}
+search_assets {"pack": "tiny-dungeon", "limit": 132}
+```
+
+No arguments lists the packs with their style and what they're for. A query returns the best matches with an image of numbered thumbnails, so you can choose by looking. Results that are a series (`walk_a`, `walk_b`, or `ship1`, `ship2`) come back as one entry listing every frame. Some pixel packs name their tiles by number (`tile_0042`): browse those by `pack` and pick from the image.
+
+`import_asset` copies files into `res://assets/<pack>/` and credits the pack in `CREDITS.md`. With `name` and `animations` it packs frames into one sheet with a SpriteFrames file (frames are aligned bottom-center so feet don't jump):
+
+```mcp
+import_asset {"ids": ["new-platformer-pack:Sprites/Tiles/coin_gold.png"]}
+import_asset {"name": "player", "animations": {"walk": {"frames": ["new-platformer-pack:Sprites/Characters/character_beige_walk_a.png", "new-platformer-pack:Sprites/Characters/character_beige_walk_b.png"], "fps": 8}, "idle": ["new-platformer-pack:Sprites/Characters/character_beige_idle.png"]}}
+```
+
+Keep a game consistent: one style, and ideally one pack (or packs made to match, like Pixel Platformer and its expansions). The [library art recipe](../recipes/library-art.md) builds a whole screen this way.
+
+Downloads come from a mirror of Kenney's packs on GitHub, pinned to one commit, and are cached in `~/.cache/loom/assets` (`LOOM_ASSET_CACHE` changes it, `LOOM_ASSET_BASE_URL` points at another copy of the mirror). The first import of each file needs internet access; imported files are ordinary project files.
+
 ## Images
 
 A `Sprite2D` draws an image:
