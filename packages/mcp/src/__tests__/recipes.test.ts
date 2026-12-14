@@ -242,8 +242,15 @@ describe("docs/recipes", () => {
     expect(scene).toContain('"#ef5350');
     await tool("play");
     await tool("step", { frames: 100 });
-    const game = await gameTree();
-    expect(game).toMatch(/Crate2? \(RigidBody2D\)/);
-    expect((game.match(/Crate\d* \(RigidBody2D\)/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    const crates = (t: string) => (t.match(/Crate\d* \(instance res:\/\/scenes\/Crate\.scene\.json\)/g) ?? []).length;
+    expect(crates(await gameTree())).toBeGreaterThanOrEqual(3);
+    // Restart: ui_accept reloads the scene, so the spawned crates are gone.
+    await tool("send_input", { action: "ui_accept" });
+    await tool("step", { frames: 1 });
+    await tool("send_input", { action: "ui_accept", pressed: false });
+    expect(crates(await gameTree())).toBe(0);
+    expect(await tool("get_logs")).toMatch(/Scene changed: \/Level -> res:\/\/scenes\/Coins\.scene\.json/);
+    await tool("step", { frames: 31 });
+    expect(crates(await gameTree())).toBe(1);
   });
 });

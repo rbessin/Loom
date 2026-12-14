@@ -10,6 +10,17 @@ import { LoomError } from "./errors";
 import { formatValue, Logger } from "./Logger";
 import { Node } from "./Node";
 import { signalContext } from "./Signal";
+import type { NodeRegistry } from "./NodeRegistry";
+import type { SceneFile } from "../scene/SceneFile";
+import type { SceneContext } from "../scene/sceneIO";
+import { PackedScene } from "../scene/PackedScene";
+
+/** Where a running tree finds scene files for `load()`, `changeSceneToFile()` and instancing. */
+export interface SceneSource {
+  registry: NodeRegistry;
+  /** Returns the parsed scene file at a res:// path, or throws an error that lists what exists. */
+  loadScene: (resPath: string) => SceneFile;
+}
 
 export interface SceneTreeOptions {
   /** Edit mode: lifecycle hooks and processing don't run (the editor's scene). */
@@ -25,6 +36,8 @@ export interface SceneTreeOptions {
   viewportSize?: Vector2;
   /** user:// files (saveData/loadData). Defaults to an in-memory store. */
   storage?: UserStorage;
+  /** Scene files for runtime loading. Without it, `load()` and `changeSceneToFile()` throw. */
+  scenes?: SceneSource | null;
 }
 
 let currentTree: SceneTree | null = null;
@@ -61,6 +74,9 @@ export class SceneTree {
   time = 0;
 
   private _currentScene: Node | null = null;
+  private _currentPacked: PackedScene | null = null;
+  private _pendingScene: PackedScene | null = null;
+  private readonly scenes: SceneSource | null;
   private accumulator = 0;
   private deferred: (() => void)[] = [];
   private freeQueue: Node[] = [];
@@ -81,6 +97,7 @@ export class SceneTree {
     this.physicsTicksPerSecond = options.physicsTicksPerSecond ?? 60;
     this.maxPhysicsStepsPerFrame = options.maxPhysicsStepsPerFrame ?? 8;
     this.viewportSize = options.viewportSize?.clone() ?? new Vector2(1152, 648);
+    this.scenes = options.scenes ?? null;
     this.root = new Node("root");
     this.root._tree = this;
     this.byId.set(this.root.id, this.root);
@@ -91,12 +108,96 @@ export class SceneTree {
     return this._currentScene;
   }
 
-  /** Replaces the current scene with `scene` (the old one is freed). */
+  /** Replaces the current scene with `scene` right away (the old one is freed). */
   changeSceneToNode(scene: Node): void {
     const old = this._currentScene;
     if (old) old.free();
     this._currentScene = scene;
+    this._currentPacked = null;
     this.root.addChild(scene);
+  }
+
+  /**
+   * Switches to the scene file at `resPath` at the end of the current frame: the current scene is
+   * freed and the new one is instanced and added. Throws now if the file doesn't exist.
+   */
+  changeSceneToFile(resPath: string): void {
+    this._loadSceneFile(resPath);
+    this.changeSceneToPacked(new PackedScene(resPath));
+  }
+
+  /** Switches to `packed` at the end of the current frame (see changeSceneToFile). */
+  changeSceneToPacked(packed: PackedScene): void {
+    if (!(packed instanceof PackedScene)) {
+      throw new LoomError(`changeSceneToPacked() expects a PackedScene (from load("res://...")), got ${formatValue(packed)}.`);
+    }
+    if (this.editMode) throw new LoomError("Can't change scenes in edit mode. Use open_scene to edit another scene.");
+    const first = this._pendingScene === null;
+    this._pendingScene = packed;
+    if (first) this.callDeferred(() => this.applyPendingScene());
+  }
+
+  /**
+   * Restarts the current scene from its file at the end of the frame: every node is freed and built
+   * again, so all runtime state resets. While playing an unsaved scene, it restarts from the state it was played with.
+   */
+  reloadCurrentScene(): void {
+    if (!this._currentPacked) {
+      throw new LoomError(
+        "reloadCurrentScene(): the current scene wasn't loaded from a scene file, so there's nothing to reload. Use changeSceneToFile(path) instead.",
+      );
+    }
+    this.changeSceneToPacked(this._currentPacked);
+  }
+
+  /** The PackedScene the current scene was built from, if any (used by reloadCurrentScene). */
+  get currentScenePacked(): PackedScene | null {
+    return this._currentPacked;
+  }
+
+  /** @internal Builds `packed` and makes it the current scene now (play start and deferred changes). */
+  _setCurrentScenePacked(packed: PackedScene): Node {
+    const root = packed._build(this, true);
+    this.changeSceneToNode(root);
+    this._currentPacked = packed;
+    return root;
+  }
+
+  private applyPendingScene(): void {
+    const packed = this._pendingScene;
+    this._pendingScene = null;
+    if (!packed) return;
+    const from = this._currentScene?.getPath() ?? "(none)";
+    try {
+      const root = this._setCurrentScenePacked(packed);
+      this.logger.info(`Scene changed: ${from} -> ${packed.resPath} (${root.getPath()}).`, "SceneTree");
+    } catch (e) {
+      this.logger.error(`Couldn't change scene to ${packed.resPath}: ${(e as Error).message}`, "SceneTree");
+    }
+  }
+
+  /** @internal Parsed scene file at a res:// path; throws an agent-readable error if it's missing. */
+  _loadSceneFile(resPath: string): SceneFile {
+    if (!this.scenes) {
+      throw new LoomError(`Can't load ${resPath}: this scene tree has no scene source. Scenes load at runtime only in a game started with play.`);
+    }
+    return this.scenes.loadScene(resPath);
+  }
+
+  /** @internal */
+  _hasSceneFile(resPath: string): boolean {
+    try {
+      this._loadSceneFile(resPath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** @internal Context for building runtime instances (live connections). */
+  _sceneContext(): SceneContext {
+    if (!this.scenes) this._loadSceneFile("(scene)");
+    return { registry: this.scenes!.registry, loadScene: this.scenes!.loadScene, editMode: false };
   }
 
   get physicsDelta(): number {
