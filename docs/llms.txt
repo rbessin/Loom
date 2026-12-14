@@ -27,7 +27,7 @@ Key facts for writing Loom code:
 - [Moving platforms and conveyors](recipes/moving-platforms.md): AnimatableBody2D platforms, constantLinearVelocity conveyors
 - [HUD](recipes/hud.md): CanvasLayer, Label, unique names, coins and score
 - [Tweens](recipes/tweens.md): createTween, tweenProperty with easing, sequences, parallel, loops, grid movement
-- [Scene instancing and spawning](recipes/scene-instancing.md): reusable scenes, overrides, spawning nodes from code
+- [Scene instancing and spawning](recipes/scene-instancing.md): reusable scenes, overrides, spawning scenes from scripts, restarting and switching scenes
 - [Exporting for the web](recipes/export.md): export_web and publishing
 
 ## Reference

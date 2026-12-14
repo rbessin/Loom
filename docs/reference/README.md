@@ -33,6 +33,7 @@ Generated from the engine: prop schemas and signals come from the node registry 
 - [Color](api/Color.md) — RGBA color with float channels in 0..1.
 - [Signal](api/Signal.md) — A typed signal.
 - [SceneTree](api/SceneTree.md) — Owns the node hierarchy and runs the frame loop.
+- [PackedScene](api/PackedScene.md) — A scene file that can be turned into nodes at runtime, as many times as needed (Godot's PackedScene).
 - [Tween](api/Tween.md) — Animates values over time (Godot's Tween).
 - [PropertyTweener](api/PropertyTweener.md) — Animates a property from its value when the step starts (or `from()`) to a final value.
 - [InputEvent](api/InputEvent.md) — An input event delivered to `input()` / `unhandledInput()` hooks.

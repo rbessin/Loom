@@ -204,6 +204,16 @@ Rules:
 - `version` is the format version. Loading an older version runs migrations in order; saving always writes the current version.
 - Instancing: a node with `instance` loads that scene as its subtree. `overrides` is a diff keyed by path relative to the instance root. Instances do not expose editable children in the MVP, and there is no scene inheritance yet.
 
+### Runtime loading
+
+A running `SceneTree` gets a `SceneSource` (the session's known scene files and the registry). Scripts use it through:
+
+- `load(resPath)` returns a `PackedScene`. It is lazy, so it works at module top level (where Godot would use `preload`); inside a running game it checks the path right away and throws with the closest match. Only `.scene.json` files load this way.
+- `PackedScene.instantiate<T>()` builds a new subtree with live signal connections, fresh node ids and the root marked as an instance of the file (`get_tree` shows it as one). The caller adds it with `addChild`.
+- `tree.changeSceneToFile(path)`, `changeSceneToPacked(packed)` and `reloadCurrentScene()` run at the end of the frame (deferred calls): the old scene is freed, the new one is built and added, and the log records the change. The current scene keeps the ids from its file. Play starts the game through the same path, with the played snapshot as the PackedScene, so reloading an unsaved scene restarts what was played.
+
+Runtime loading reads the saved files the host knows (`EditorSession.scenes`, the export manifest), not unsaved edits of other scenes.
+
 ### Project layout
 
 ```
@@ -319,3 +329,4 @@ An Electron main process that embeds the `Bridge` (from `@loom/mcp/dist`, the bu
 - A script's base class must be exactly the node's type (a `CharacterBody2D` script on a `CharacterBody2D`), so props and methods always exist. Godot allows a less derived base.
 - Play is manually stepped by default for agents (§11).
 - Tween transitions and eases are string unions (`setTrans("sine").setEase("out")`) instead of `Tween.TRANS_SINE` / `Tween.EASE_OUT` constants. A tweener counts as finished within 1e-9 s of its end, so whole-frame durations end on the expected frame despite float sums.
+- One `load()` for scenes, lazy and safe at module top level, instead of `load` + `preload`. It loads only scene files; other resources (textures) are res:// prop values.
