@@ -42,12 +42,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        slice: [runtime, commands, mcp]
+        slice: [runtime, commands, mcp, bench]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
       - name: Vitest
-        run: pnpm vitest run packages/${{ matrix.slice }}
+        run: pnpm vitest run ${{ matrix.slice == 'bench' && 'bench' || format('packages/{0}', matrix.slice) }}
 
   build:
     name: Build
