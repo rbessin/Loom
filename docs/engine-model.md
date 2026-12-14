@@ -137,7 +137,7 @@ Rules:
 - Lifecycle hooks are plain methods; there's no need to call `super` for them.
 - Methods used as signal targets from the editor are arrow-function fields or regular methods; the editor/MCP connection stores the method name.
 - `this.$<T>(path)` returns the node at a relative path or throws an error naming the path and the closest match. `this.getNodeOrNull<T>(path)` returns `null` instead.
-- Scripts compile in the browser with esbuild-wasm (M3). Before that, scripts are compiled by Vite in the player/editor dev server.
+- Scripts compile to CommonJS with esbuild using one set of options (`scriptTransformOptions` in `@loom/commands`): native esbuild in the bridge, esbuild-wasm in the editor's folder mode (loaded only there). Exports ship precompiled scripts, so a game never compiles at runtime.
 - Hot reload on script save keeps current prop values.
 
 ## 7. Signals and groups
@@ -251,6 +251,7 @@ Tool surface (path-based, small):
 | `get_logs(since?)`                                                                          | `print` output and errors with node paths                                                          |
 | `screenshot(collisions?)`                                                                   | PNG of the game camera's view, from the editor or player tab                                       |
 | `undo()`, `redo()`                                                                          |                                                                                                    |
+| `export_web(outDir?)`                                                                       | Static web export of the saved project (default `<project>/export/web`)                            |
 
 Example tree output:
 
@@ -276,6 +277,16 @@ The editor is a browser host like the player: it runs its own `EditorSession` an
 - UI edits are not in the bridge's replay journal, so the editor sends `{type:"edited", snapshot}` (debounced, and on page hide). If the tab closes, the headless engine takes over from that snapshot (undo history is lost; the unsaved state is kept).
 - `get_status` includes the editor's selection, so an agent can act on "this node".
 - While playing, the canvas switches to the game's resolution (letterboxed) and keyboard/mouse go to the game when the viewport has focus.
+- Script editor: scripts and text files open as tabs beside the Scene tab (CodeMirror). Saving writes through the project backend, which compiles and hot-reloads; a compile error marks its line.
+- Project backends (`ProjectBackend`): `BridgeProject` (the bridge owns the folder) or `FolderProject` (File System Access, Chrome/Edge). In folder mode the editor loads `loom.project.json`, scenes and scripts itself, compiles with esbuild-wasm, serves textures from blob URLs and polls the folder every 1.5 s for outside changes. The last folder is remembered in IndexedDB. The bridge marks its own pages with `window.__LOOM_BRIDGE__`, which is how the editor picks a backend.
+
+### Export
+
+`export_web` (bridge, CLI, editor button in both modes) writes a static site: the standalone player (`packages/player/game.html`, built to `dist/game/` and renamed `index.html`), `game.json` (`GameManifest`: format `loom.game`, version, project settings, scene files, compiled scripts) and every other project file under `res/` except scripts, scenes, `.md`, `tsconfig.json` and `package.json` (`isExportedAsset`). The player loads the manifest with `loadGameManifest` into an `EditorSession` and plays the main scene in real time, scaled to the window (integer steps for pixel art). Export refuses when a script doesn't compile or there's no main scene. The top-level `export/` folder is excluded from the project (file lists, watching, the editor). The editor build bundles the standalone player as `player-game/` so folder mode can export without the bridge.
+
+### Desktop (`@loom/desktop`)
+
+An Electron main process that embeds the `Bridge` (from `@loom/mcp/dist`, the bundled library) for the opened folder, on ports from 7380, and loads its editor URL. It does not speak MCP itself; when an agent's `loom-mcp` bridge is already running (7357-7376, found via `/__loom`), the window attaches to it instead, so the human and the agent share one session. Menu commands drive the editor through `window.loomEditor` (save, export), and closing asks to save unsaved scene changes when the app owns the bridge.
 
 ## 12. Scope
 

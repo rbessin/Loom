@@ -30,9 +30,10 @@ Loom is a browser-based 2D game engine built to be driven by AI agents (over MCP
 packages/runtime       @loom/runtime      node tree, loop, signals, math, physics server, scene I/O, null renderer
 packages/render-pixi   @loom/render-pixi  Renderer implementation
 packages/commands      @loom/commands     Command, CommandStack, EditorSession, JSON-RPC handler
-packages/mcp           @loom/mcp          MCP server + WebSocket bridge + headless host
-packages/player        @loom/player       bare browser host page (/play/), export template
-packages/editor        @loom/editor       React editor (the bridge serves it at /)
+packages/mcp           @loom/mcp          MCP server + WebSocket bridge + headless host + exportWeb
+packages/player        @loom/player       bare browser host page (/play/); game.html is the standalone export player
+packages/editor        @loom/editor       React editor (the bridge serves it at /; also runs bridge-less on a local folder)
+packages/desktop       @loom/desktop      Electron app; embeds the Bridge from @loom/mcp/dist
 examples/              sample projects (each a valid Loom project folder)
 docs/                  engine-model.md and other design docs
 ```
@@ -51,7 +52,7 @@ docs/                  engine-model.md and other design docs
 
 ```
 pnpm install
-pnpm build         # player, editor and MCP bridge bundle (needed before pnpm mcp / .mcp.json)
+pnpm build         # player, editor, MCP bridge bundle and desktop main (needed before pnpm mcp / .mcp.json)
 pnpm test          # all Vitest suites (runtime, commands, bridge done-check)
 pnpm test:browser  # E2E of the bare player in headless Chrome (needs a Chrome install, see tools/e2e-browser.mts)
 pnpm test:editor   # E2E of the editor UI with an agent editing at the same time (tools/e2e-editor.mts)
@@ -59,6 +60,9 @@ pnpm typecheck
 pnpm lint
 pnpm dev           # editor dev server (Vite; pass ?ws=ws://localhost:7357/ws to reach a running bridge)
 pnpm mcp           # MCP bridge on stdio for examples/platformer; editor at http://localhost:7357, player at /play/
+pnpm export        # static web export of examples/platformer (loom-mcp export --project <dir> [--out <dir>])
+pnpm desktop       # Electron app
+pnpm test:desktop  # Electron smoke test (xvfb-run on Linux)
 ```
 
 Decorators: Vite 8/Vitest use Oxc, which only lowers legacy decorators, so `tools/esbuild-decorators.ts` pre-transforms files that use `@prop` with esbuild. Keep it in any new Vite/Vitest config.
@@ -70,6 +74,6 @@ Decorators: Vite 8/Vitest use Oxc, which only lowers legacy decorators, so `tool
 - **M0:** this file and `docs/engine-model.md`.
 - **M1:** runtime, null + Pixi renderers, Rapier physics, scene I/O, commands, player page, MCP bridge with headless mode. Done when an agent can build a small platformer through MCP alone.
 - **M2:** React editor (hierarchy, inspector from schemas, viewport + gizmos, undo/redo). MCP edits show live. Done 2026-12-13; File System Access folders moved to M3, where in-browser compiling makes a bridge-less editor complete.
-- **M3:** in-browser esbuild-wasm scripting with hot reload and a script editor, File System Access project folders (editor without the bridge), asset import, static export, Electron wrapper.
+- **M3:** in-browser esbuild-wasm scripting with hot reload and a script editor, File System Access project folders (editor without the bridge), asset import, static export, Electron wrapper. Done 2026-12-14. Not done: desktop installers (electron-builder), single-file HTML export.
 
 Work on the current milestone only. When a milestone's done-check passes, stop and report.
