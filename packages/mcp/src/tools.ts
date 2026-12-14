@@ -1,7 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { defaultRegistry, didYouMean } from "@loom/runtime";
-import { didYouMean, LoomError } from "@loom/runtime";
+import { defaultRegistry, didYouMean, LoomError } from "@loom/runtime";
 import type { Bridge } from "./bridge";
 import { SCRIPT_API } from "./script-api.generated";
 
