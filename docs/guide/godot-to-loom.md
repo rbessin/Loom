@@ -31,6 +31,9 @@ Godot's `snake_case` becomes `camelCase`; class names are the same.
 | `call_deferred("f")` | `this.callDeferred(() => this.f())` |
 | `move_and_slide()`, `is_on_floor()` | `moveAndSlide()`, `isOnFloor()` |
 | `get_slide_collision(i).get_collider()` | `getSlideCollision(i).getCollider()` |
+| `move_and_collide(velocity * delta)` | `moveAndCollide(this.velocity.mul(delta))` |
+| `velocity.bounce(collision.get_normal())` | `this.velocity.bounce(collision.getNormal())` |
+| `contact_monitor = true`, `max_contacts_reported = 4`, `body_entered` | `contactMonitor = true` (no max needed), `bodyEntered` |
 | `global_position`, `to_local()`, `look_at()` | `globalPosition`, `toLocal()`, `lookAt()` |
 | `rotation_degrees` | `rotationDegrees` |
 | `Input.is_action_just_pressed("jump")` | `Input.isActionJustPressed("jump")` |

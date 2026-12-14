@@ -104,7 +104,7 @@ onHit = (body: Node2D) => { /* ... */ };
 
 Or connect in the scene (the editor, or the `connect_signal` tool) to a method of the target's script by name. Those connections are saved with the scene. Connections are removed automatically when either node is freed.
 
-Built-in signals: `Area2D.bodyEntered` / `bodyExited` / `areaEntered` / `areaExited`, `Timer.timeout`, and `treeEntered` / `treeExiting` on every node.
+Built-in signals: `Area2D.bodyEntered` / `bodyExited` / `areaEntered` / `areaExited`, `RigidBody2D.bodyEntered` / `bodyExited` (with `contactMonitor` on), `Timer.timeout`, and `treeEntered` / `treeExiting` on every node.
 
 ## Groups
 
@@ -118,8 +118,8 @@ Physics uses Rapier. Bodies and areas need a `CollisionShape2D` child (rectangle
 | --- | --- |
 | `StaticBody2D` | Floors, walls. `constantLinearVelocity` makes a conveyor. |
 | `AnimatableBody2D` | Things you move from code that others stand on: moving platforms, doors. |
-| `RigidBody2D` | Things physics moves: crates, balls. `applyCentralImpulse`, `linearVelocity`. |
-| `CharacterBody2D` | Players and enemies: set `velocity`, call `moveAndSlide()`. Then `isOnFloor()`, `isOnWall()`, `getSlideCollision(i)`. |
+| `RigidBody2D` | Things physics moves: crates, balls. `applyCentralImpulse`, `linearVelocity`. `contactMonitor` + `bodyEntered` to know what hit it. |
+| `CharacterBody2D` | Players and enemies: set `velocity`, call `moveAndSlide()`. Then `isOnFloor()`, `isOnWall()`, `getSlideCollision(i)`. Or `moveAndCollide(motion)` to stop at the first hit (bouncing balls, bullets). |
 | `Area2D` | Detecting overlaps (pickups, hurtboxes, triggers): `bodyEntered`, `getOverlappingBodies()`. Doesn't block. |
 
 `CharacterBody2D` isn't affected by gravity on its own: add it in your script (`velocity.y += gravity * delta`). Project gravity (`physics.gravity` in `loom.project.json`, default `[0, 980]`) applies to rigid bodies.

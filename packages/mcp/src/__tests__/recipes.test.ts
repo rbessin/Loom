@@ -122,7 +122,7 @@ afterEach(async () => {
 test("every recipe with runnable blocks has a test here", () => {
   const files = readdirSync(path.join(DOCS_DIR, "recipes")).filter((f) => f.endsWith(".md"));
   const runnable = files.filter((f) => parseRecipe(f).blocks.length > 0);
-  expect(runnable.sort()).toEqual(["character-movement.md", "hud.md", "library-art.md", "mouse-and-buttons.md", "moving-platforms.md", "scene-instancing.md", "stomp.md", "tweens.md"]);
+  expect(runnable.sort()).toEqual(["bouncing-ball.md", "character-movement.md", "hud.md", "library-art.md", "mouse-and-buttons.md", "moving-platforms.md", "scene-instancing.md", "stomp.md", "tweens.md"]);
 });
 
 test("scripts in the guides and the Claude skill compile and type-check", async () => {
@@ -141,6 +141,22 @@ test("scripts in the guides and the Claude skill compile and type-check", async 
 });
 
 describe("docs/recipes", () => {
+  test("bouncing-ball: the ball breaks bricks and stays in the box, the crate reports contacts", async () => {
+    await runRecipe("bouncing-ball.md");
+    await tool("play");
+    const w = await stepWatch(600, ["Ball.score", "Crate.hits"]);
+    expect(w["Ball.score"]).toBeGreaterThanOrEqual(1);
+    expect(w["Crate.hits"]).toBeGreaterThanOrEqual(1);
+    expect(await tool("get_logs")).toContain("thud: Bottom");
+    const tree = await gameTree();
+    expect(["Brick1", "Brick2", "Brick3"].filter((b) => tree.includes(b)).length).toBe(3 - (w["Ball.score"] as number));
+    const [x, y] = (await gameNode("Ball")).globalPosition;
+    expect(x).toBeGreaterThan(20);
+    expect(x).toBeLessThan(1132);
+    expect(y).toBeGreaterThan(20);
+    expect(y).toBeLessThan(628);
+  });
+
   test("character-movement: platformer runs and jumps", async () => {
     await runRecipe("character-movement.md", [0]);
     await tool("play");

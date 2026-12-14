@@ -32,6 +32,7 @@ Key facts for writing Loom code:
 - [Stomping enemies](recipes/stomp.md): stomp detection with slide collisions, hurtbox, respawn via a signal
 - [Moving platforms and conveyors](recipes/moving-platforms.md): AnimatableBody2D platforms, constantLinearVelocity conveyors
 - [HUD](recipes/hud.md): CanvasLayer, Label, unique names, coins and score
+- [Bouncing balls and contact signals](recipes/bouncing-ball.md): moveAndCollide + bounce, RigidBody2D contactMonitor and bodyEntered
 - [Tweens](recipes/tweens.md): createTween, tweenProperty with easing, sequences, parallel, loops, grid movement
 - [Mouse input and buttons](recipes/mouse-and-buttons.md): Button node, dragging with the mouse, send_input pointer clicks and drags
 - [Scene instancing and spawning](recipes/scene-instancing.md): reusable scenes, overrides, spawning scenes from scripts, restarting and switching scenes
@@ -537,7 +538,7 @@ onHit = (body: Node2D) => { /* ... */ };
 
 Or connect in the scene (the editor, or the `connect_signal` tool) to a method of the target's script by name. Those connections are saved with the scene. Connections are removed automatically when either node is freed.
 
-Built-in signals: `Area2D.bodyEntered` / `bodyExited` / `areaEntered` / `areaExited`, `Timer.timeout`, and `treeEntered` / `treeExiting` on every node.
+Built-in signals: `Area2D.bodyEntered` / `bodyExited` / `areaEntered` / `areaExited`, `RigidBody2D.bodyEntered` / `bodyExited` (with `contactMonitor` on), `Timer.timeout`, and `treeEntered` / `treeExiting` on every node.
 
 ## Groups
 
@@ -551,8 +552,8 @@ Physics uses Rapier. Bodies and areas need a `CollisionShape2D` child (rectangle
 | --- | --- |
 | `StaticBody2D` | Floors, walls. `constantLinearVelocity` makes a conveyor. |
 | `AnimatableBody2D` | Things you move from code that others stand on: moving platforms, doors. |
-| `RigidBody2D` | Things physics moves: crates, balls. `applyCentralImpulse`, `linearVelocity`. |
-| `CharacterBody2D` | Players and enemies: set `velocity`, call `moveAndSlide()`. Then `isOnFloor()`, `isOnWall()`, `getSlideCollision(i)`. |
+| `RigidBody2D` | Things physics moves: crates, balls. `applyCentralImpulse`, `linearVelocity`. `contactMonitor` + `bodyEntered` to know what hit it. |
+| `CharacterBody2D` | Players and enemies: set `velocity`, call `moveAndSlide()`. Then `isOnFloor()`, `isOnWall()`, `getSlideCollision(i)`. Or `moveAndCollide(motion)` to stop at the first hit (bouncing balls, bullets). |
 | `Area2D` | Detecting overlaps (pickups, hurtboxes, triggers): `bodyEntered`, `getOverlappingBodies()`. Doesn't block. |
 
 `CharacterBody2D` isn't affected by gravity on its own: add it in your script (`velocity.y += gravity * delta`). Project gravity (`physics.gravity` in `loom.project.json`, default `[0, 980]`) applies to rigid bodies.
@@ -701,6 +702,9 @@ Godot's `snake_case` becomes `camelCase`; class names are the same.
 | `call_deferred("f")` | `this.callDeferred(() => this.f())` |
 | `move_and_slide()`, `is_on_floor()` | `moveAndSlide()`, `isOnFloor()` |
 | `get_slide_collision(i).get_collider()` | `getSlideCollision(i).getCollider()` |
+| `move_and_collide(velocity * delta)` | `moveAndCollide(this.velocity.mul(delta))` |
+| `velocity.bounce(collision.get_normal())` | `this.velocity.bounce(collision.getNormal())` |
+| `contact_monitor = true`, `max_contacts_reported = 4`, `body_entered` | `contactMonitor = true` (no max needed), `bodyEntered` |
 | `global_position`, `to_local()`, `look_at()` | `globalPosition`, `toLocal()`, `lookAt()` |
 | `rotation_degrees` | `rotationDegrees` |
 | `Input.is_action_just_pressed("jump")` | `Input.isActionJustPressed("jump")` |
@@ -1022,6 +1026,7 @@ Short, complete solutions to common game mechanics. Each one has the scripts, th
 | [Stomping enemies](stomp.md) | Defeating enemies by landing on them, side hits that hurt, respawning via a signal. |
 | [Moving platforms and conveyors](moving-platforms.md) | `AnimatableBody2D` platforms characters ride; conveyor belts. |
 | [HUD](hud.md) | Score display with `CanvasLayer` and `Label`; signals, groups and unique names. |
+| [Bouncing balls and contact signals](bouncing-ball.md) | Breakout ball with `moveAndCollide` + `bounce`; `RigidBody2D.contactMonitor` and `bodyEntered`. |
 | [Mouse input and buttons](mouse-and-buttons.md) | A clickable `Button`, dragging a node with the mouse, and driving both over MCP with `send_input` pointer input. |
 | [Scene instancing and spawning](scene-instancing.md) | Reusable scenes, per-instance overrides, spawning scenes from scripts, restarting and switching scenes. |
 | [Art from the asset library](library-art.md) | `search_assets` and `import_asset`: an animated player and enemy, tiles, a coin and a background from Kenney's CC0 packs. |
@@ -1462,6 +1467,122 @@ step {"frames": 5, "watch": ["Hud/Score.text"]}       -> "Score: 1"
 - There's no `Control`/anchor layout yet. Position HUD nodes in pixels against the project's display size (1152×648 by default, in `loom.project.json`).
 - A health bar is two `ColorRect`s with `centered: false`: a dark background and a foreground whose `size.x` you set from the health.
 - The editor draws `CanvasLayer` content at the game view's place in the world, so you can edit the HUD in place.
+
+---
+
+<!-- docs/recipes/bouncing-ball.md -->
+
+# Bouncing balls and contact signals
+
+A breakout-style ball that bounces off walls, a paddle and bricks, and a crate that reacts when something hits it. Covers `moveAndCollide()` with `Vector2.bounce()`, and `RigidBody2D.contactMonitor` with `bodyEntered`.
+
+## Which tool for which bounce?
+
+- **You control the ball's speed exactly** (breakout, pong, bullets that ricochet): make it a `CharacterBody2D` and call `moveAndCollide(velocity * delta)`. It stops at the first obstacle and returns a `KinematicCollision2D` (or `null`). Reflect with `velocity = velocity.bounce(collision.getNormal())`. Unlike `moveAndSlide()`, it takes a motion in pixels (not a velocity), doesn't slide, and doesn't change `velocity` or `isOnFloor()`.
+- **Physics should decide** (crates, debris, a ball that loses energy): use a `RigidBody2D` with `bounce`. Turn on `contactMonitor` to get `bodyEntered(body)` / `bodyExited(body)` and `getCollidingBodies()` when solid bodies start and stop touching it.
+
+## Scripts
+
+```ts
+// res://scripts/Ball.ts
+import { CharacterBody2D, Vector2, prop } from "@loom/runtime";
+
+/** Moves at a constant speed and bounces off everything; breaks bricks. */
+export class Ball extends CharacterBody2D {
+  @prop speed = 420;
+  score = 0;
+
+  ready() {
+    this.velocity = new Vector2(0.6, -1).normalized().mul(this.speed);
+  }
+
+  physicsProcess(delta: number) {
+    const hit = this.moveAndCollide(this.velocity.mul(delta));
+    if (!hit) return;
+    const normal = hit.getNormal();
+    this.velocity = this.velocity.bounce(normal);
+    const other = hit.getCollider();
+    if (other?.isInGroup("bricks") && !other.isQueuedForDeletion()) {
+      other.queueFree();
+      this.score++;
+    }
+    // Spend the rest of this frame's motion in the new direction.
+    this.moveAndCollide(hit.getRemainder().bounce(normal));
+  }
+}
+```
+
+```ts
+// res://scripts/Paddle.ts
+import { CharacterBody2D, Input, prop } from "@loom/runtime";
+
+/** Slides left and right with the move actions. */
+export class Paddle extends CharacterBody2D {
+  @prop speed = 500;
+
+  physicsProcess() {
+    this.velocity.x = Input.getAxis("move_left", "move_right") * this.speed;
+    this.moveAndSlide();
+  }
+}
+```
+
+```ts
+// res://scripts/Crate.ts
+import { CollisionObject2D, RigidBody2D, print } from "@loom/runtime";
+
+/** Logs every body that lands on or hits it. Needs contactMonitor on (set in the scene). */
+export class Crate extends RigidBody2D {
+  hits = 0;
+
+  ready() {
+    this.bodyEntered.connect(this.onBodyEntered);
+  }
+
+  onBodyEntered = (body: CollisionObject2D) => {
+    this.hits++;
+    print("thud:", body.name);
+  };
+}
+```
+
+## Scene
+
+The walls are a closed box, so the ball never leaves. Bricks are tagged with the `bricks` group.
+
+```mcp
+new_scene {"path": "res://scenes/Breakout.scene.json", "rootName": "Breakout"}
+add_node {"parent": ".", "type": "StaticBody2D", "name": "Top", "props": {"position": [576, 10]}, "children": [{"type": "CollisionShape2D", "props": {"size": [1152, 20]}}, {"type": "ColorRect", "props": {"size": [1152, 20], "color": "#3a3f4b"}}]}
+add_node {"parent": ".", "type": "StaticBody2D", "name": "Bottom", "props": {"position": [576, 638]}, "children": [{"type": "CollisionShape2D", "props": {"size": [1152, 20]}}, {"type": "ColorRect", "props": {"size": [1152, 20], "color": "#3a3f4b"}}]}
+add_node {"parent": ".", "type": "StaticBody2D", "name": "Left", "props": {"position": [10, 324]}, "children": [{"type": "CollisionShape2D", "props": {"size": [20, 648]}}, {"type": "ColorRect", "props": {"size": [20, 648], "color": "#3a3f4b"}}]}
+add_node {"parent": ".", "type": "StaticBody2D", "name": "Right", "props": {"position": [1142, 324]}, "children": [{"type": "CollisionShape2D", "props": {"size": [20, 648]}}, {"type": "ColorRect", "props": {"size": [20, 648], "color": "#3a3f4b"}}]}
+add_node {"parent": ".", "type": "StaticBody2D", "name": "Brick1", "props": {"position": [376, 120]}, "children": [{"type": "CollisionShape2D", "props": {"size": [180, 30]}}, {"type": "ColorRect", "props": {"size": [180, 30], "color": "#ef5350"}}]}
+add_node {"parent": ".", "type": "StaticBody2D", "name": "Brick2", "props": {"position": [576, 120]}, "children": [{"type": "CollisionShape2D", "props": {"size": [180, 30]}}, {"type": "ColorRect", "props": {"size": [180, 30], "color": "#ffa726"}}]}
+add_node {"parent": ".", "type": "StaticBody2D", "name": "Brick3", "props": {"position": [776, 120]}, "children": [{"type": "CollisionShape2D", "props": {"size": [180, 30]}}, {"type": "ColorRect", "props": {"size": [180, 30], "color": "#66bb6a"}}]}
+add_to_group {"path": "Brick1", "group": "bricks"}
+add_to_group {"path": "Brick2", "group": "bricks"}
+add_to_group {"path": "Brick3", "group": "bricks"}
+add_node {"parent": ".", "type": "CharacterBody2D", "name": "Paddle", "script": "res://scripts/Paddle.ts", "props": {"position": [576, 590]}, "children": [{"type": "CollisionShape2D", "props": {"size": [140, 16]}}, {"type": "ColorRect", "props": {"size": [140, 16], "color": "#eceff4"}}]}
+add_node {"parent": ".", "type": "CharacterBody2D", "name": "Ball", "script": "res://scripts/Ball.ts", "props": {"position": [576, 540]}, "children": [{"type": "CollisionShape2D", "props": {"shape": "circle", "radius": 8}}, {"type": "ColorRect", "props": {"size": [16, 16], "cornerRadius": 8, "color": "#ffffff"}}]}
+add_node {"parent": ".", "type": "RigidBody2D", "name": "Crate", "script": "res://scripts/Crate.ts", "props": {"position": [150, 400], "contactMonitor": true}, "children": [{"type": "CollisionShape2D", "props": {"size": [40, 40]}}, {"type": "ColorRect", "props": {"size": [40, 40], "color": "#a1887f"}}]}
+save_scene {}
+```
+
+## Testing it
+
+```text
+play {}
+step {"frames": 600, "watch": ["Ball.score", "Crate.hits"]}   -> score goes up as bricks break; the crate logged "thud: Bottom"
+get_tree {"source": "game"}                                    -> broken bricks are gone
+get_logs {}
+```
+
+## Notes
+
+- `getNormal()` points away from what was hit, toward the ball, so `bounce()` reflects off the surface. `getAngle()` gives the surface's slope (0 for a floor).
+- `moveAndCollide(motion, true)` only tests: it returns the collision without moving.
+- Paddle "english": tilt the bounce by where the ball hit, e.g. `velocity.x += (this.globalPosition.x - paddle.globalPosition.x) * 4` when `getCollider()` is the paddle.
+- `bodyEntered` fires once per touching body (not per contact point), after the physics step. Areas don't trigger it: use an `Area2D` for that.
 
 ---
 
@@ -2358,6 +2479,8 @@ Key facts:
 - Props are a node's saved configuration. JSON values: numbers, strings, booleans, vectors as [x, y], colors as "#rrggbb".
 - Physics bodies need CollisionShape2D children (shape "rectangle" | "circle" | "capsule", size/radius/height).
 - CharacterBody2D: set velocity, call this.moveAndSlide() in physicsProcess; isOnFloor(), getFloorCollider(), getPlatformVelocity(), getRealVelocity(), getSlideCollision(i).
+- Bouncing balls/bullets: CharacterBody2D, const c = this.moveAndCollide(this.velocity.mul(delta)); if (c) this.velocity = this.velocity.bounce(c.getNormal()). c.getCollider(), c.getRemainder(). Takes a motion in pixels, not a velocity.
+- What hit a RigidBody2D: set its contactMonitor prop true, then bodyEntered/bodyExited(body) signals and getCollidingBodies().
 - Moving platforms: AnimatableBody2D, moved by setting position in its physicsProcess; characters standing on it ride along. Conveyors: StaticBody2D.constantLinearVelocity.
 - Bouncy walls: StaticBody2D and RigidBody2D have bounce (0..1, larger of the two wins) and friction (smaller wins).
 - Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
@@ -3078,10 +3201,14 @@ A body moved by the physics simulation (gravity, forces, collisions).
 | `friction` | float | `1` | min 0 |  |
 | `bounce` | float | `0` | min 0, max 1 |  |
 | `initialVelocity` | vector2 | `[0,0]` |  | Initial velocity when the body enters the tree. Read/write the live value with linearVelocity. |
+| `contactMonitor` | bool | `false` |  | Emit bodyEntered/bodyExited when solid bodies start/stop touching this one, and fill getCollidingBodies(). |
 
 Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md); `visible`, `modulate`, `zIndex` from [CanvasItem](CanvasItem.md); `position`, `rotation`, `scale`, `skew` from [Node2D](Node2D.md); `collisionLayer`, `collisionMask` from [CollisionObject2D](CollisionObject2D.md).
 
 ## Signals
+
+- `bodyEntered(body: CollisionObject2D)` — A solid body started touching this one (needs contactMonitor).
+- `bodyExited(body: CollisionObject2D)` — A solid body stopped touching this one (needs contactMonitor).
 
 Inherited: `treeEntered`, `treeExiting`.
 
@@ -3092,6 +3219,7 @@ Inherited: `treeEntered`, `treeExiting`.
 - `applyCentralImpulse(impulse: Vector2): void`
 - `applyImpulse(impulse: Vector2, offset?: Vector2): void` — Impulse at an offset from the body's origin (global orientation).
 - `updatePhysicsParams(): void` — Re-applies mass/damping/friction after changing them at runtime.
+- `getCollidingBodies(): CollisionObject2D[]` — Solid bodies touching this one after the last physics step. Empty unless contactMonitor is on.
 
 Also everything from [CollisionObject2D](CollisionObject2D.md).
 
@@ -3125,6 +3253,7 @@ Inherited: `treeEntered`, `treeExiting`.
 ## Methods and properties
 
 - `moveAndSlide(): boolean` — Moves by `velocity * delta`, sliding along surfaces. Updates `velocity` (removing the part that pushed into surfaces) and the floor/wall/ceiling state. Returns true if it collided.
+- `moveAndCollide(motion: Vector2, testOnly?: boolean, safeMargin?: number): KinematicCollision2D | null` — Moves by `motion` (pixels, not velocity) and stops at the first obstacle, as in Godot. Returns the collision (with getRemainder() for what's left) or null if the whole motion was free. With `testOnly` it only reports what would happen. Doesn't change `velocity` or the floor/wall state: bounce with `velocity = velocity.bounce(collision.getNormal())`.
 - `isOnFloor(): boolean`
 - `isOnWall(): boolean`
 - `isOnCeiling(): boolean`
@@ -3571,16 +3700,30 @@ engine code must use it instead of Math.random so `step(n)` runs are reproducibl
 
 # KinematicCollision2D
 
-One collision from the last moveAndSlide(): what was hit, where, and the contact normal. Read with getSlideCollision(i).
+One collision: what was hit, where, and the contact normal. Returned by moveAndCollide() and
+getSlideCollision(i) (after moveAndSlide()).
 
-## Members
+## Constructor
+
+- `new KinematicCollision2D(hit: CharacterCollision, travel: Vector2, remainder: Vector2)`
+
+## Properties
 
 - `normal: Vector2` — Normal pointing away from the obstacle, toward this body.
-- `position: Vector2`
+- `position: Vector2` — Contact point (global pixels).
 - `collider: CollisionObject2D | null`
+- `travel: Vector2` — Motion the body actually made before (or while sliding past) the collision, in pixels.
+- `remainder: Vector2` — Motion left over: moveAndCollide's motion minus travel. Slide or bounce it yourself.
+
+## Methods
+
 - `getNormal(): Vector2`
 - `getCollider(): CollisionObject2D | null`
 - `getPosition(): Vector2`
+- `getTravel(): Vector2`
+- `getRemainder(): Vector2`
+- `getAngle(upDirection?: Vector2): number` — Angle (radians) between the normal and `upDirection`: 0 for a floor, PI/2 for a wall.
+- `getColliderVelocity(): Vector2` — Velocity of the body that was hit (pixels/second); zero for static bodies.
 
 ---
 

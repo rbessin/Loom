@@ -160,9 +160,11 @@ Rules:
 - Rapier 2D (wasm, `@dimforge/rapier2d-compat`) behind a `PhysicsServer2D` interface, so the backend can be replaced.
 - `StaticBody2D`, `RigidBody2D`, `CharacterBody2D` and `Area2D` own Rapier bodies/colliders; `CollisionShape2D` children define their colliders.
 - `CharacterBody2D.moveAndSlide()` uses Rapier's kinematic character controller and exposes `velocity`, `isOnFloor()`, `isOnWall()`, `isOnCeiling()`, `getSlideCollision(i)`, `getFloorCollider()`, `getPlatformVelocity()`, `getRealVelocity()`, `floorMaxAngle`, `upDirection`.
+- `CharacterBody2D.moveAndCollide(motion, testOnly?, safeMargin?)` sweeps its first shape along `motion` (pixels) with a Rapier shape cast, stops at the first solid obstacle and returns a `KinematicCollision2D` (`getNormal`, `getPosition`, `getCollider`, `getTravel`, `getRemainder`, `getAngle`, `getColliderVelocity`) or `null`. It doesn't touch `velocity` or the floor state; bounce with `velocity.bounce(normal)`.
 - Moving platforms: after each physics step, a character on the floor moves by its floor body's motion (`AnimatableBody2D` displacement, `StaticBody2D.constantLinearVelocity`, a rigid body's velocity, another character's motion). Leaving the floor adds the platform velocity, as in Godot.
 - Surfaces: `StaticBody2D` and `RigidBody2D` have `friction` and `bounce`. Contacts use the larger bounce and the smaller friction.
 - `Area2D` emits `bodyEntered`, `bodyExited`, `areaEntered`, `areaExited`.
+- `RigidBody2D` with `contactMonitor` on emits `bodyEntered` / `bodyExited` (once per touching solid body, from Rapier collision events after the step) and fills `getCollidingBodies()`.
 - `collisionLayer` and `collisionMask` are 16-bit masks (Rapier's interaction groups). Two objects interact only if each one's layer is in the other's mask (Rapier's symmetric rule; Godot checks one direction).
 - Units are pixels. Rapier gets a fixed internal scale (e.g. 1 m = 100 px) hidden inside the server.
 
@@ -352,7 +354,8 @@ An Electron main process that embeds the `Bridge` (from `@loom/mcp/dist`, the bu
 - `ColorRect` and `Button` are `Node2D`s (not `Control`s) and centered by default. A `Button` handles the pointer after `input()` and before `unhandledInput()` (Godot's `_gui_input` slot); the button on the highest `CanvasLayer`, then last in tree order, gets a press first.
 - Mouse buttons are numbered 0 = left, 1 = middle, 2 = right (DOM order), not Godot's 1/2/3. There is no `Control`/anchor layout system yet; `CanvasLayer` + positioned nodes cover HUDs.
 - Collision layers and masks are 16 bits, and the layer/mask test is symmetric (§8).
-- A `CharacterBody2D` uses only its first `CollisionShape2D` for `moveAndSlide`.
+- A `CharacterBody2D` uses only its first `CollisionShape2D` for `moveAndSlide` and `moveAndCollide`.
+- `RigidBody2D.contactMonitor` alone turns on contact signals; there is no `maxContactsReported` (Godot needs both, and forgetting the second is a common silent bug).
 - A script's base class must be exactly the node's type (a `CharacterBody2D` script on a `CharacterBody2D`), so props and methods always exist. Godot allows a less derived base.
 - Play is manually stepped by default for agents (§11).
 - Tween transitions and eases are string unions (`setTrans("sine").setEase("out")`) instead of `Tween.TRANS_SINE` / `Tween.EASE_OUT` constants. A tweener counts as finished within 1e-9 s of its end, so whole-frame durations end on the expected frame despite float sums.
