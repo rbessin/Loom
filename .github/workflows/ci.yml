@@ -1,5 +1,8 @@
 name: CI
 
+# One job per slice, so a red check names the area that broke.
+# Static checks and unit tests run in parallel; the e2e jobs share one build.
+
 on:
   push:
     branches: [main]
@@ -13,55 +16,85 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  # Electron's binary is only needed by the e2e job; it caches it itself.
-  ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-
 jobs:
-  checks:
-    name: Typecheck, lint, unit tests
+  typecheck:
+    name: Typecheck
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup
       - run: pnpm typecheck
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
       - run: pnpm lint
-      - run: pnpm test
+
+  unit:
+    name: Unit (${{ matrix.slice }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [runtime, commands, mcp]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Vitest
+        run: pnpm vitest run packages/${{ matrix.slice }}
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: pnpm build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: packages/*/dist
+          retention-days: 3
 
   e2e:
-    name: Build and end-to-end (Chrome, Electron)
+    name: E2E (${{ matrix.suite }})
+    needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: player
+            run: pnpm test:browser
+          - suite: editor
+            run: pnpm test:editor
+          - suite: desktop
+            run: xvfb-run -a pnpm test:desktop
+            electron: "true"
     env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: "0"
       CHROME_PATH: /usr/bin/google-chrome
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup
         with:
-          node-version: 22
-          cache: pnpm
-      - uses: actions/cache@v4
+          electron: ${{ matrix.electron || 'false' }}
+      - uses: actions/download-artifact@v4
         with:
-          path: ~/.cache/electron
-          key: electron-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: electron-${{ runner.os }}-
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-      - run: pnpm test:browser
-      - run: pnpm test:editor
-      - run: xvfb-run -a pnpm test:desktop
+          name: dist
+          path: packages
+      - run: ${{ matrix.run }}
       - name: Upload screenshots
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-screenshots
+          name: e2e-${{ matrix.suite }}-screenshots
           path: /tmp/loom-*.png
           if-no-files-found: ignore
