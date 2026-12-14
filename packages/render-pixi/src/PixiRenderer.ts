@@ -11,6 +11,7 @@ import {
   type TextureSource,
 } from "pixi.js";
 import {
+  AnimatedSprite2D,
   Camera2D,
   CanvasItem,
   CanvasLayer,
@@ -19,7 +20,10 @@ import {
   Label,
   Node2D,
   Sprite2D,
+  isSpriteFramesPath,
+  splitFrameRef,
   walk,
+  type FrameRect,
   type Node,
   type Renderer,
   type SceneTree,
@@ -76,6 +80,8 @@ export class PixiRenderer implements Renderer {
   private frame = 0;
   private textures = new Map<string, Texture>();
   private loading = new Set<string>();
+  /** Broken texture references already reported (so the log isn't flooded every frame). */
+  private reported = new Set<string>();
   private lastTree: SceneTree | null = null;
   /**
    * When set, the world is drawn through this editor camera instead of the scene's Camera2D, and
@@ -112,6 +118,11 @@ export class PixiRenderer implements Renderer {
       preserveDrawingBuffer: true,
     });
     return new PixiRenderer(app, options);
+  }
+
+  /** URL of a res:// file for this host (null when it isn't available yet). Sound backends share it. */
+  resolveUrl(resPath: string): string | null {
+    return this.options.resolveUrl(resPath);
   }
 
   get canvas(): HTMLCanvasElement {
@@ -246,26 +257,28 @@ export class PixiRenderer implements Renderer {
       }
       return;
     }
-    if (n instanceof Sprite2D) {
+    if (n instanceof Sprite2D || n instanceof AnimatedSprite2D) {
       let sprite = e.child as Sprite | null;
       if (!sprite) {
         sprite = new Sprite(Texture.EMPTY);
         e.root.addChild(sprite);
         e.child = sprite;
       }
-      const tex = n.texture ? this.texture(n.texture, n) : null;
-      if (tex) {
-        const hf = Math.max(1, n.hframes);
-        const vf = Math.max(1, n.vframes);
-        const fw = tex.source.width / hf;
-        const fh = tex.source.height / vf;
-        const frame = Math.min(n.frame, hf * vf - 1);
-        const key = `${n.texture}|${hf}|${vf}|${frame}`;
+      const ref = n instanceof Sprite2D ? n.texture : n.getFrameTexture();
+      const region = ref ? this.region(ref, n) : null;
+      if (region) {
+        const hf = n instanceof Sprite2D ? Math.max(1, n.hframes) : 1;
+        const vf = n instanceof Sprite2D ? Math.max(1, n.vframes) : 1;
+        const frame = n instanceof Sprite2D ? Math.min(n.frame, hf * vf - 1) : 0;
+        const key = `${ref}|${region.rect?.join(",") ?? ""}|${hf}|${vf}|${frame}`;
         if (key !== e.key) {
+          const [rx, ry, rw, rh] = region.rect ?? [0, 0, region.texture.source.width, region.texture.source.height];
+          const fw = rw / hf;
+          const fh = rh / vf;
           sprite.texture =
-            hf === 1 && vf === 1
-              ? tex
-              : new Texture({ source: tex.source as TextureSource, frame: new Rectangle((frame % hf) * fw, Math.floor(frame / hf) * fh, fw, fh) });
+            !region.rect && hf === 1 && vf === 1
+              ? region.texture
+              : new Texture({ source: region.texture.source as TextureSource, frame: new Rectangle(rx + (frame % hf) * fw, ry + Math.floor(frame / hf) * fh, fw, fh) });
           e.key = key;
         }
         sprite.anchor.set(n.centered ? 0.5 : 0, n.centered ? 0.5 : 0);
@@ -314,6 +327,31 @@ export class PixiRenderer implements Renderer {
     }
   }
 
+  /**
+   * The image and pixel rectangle a texture reference points at: a plain image path, or a frame of
+   * a SpriteFrames file ("res://x.frames.json#name", read from the tree's resources). Null while
+   * the image loads, or when the reference is broken (reported once through onError).
+   */
+  private region(ref: string, n: Node): { texture: Texture; rect: FrameRect | null } | null {
+    const { path, frame } = splitFrameRef(ref);
+    if (frame === null && !isSpriteFramesPath(path)) {
+      const t = this.texture(path, n);
+      return t ? { texture: t, rect: null } : null;
+    }
+    try {
+      const sf = n.getTree().resources.getSpriteFrames(path);
+      const rect = frame === null ? null : sf.getFrameRect(frame);
+      const t = this.texture(sf.image, n);
+      return t ? { texture: t, rect } : null;
+    } catch (err) {
+      if (!this.reported.has(ref)) {
+        this.reported.add(ref);
+        this.options.onError?.(`Can't draw ${n.getPath()}: ${(err as Error).message}`);
+      }
+      return null;
+    }
+  }
+
   private texture(resPath: string, n: Node): Texture | null {
     const t = this.textures.get(resPath);
     if (t) return t;
@@ -342,6 +380,7 @@ export class PixiRenderer implements Renderer {
   invalidateTexture(resPath: string): void {
     this.textures.delete(resPath);
     this.loading.delete(resPath);
+    this.reported.clear();
   }
 
   /**
@@ -382,7 +421,7 @@ export class PixiRenderer implements Renderer {
 
 function kindOf(n: CanvasItem, debugCollisions: boolean): string | null {
   if (n instanceof ColorRect) return "rect";
-  if (n instanceof Sprite2D) return "sprite";
+  if (n instanceof Sprite2D || n instanceof AnimatedSprite2D) return "sprite";
   if (n instanceof Label) return "label";
   if (n instanceof CollisionShape2D) return debugCollisions ? "shape" : null;
   return null;

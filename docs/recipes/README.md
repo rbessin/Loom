@@ -10,7 +10,10 @@ Short, complete solutions to common game mechanics. The list below is generated 
 | [Moving platforms and conveyors](moving-platforms.md) | `AnimatableBody2D` platforms characters ride; conveyor belts. |
 | [HUD with a CanvasLayer](hud.md) | Score display with `CanvasLayer` and `Label`; signals, groups and unique names. |
 | [Scene instancing and spawning](scene-instancing.md) | Reusable scenes, per-instance overrides, spawning scenes from scripts, restarting and switching scenes. |
+| [Art from the asset library](library-art.md) | `search_assets` and `import_asset`: an animated player and enemy, tiles, a coin and a background from Kenney's CC0 packs. |
 | [Exporting a game for the web](export.md) | `export_web`, testing locally, publishing to itch.io and static hosts. |
 <!-- recipes:end -->
 
-Not yet possible, so no recipe: saving and loading game state, sound, tweens, animated sprites, tilemaps. They're on the engine roadmap.
+Animated sprites, sprite sheets and sound are covered in the [Art and assets](../guide/assets.md) guide.
+
+Not yet possible, so no recipe: saving and loading game state, tweens, tilemaps. They're on the engine roadmap.
