@@ -1,0 +1,24 @@
+name: Setup
+description: Node 22, pnpm (version from package.json) and a cached, frozen install.
+inputs:
+  electron:
+    description: Download Electron's binary (only the desktop e2e needs it).
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: pnpm
+    - if: inputs.electron == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/electron
+        key: electron-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: electron-${{ runner.os }}-
+    - shell: bash
+      run: pnpm install --frozen-lockfile
+      env:
+        ELECTRON_SKIP_BINARY_DOWNLOAD: ${{ inputs.electron == 'true' && '0' || '1' }}
