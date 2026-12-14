@@ -1,0 +1,19 @@
+{
+  "name": "@loom/bench",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bench": "node --experimental-strip-types --no-warnings=ExperimentalWarning src/cli.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "@loom/mcp": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "playwright-core": "^1.66.0"
+  },
+  "devDependencies": {
+    "@loom/commands": "workspace:*",
+    "@loom/runtime": "workspace:*"
+  }
+}

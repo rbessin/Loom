@@ -2,7 +2,7 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["**/dist/**", "**/node_modules/**", "examples/**/.loom/**", "examples/*/export/**"] },
+  { ignores: ["**/dist/**", "**/node_modules/**", "examples/**/.loom/**", "examples/*/export/**", "bench/results/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
