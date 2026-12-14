@@ -31,7 +31,7 @@ step {"frames": 45, "watch": ["Player", "Player.velocity", "Hud/Score.text"]}
 stop {}
 ```
 
-- `watch` takes node paths or `Path.member` (a prop, a script field, or an `is*`/`get*`/`has*` method with no arguments).
+- `watch` takes node paths or `Path.member` (a prop, a script field, or an `is*`/`get*`/`has*` method with no arguments). Members chain (`Main.deck.length`); the root works by its name or as `.score`.
 - Set up situations in the running game with `set_prop` plus `"source": "game"` (e.g. the player's `globalPosition` above an enemy). It doesn't touch the saved scene.
 - Write down the expected result before stepping, then check it. Test the failure case too (walking into the enemy, missing the platform).
 
@@ -75,6 +75,7 @@ Names are Godot 4's in camelCase. Everything comes from `"@loom/runtime"`. Lifec
 - Bouncing balls and ricochets: a `CharacterBody2D` with `const c = this.moveAndCollide(this.velocity.mul(delta))`, then `if (c) this.velocity = this.velocity.bounce(c.getNormal())`. To know what hit a `RigidBody2D`, set `contactMonitor: true` and connect `bodyEntered`.
 - Moving platforms are `AnimatableBody2D` with `position` set in `physicsProcess`; characters ride them. Conveyors: `StaticBody2D.constantLinearVelocity`.
 - HUD and menus go under a `CanvasLayer` (screen space, 0,0 = top-left, ignores the camera). `uniqueName: true` + `$("%Score")` finds a node anywhere in the scene.
+- Collision layers are symmetric (unlike Godot): two bodies collide only if each one's layer is in the other's mask. Leave both at 1 unless you need filtering.
 - Signal handlers connected in code are arrow-function fields, so `this` is bound.
 - Reuse with scenes: build a coin or enemy as its own scene, `instance_scene` it, override props per instance. Spawn at runtime with `const Bullet = load("res://scenes/Bullet.scene.json")` (module top level is fine) and `Bullet.instantiate<Area2D>()` + `addChild`. Restart with `getTree().reloadCurrentScene()`, switch with `getTree().changeSceneToFile(path)` (both at end of frame). They read saved scene files: `save_scene` first.
 - Animation without `process` code: `this.createTween().tweenProperty(this, "position", target, 0.3).setTrans("quad").setEase("out")`; chain more tweeners, `parallel()`, `setLoops()`, `tweenCallback(fn)`. Grid games move pieces this way.
@@ -83,7 +84,7 @@ Names are Godot 4's in camelCase. Everything comes from `"@loom/runtime"`. Lifec
 - Art: `Sprite2D` (`texture`) and `AnimatedSprite2D` (`spriteFrames` + `animation`/`autoplay`, `play("run")`, `animationFinished`). Turn a sprite sheet PNG into a `.frames.json` with `create_sprite_frames` (grid, Kenney XML atlas or named rects, plus animations), and look at it with `preview_asset` before using it. One frame on a `Sprite2D`: `texture: "res://x.frames.json#3"`. Details: `docs/guide/assets.md`.
 - Sound: `AudioStreamPlayer` (`stream`, `play()`, `volumeDb`, `loop`, `finished`), one per overlapping sound. Prefer OGG/WAV (MP3s never emit `finished`). Headless `step` output lists `Sounds played:`, which is how you check a sound is wired up.
 - Placeholder art: `ColorRect` (centered, `cornerRadius` for circles). Y points down; angles are radians; default display 1152×648.
-- Randomness: `randf()`, `randfRange()`, `randiRange()` (seeded). Avoid `Math.random()` so tests reproduce.
+- Randomness: `randf()`, `randfRange()`, `randiRange()` (seeded, imported from `@loom/runtime`) or `this.getTree().rng`. Avoid `Math.random()` so tests reproduce.
 - Scene edits don't change a running game: `stop` and `play` again. Script changes do hot-reload into it.
 - Paths in tools: `"Player"` (relative to the scene root), `"/Level/Player"`, `"."` (root). Error messages list what exists and what to do; read them.
 

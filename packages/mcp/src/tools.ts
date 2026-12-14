@@ -9,10 +9,11 @@ export const SERVER_INSTRUCTIONS = `Loom is a 2D game engine. Games are trees of
 Workflow: get_status -> new_scene/open_scene -> add_node/set_prop/write_script/attach_script/connect_signal -> save_scene -> play -> send_input/step(frames, watch) -> get_tree(source:"game") / screenshot -> stop -> fix -> repeat.
 
 Key facts:
-- Paths: "/Level/Player" (absolute, starts with the scene root's name) or "Player" (relative to the scene root). "." is the root.
+- Paths: "/Level/Player" (absolute, starts with the scene root's name) or "Player" (relative to the scene root). "." or the root's name ("Level") is the root.
 - Y points down, units are pixels, rotation is radians. Gravity defaults to (0, 980).
 - Props are a node's saved configuration. JSON values: numbers, strings, booleans, vectors as [x, y], colors as "#rrggbb".
 - Physics bodies need CollisionShape2D children (shape "rectangle" | "circle" | "capsule", size/radius/height).
+- collisionLayer/collisionMask differ from Godot: two objects collide only if EACH one's layer is in the other's mask. Leave both at 1 unless you need filtering.
 - CharacterBody2D: set velocity, call this.moveAndSlide() in physicsProcess; isOnFloor(), getFloorCollider(), getPlatformVelocity(), getRealVelocity(), getSlideCollision(i).
 - Bouncing balls/bullets: CharacterBody2D, const c = this.moveAndCollide(this.velocity.mul(delta)); if (c) this.velocity = this.velocity.bounce(c.getNormal()). c.getCollider(), c.getRemainder(). Takes a motion in pixels, not a velocity.
 - What hit a RigidBody2D: set its contactMonitor prop true, then bodyEntered/bodyExited(body) signals and getCollidingBodies().
@@ -27,9 +28,10 @@ Key facts:
 - Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Find free art with search_assets (look at the numbered thumbnails, keep one style), copy it in with import_asset (it packs animation frames into a .frames.json). Turn other sprite sheets into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3". Nothing in the library fits? create_pixel_sprite (palette-constrained pixel art), create_image_from_svg (vector shapes) and create_sound (retro sfx presets) make assets.
 - Sound: AudioStreamPlayer (stream "res://assets/jump.ogg", play(), volumeDb, loop, finished). Headless runs are silent; step lists "Sounds played:" so you can check a sound fires.
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
-- Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").
+- Without a Camera2D the view's top-left is world (0,0); the display is 1152x648 by default. Later siblings draw on top; set zIndex (higher on top) to put the player above spawned enemies.
+- Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text", "Main.deck.length", ".score" for the root).
 - The human may have the Loom editor open (get_status says so): your edits show up live there, and they can edit too. When they say "this" or "the selected node", get_status shows the editor selection. Their unsaved edits are part of the scene you see.
-- The game only advances when you call step (play defaults to manual stepping), so runs are deterministic.
+- The game only advances when you call step (play defaults to manual stepping), so runs are deterministic. Randomness: randf(), randfRange(a, b), randiRange(a, b) (import them) or this.getTree().rng; never Math.random.
 - Input actions come from loom.project.json: move_left, move_right, move_up, move_down, jump, ui_accept, ...
 
 Script format (one exported class per file, extending a node type; file scripts/Player.ts -> class Player):
@@ -47,7 +49,7 @@ Script format (one exported class per file, extending a node type; file scripts/
     }
     onHit = (body: Node2D) => { if (body.isInGroup("enemies")) this.died.emit("enemy"); };
   }
-Lifecycle: enterTree (top-down), ready (bottom-up, children first), physicsProcess(delta) at 60 Hz, process(delta) per frame, exitTree. queueFree() deletes at end of frame. print(...) writes to get_logs. Use list_node_types for every type's props and signals.`;
+Lifecycle: enterTree (top-down), ready (bottom-up, children first), physicsProcess(delta) at 60 Hz, process(delta) per frame (both parents before children, in tree order), exitTree. queueFree() deletes at end of frame. print(...) writes to get_logs; import it from "@loom/runtime" like every other API. Use list_node_types for every type's props and signals.`;
 
 /** Rejects arguments a tool doesn't take, instead of silently dropping them (rule 6: say what exists). */
 export function checkArgs(tool: string, shape: z.ZodRawShape, args: Record<string, unknown>): void {

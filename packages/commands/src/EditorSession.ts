@@ -353,6 +353,11 @@ export class EditorSession {
     if (!root) throw new LoomError("No scene is open. Use open_scene or new_scene first.");
     const p = path.trim();
     if (p === "" || p === "." || p === "/") return root;
+    // Agents naturally name the root: "Main" or "Main/Player" for a root called Main.
+    const first = p.split("/")[0]!;
+    if (first === root.name && !root.getNodeOrNull(first)) {
+      return p === first ? root : root.getNode(p.slice(first.length + 1));
+    }
     if (p.startsWith("/")) {
       const first = p.split("/")[1] ?? "";
       if (first !== root.name) {
@@ -692,21 +697,40 @@ export class EditorSession {
     return out;
   }
 
-  /** Reads "Path.member" from the running game (props, script fields, getters, zero-argument is/get/has methods). */
+  /**
+   * Reads "Path.member" from the running game. Members chain ("Main.deck.length", "Hud/Score.text");
+   * no-argument is/get/has methods are called. The scene root's own name works as a path.
+   */
   readGameValue(spec: string): unknown {
-    const dot = spec.lastIndexOf(".");
+    const slash = spec.lastIndexOf("/");
+    const dot = spec.indexOf(".", slash + 1);
+    if (dot < 0) throw new LoomError(`"${spec}" names no member. Use "Path.member", e.g. "Player.velocity" or ".score" for the scene root.`);
     const path = spec.slice(0, dot);
-    const key = spec.slice(dot + 1);
+    const keys = spec.slice(dot + 1).split(".");
     const node = this.resolve(path, "game");
-    const n = node as unknown as Record<string, unknown>;
-    if (!(key in n)) {
-      const names = Object.keys(n).concat(this.registry.infoForNode(node).props.map((d) => d.name)).filter((k) => !k.startsWith("_"));
-      throw new LoomError(`${node.getPath()} has no "${key}".${didYouMean(key, names)}`);
-    }
-    let v = n[key];
-    if (typeof v === "function") {
-      if ((v as (...a: unknown[]) => unknown).length > 0 || !/^(is|get|has)[A-Z]/.test(key)) throw new LoomError(`${node.getPath()}.${key} is a method; watch only reads values and is*/get*/has* methods without arguments.`);
-      v = (v as () => unknown).call(node);
+    let v: unknown = node;
+    let where = node.getPath();
+    for (const key of keys) {
+      if (v === null || v === undefined || (typeof v !== "object" && typeof v !== "string")) {
+        throw new LoomError(`${where} is ${v === null ? "null" : typeof v}, so it has no "${key}".`);
+      }
+      const o = v as Record<string, unknown>;
+      if (!(key in Object(o))) {
+        if (Array.isArray(v)) {
+          throw new LoomError(`${where} is an array of ${v.length}; read "length" or an index 0..${Math.max(0, v.length - 1)}, not "${key}".`);
+        }
+        const names = v === node ? Object.keys(o).concat(this.registry.infoForNode(node).props.map((d) => d.name)) : Object.keys(o);
+        throw new LoomError(`${where} has no "${key}".${didYouMean(key, names.filter((k) => !k.startsWith("_")))}`);
+      }
+      let next = o[key];
+      if (typeof next === "function") {
+        if ((next as (...a: unknown[]) => unknown).length > 0 || !/^(is|get|has)[A-Z]/.test(key)) {
+          throw new LoomError(`${where}.${key} is a method; watch only reads values and is*/get*/has* methods without arguments.`);
+        }
+        next = (next as () => unknown).call(v);
+      }
+      v = next;
+      where = `${where}.${key}`;
     }
     if (v instanceof Node) return v.getPath();
     if (v instanceof Vector2) return [round(v.x), round(v.y)];
