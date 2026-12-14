@@ -96,6 +96,8 @@ export class EditorSession {
   private savedVersion = 0;
   /** Exports of loaded scripts by res:// path, so scripts can import each other. */
   private scriptModules: Record<string, unknown> = {};
+  /** Compiled code and the project scripts each loaded script imports, to reload importers after an edit. */
+  private scriptSources = new Map<string, { code: string; deps: string[] }>();
   private game: { tree: SceneTree; manual: boolean; startedFrom: string } | null = null;
   private renderer: Renderer | null;
 
@@ -204,8 +206,51 @@ export class EditorSession {
 
   // ------------------------------------------------------------------ scripts
 
-  /** Loads compiled script code and hot-swaps nodes in the edited scene that use it. */
-  loadScript(path: string, compiledCjs: string): { className: string; base: string; replaced: number; live: number } {
+  /**
+   * Loads compiled script code and hot-swaps nodes in the edited scene that use it. Scripts that
+   * import it (directly or not) are reloaded too, so they don't keep the old class; `reloaded`
+   * lists them, and `failed` lists any that no longer load.
+   */
+  loadScript(
+    path: string,
+    compiledCjs: string,
+  ): { className: string; base: string; replaced: number; live: number; reloaded: string[]; failed: string[] } {
+    const r = this.loadOneScript(path, compiledCjs);
+    const reloaded: string[] = [];
+    const failed: string[] = [];
+    for (const dep of this.importersOf(path)) {
+      const src = this.scriptSources.get(dep)!;
+      try {
+        const d = this.loadOneScript(dep, src.code);
+        reloaded.push(dep);
+        r.replaced += d.replaced;
+        r.live += d.live;
+      } catch (e) {
+        failed.push(`${dep}: ${(e as Error).message}`);
+      }
+    }
+    return { ...r, reloaded, failed };
+  }
+
+  /** Loaded scripts that import `path`, directly or through other scripts, in an order that loads imports first. */
+  private importersOf(path: string): string[] {
+    const out: string[] = [];
+    const seen = new Set([path]);
+    let frontier = [path];
+    while (frontier.length) {
+      const next: string[] = [];
+      for (const [p, s] of this.scriptSources) {
+        if (seen.has(p) || !s.deps.some((d) => frontier.includes(d))) continue;
+        seen.add(p);
+        out.push(p);
+        next.push(p);
+      }
+      frontier = next;
+    }
+    return out;
+  }
+
+  private loadOneScript(path: string, compiledCjs: string): { className: string; base: string; replaced: number; live: number } {
     try {
       let oldCtor: (new () => Node) | null = null;
       try {
@@ -213,8 +258,9 @@ export class EditorSession {
       } catch {
         // First load of this script.
       }
-      const { ctor, exports } = loadScriptModule(this.registry, path, compiledCjs, { ...this.scriptModules, ...this.options.modules });
+      const { ctor, exports, deps } = loadScriptModule(this.registry, path, compiledCjs, { ...this.scriptModules, ...this.options.modules });
       this.scriptModules[path] = exports;
+      this.scriptSources.set(path, { code: compiledCjs, deps });
       this.scriptErrors.delete(path);
       let replaced = 0;
       if (this.hasScene) {
@@ -257,6 +303,7 @@ export class EditorSession {
   unloadScript(path: string): string[] {
     this.registry.unregisterScript(path);
     delete this.scriptModules[path];
+    this.scriptSources.delete(path);
     this.scriptErrors.delete(path);
     const users: string[] = [];
     if (this.hasScene) walk(this.sceneRoot, (n) => {

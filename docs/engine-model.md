@@ -138,7 +138,7 @@ Rules:
 - Methods used as signal targets from the editor are arrow-function fields or regular methods; the editor/MCP connection stores the method name.
 - `this.$<T>(path)` returns the node at a relative path or throws an error naming the path and the closest match. `this.getNodeOrNull<T>(path)` returns `null` instead.
 - Scripts compile to CommonJS with esbuild using one set of options (`scriptTransformOptions` in `@loom/commands`): native esbuild in the bridge, esbuild-wasm in the editor's folder mode (loaded only there). Exports ship precompiled scripts, so a game never compiles at runtime.
-- Hot reload on script save keeps current prop values.
+- Hot reload on script save keeps current prop values. Scripts that import the saved one (directly or through other scripts) reload with it, so none keeps a stale copy of its class; an importer that no longer loads is reported.
 
 ## 7. Signals and groups
 

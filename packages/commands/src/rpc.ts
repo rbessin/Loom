@@ -123,7 +123,9 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       const path = str(p, "path");
       const r = session.loadScript(path, str(p, "code"));
       return {
-        text: `Loaded ${path}: class ${r.className} extends ${r.base}.${r.replaced ? ` Hot-reloaded ${r.replaced} node(s) in the scene.` : ""}${r.live ? ` Updated ${r.live} node(s) in the running game (state kept; arrow-function handlers update on the next play).` : ""}`,
+        text: `Loaded ${path}: class ${r.className} extends ${r.base}.${r.replaced ? ` Hot-reloaded ${r.replaced} node(s) in the scene.` : ""}${r.live ? ` Updated ${r.live} node(s) in the running game (state kept; arrow-function handlers update on the next play).` : ""}` +
+          (r.reloaded.length ? ` Also reloaded the scripts that import it: ${r.reloaded.join(", ")}.` : "") +
+          (r.failed.length ? `\nScripts that import it failed to reload (they keep the old version until fixed):\n- ${r.failed.join("\n- ")}` : ""),
         data: r,
       };
     },
