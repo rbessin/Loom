@@ -23,7 +23,7 @@ ${RECIPE_HINTS.join("\n")}
 - Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Find free art with search_assets (look at the numbered thumbnails, keep one style), copy it in with import_asset (it packs animation frames into a .frames.json). Turn other sprite sheets into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3". Nothing in the library fits? create_pixel_sprite (palette-constrained pixel art), create_image_from_svg (vector shapes) and create_sound (retro sfx presets) make assets.
 - Sound: AudioStreamPlayer (stream "res://assets/jump.ogg", play(), volumeDb, loop, finished). Headless runs are silent; step lists "Sounds played:" so you can check a sound fires.
 - Without a Camera2D the view's top-left is world (0,0); the display is 1152x648 by default. Later siblings draw on top; set zIndex (higher on top) to put the player above spawned enemies.
-- Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text", "Main.deck.length", ".score" for the root).
+- Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition, or a script field holding an array/object like a deck) instead of editing the scene. delete_file removes probe scripts afterwards. step's watch takes "Path.member" too ("Hud/Score.text", "Main.deck.length", ".score" for the root).
 - The human may have the Loom editor open (get_status says so): your edits show up live there, and they can edit too. When they say "this" or "the selected node", get_status shows the editor selection. Their unsaved edits are part of the scene you see.
 - The game only advances when you call step (play defaults to manual stepping), so runs are deterministic. Randomness: randf(), randfRange(a, b), randiRange(a, b) (import them) or this.getTree().rng; never Math.random.
 - Input actions come from loom.project.json: move_left, move_right, move_up, move_down, jump, ui_accept, ...
@@ -136,6 +136,12 @@ export function createMcpServer(bridge: Bridge): McpServer {
     "Writes any project file. .ts files are compiled and loaded like write_script; .scene.json files are validated; loom.project.json is applied (e.g. to add input actions).",
     { path: z.string(), content: z.string() },
     (a) => bridge.writeFile(a.path as string, a.content as string),
+  );
+  tool(
+    "delete_file",
+    "Deletes a project file (a probe script, an unused scene or asset). Scripts are unloaded; nodes still using one are listed. Can't delete loom.project.json or the main scene.",
+    { path: z.string().describe('e.g. "res://scripts/Probe.ts"') },
+    (a) => bridge.deleteFile(a.path as string),
   );
   tool(
     "search_assets",
@@ -275,7 +281,7 @@ export function createMcpServer(bridge: Bridge): McpServer {
   );
   tool(
     "set_prop",
-    'Sets one prop (prop + value) or several at once (props). On nodes inside an instance this stores an override. With source "game" it changes the running game instead (no undo, not saved): props, script fields like coins, globalPosition or linearVelocity. Use that to set up test situations (e.g. put the player above an enemy) without editing the scene.',
+    'Sets one prop (prop + value) or several at once (props). On nodes inside an instance this stores an override. With source "game" it changes the running game instead (no undo, not saved): props, script fields like coins (JSON arrays/objects for array/object fields, e.g. a deck), globalPosition or linearVelocity. Use that to set up test situations (e.g. put the player above an enemy) without editing the scene.',
     { path: pathArg, prop: z.string().optional(), value: z.any().optional(), props: z.record(z.any()).optional(), source: sourceArg },
     (a) => call("set_prop", strip(a), a.source !== "game"),
   );

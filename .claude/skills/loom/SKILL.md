@@ -32,7 +32,7 @@ stop {}
 ```
 
 - `watch` takes node paths or `Path.member` (a prop, a script field, or an `is*`/`get*`/`has*` method with no arguments). Members chain (`Main.deck.length`); the root works by its name or as `.score`.
-- Set up situations in the running game with `set_prop` plus `"source": "game"` (e.g. the player's `globalPosition` above an enemy). It doesn't touch the saved scene.
+- Set up situations in the running game with `set_prop` plus `"source": "game"` (e.g. the player's `globalPosition` above an enemy, or a short `deck` array). It doesn't touch the saved scene. Remove throwaway probe scripts with `delete_file`.
 - Write down the expected result before stepping, then check it. Test the failure case too (walking into the enemy, missing the platform).
 
 ## Script shape

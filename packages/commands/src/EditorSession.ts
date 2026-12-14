@@ -725,7 +725,8 @@ export class EditorSession {
 
   /**
    * Changes the running game directly (no undo, not saved; gone on stop). Accepts props and script
-   * fields (numbers, strings, booleans, [x, y] for vectors). For setting up test situations.
+   * fields: numbers, strings, booleans, [x, y] for vectors, and JSON arrays/objects for fields that
+   * hold plain arrays or objects (a deck of cards, a hand). For setting up test situations.
    */
   setGameValues(path: string, values: Record<string, unknown>): string[] {
     if (!this.game) throw new LoomError(`The game isn't running. Call play first, or leave out source "game" to edit the scene.`);
@@ -739,10 +740,7 @@ export class EditorSession {
       } else if (key === "globalPosition" && node instanceof Node2D && Array.isArray(value)) {
         node.globalPosition = new Vector2(Number(value[0]), Number(value[1]));
       } else if (key in target && typeof target[key] !== "function" && !key.startsWith("_")) {
-        const cur = target[key];
-        if (cur instanceof Vector2 && Array.isArray(value)) target[key] = new Vector2(Number(value[0]), Number(value[1]));
-        else if (cur === null || ["number", "string", "boolean"].includes(typeof cur)) target[key] = value;
-        else throw new LoomError(`${node.getPath()}.${key} holds a ${cur?.constructor?.name ?? typeof cur}; only numbers, strings, booleans and vectors can be set from outside.`);
+        target[key] = gameFieldValue(target[key], value, `${node.getPath()}.${key}`);
       } else if ("linearVelocity" in node && key === "linearVelocity" && Array.isArray(value)) {
         (node as unknown as { linearVelocity: Vector2 }).linearVelocity = new Vector2(Number(value[0]), Number(value[1]));
       } else {
@@ -1141,4 +1139,28 @@ function listMethods(node: Node): string[] {
     for (const k of Object.getOwnPropertyNames(p)) if (k !== "constructor" && typeof p[k] === "function") out.add(k);
   }
   return [...out].filter((m) => !m.startsWith("_"));
+}
+
+/** Converts a JSON value for a script field in the running game, shaped like the field's current value. */
+function gameFieldValue(cur: unknown, value: unknown, where: string): unknown {
+  const vec = (v: unknown, at: string): Vector2 => {
+    if (!Array.isArray(v) || v.length !== 2 || typeof v[0] !== "number" || typeof v[1] !== "number") {
+      throw new LoomError(`${at} is a Vector2; pass [x, y] (got ${JSON.stringify(v)}).`);
+    }
+    return new Vector2(v[0], v[1]);
+  };
+  if (cur instanceof Vector2) return vec(value, where);
+  if (cur === null || cur === undefined || ["number", "string", "boolean"].includes(typeof cur)) return value;
+  const plain = (o: object) => Array.isArray(o) || Object.getPrototypeOf(o) === Object.prototype || Object.getPrototypeOf(o) === null;
+  if (typeof cur === "object" && plain(cur)) {
+    if (Array.isArray(cur) !== Array.isArray(value) || value === null || typeof value !== "object") {
+      throw new LoomError(`${where} holds ${Array.isArray(cur) ? "an array" : "an object"}; pass JSON of the same kind (got ${JSON.stringify(value)}).`);
+    }
+    const copy = JSON.parse(JSON.stringify(value)) as unknown;
+    // Arrays of vectors stay vectors: [[x, y], ...].
+    if (Array.isArray(cur) && Array.isArray(copy) && cur[0] instanceof Vector2) return copy.map((v, i) => vec(v, `${where}[${i}]`));
+    return copy;
+  }
+  const kind = (cur as object).constructor?.name ?? typeof cur;
+  throw new LoomError(`${where} holds a ${kind}; only numbers, strings, booleans, vectors and plain arrays/objects can be set from outside. Set the plain fields it is made of instead.`);
 }
