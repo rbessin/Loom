@@ -1862,14 +1862,14 @@ _Read-only._
 
 ## import_asset
 
-Copies library assets (ids from search_assets) into the project under res://assets/<pack>/ and credits the pack in CREDITS.md. Give name + animations to pack animation frames into one sheet with a SpriteFrames file, ready for AnimatedSprite2D.
+Copies library assets (ids from search_assets) into the project under res://assets/&lt;pack>/ and credits the pack in CREDITS.md. Give name + animations to pack animation frames into one sheet with a SpriteFrames file, ready for AnimatedSprite2D.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `ids` | string[] |  | Files to copy, e.g. ["new-platformer-pack:Sprites/Tiles/terrain_grass_block.png"] |
-| `name` | string |  | Sheet name for animations, e.g. "player" -> res://assets/<pack>/player.png + player.frames.json |
+| `name` | string |  | Sheet name for animations, e.g. "player" -> res://assets/&lt;pack>/player.png + player.frames.json |
 | `animations` | object |  | e.g. {"walk": {"frames": ["pack:a_walk_a.png", "pack:a_walk_b.png"], "fps": 8}, "idle": ["pack:a_idle.png"]} |
-| `dir` | string |  | Destination folder (default res://assets/<pack>) |
+| `dir` | string |  | Destination folder (default res://assets/&lt;pack>) |
 
 ## create_image_from_svg
 
