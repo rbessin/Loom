@@ -16,6 +16,7 @@ import {
   CanvasItem,
   CanvasLayer,
   CollisionShape2D,
+  Button,
   ColorRect,
   Label,
   Node2D,
@@ -257,6 +258,29 @@ export class PixiRenderer implements Renderer {
       }
       return;
     }
+    if (n instanceof Button) {
+      const c = n.getDrawColor();
+      const key = `${n.size.x},${n.size.y},${n.centered},${n.cornerRadius},${c.toHex()},${n.text}|${n.fontSize}|${n.textColor.toHex()},${mod.toHex()}`;
+      if (key !== e.key) {
+        e.child?.destroy({ children: true });
+        const box = new Container();
+        const g = new Graphics();
+        const x = n.centered ? -n.size.x / 2 : 0;
+        const y = n.centered ? -n.size.y / 2 : 0;
+        const radius = Math.min(n.cornerRadius, Math.abs(n.size.x) / 2, Math.abs(n.size.y) / 2);
+        (radius > 0 ? g.roundRect(x, y, n.size.x, n.size.y, radius) : g.rect(x, y, n.size.x, n.size.y)).fill({ color: rgb(c.r * mod.r, c.g * mod.g, c.b * mod.b), alpha: c.a * mod.a });
+        const t = n.textColor;
+        const text = new Text({ text: n.text, style: { fontSize: n.fontSize, fill: rgb(t.r * mod.r, t.g * mod.g, t.b * mod.b), fontFamily: "system-ui, sans-serif", align: "center" } });
+        text.anchor.set(0.5, 0.5);
+        text.position.set(x + n.size.x / 2, y + n.size.y / 2);
+        text.alpha = t.a * mod.a * (n.disabled ? 0.5 : 1);
+        box.addChild(g, text);
+        e.root.addChild(box);
+        e.child = box;
+        e.key = key;
+      }
+      return;
+    }
     if (n instanceof Sprite2D || n instanceof AnimatedSprite2D) {
       let sprite = e.child as Sprite | null;
       if (!sprite) {
@@ -421,6 +445,7 @@ export class PixiRenderer implements Renderer {
 
 function kindOf(n: CanvasItem, debugCollisions: boolean): string | null {
   if (n instanceof ColorRect) return "rect";
+  if (n instanceof Button) return "button";
   if (n instanceof Sprite2D || n instanceof AnimatedSprite2D) return "sprite";
   if (n instanceof Label) return "label";
   if (n instanceof CollisionShape2D) return debugCollisions ? "shape" : null;

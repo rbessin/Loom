@@ -6,7 +6,7 @@ An input event delivered to `input()` / `unhandledInput()` hooks.
 
 ## Constructor
 
-- `new InputEvent(kind: InputEventKind, pressed: boolean, actions: readonly string[], code?: string | null, button?: number | null, position?: { x: number; y: number; } | null, echo?: boolean)`
+- `new InputEvent(kind: InputEventKind, pressed: boolean, actions: readonly string[], code?: string | null, button?: number | null, position?: { x: number; y: number; } | null, echo?: boolean, relative?: { ...; } | null)`
 
 ## Methods
 

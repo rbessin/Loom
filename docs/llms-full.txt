@@ -33,6 +33,8 @@ Key facts for writing Loom code:
 - [Moving platforms and conveyors](recipes/moving-platforms.md): AnimatableBody2D platforms, constantLinearVelocity conveyors
 - [HUD](recipes/hud.md): CanvasLayer, Label, unique names, coins and score
 - [Bouncing balls and contact signals](recipes/bouncing-ball.md): moveAndCollide + bounce, RigidBody2D contactMonitor and bodyEntered
+- [Tweens](recipes/tweens.md): createTween, tweenProperty with easing, sequences, parallel, loops, grid movement
+- [Mouse input and buttons](recipes/mouse-and-buttons.md): Button node, dragging with the mouse, send_input pointer clicks and drags
 - [Scene instancing and spawning](recipes/scene-instancing.md): reusable scenes, overrides, spawning scenes from scripts, restarting and switching scenes
 - [Art from the asset library](recipes/library-art.md): search_assets / import_asset, animated player and enemy from CC0 packs
 - [Exporting for the web](recipes/export.md): export_web and publishing
@@ -513,7 +515,7 @@ Saving a script compiles and type-checks it, and nodes using it hot-reload with 
 | `input(event)`, `unhandledInput(event)` | Input events. Most games poll `Input` in `physicsProcess` instead. |
 | `exitTree()` | The node is being removed. |
 
-Useful calls on any node: `this.$<T>("Path")` (or `getNode`) finds a node and throws an error naming the closest match if it's missing; `getNodeOrNull` returns `null` instead. `queueFree()` deletes a node at the end of the frame. `getTree()` gives the `SceneTree` (groups, `rng`, `paused`, time, `changeSceneToFile`, `reloadCurrentScene`). `load("res://scenes/X.scene.json").instantiate()` builds a copy of a scene to `addChild`. `print(...)` writes to the log that `get_logs` and the editor's Output panel show.
+Useful calls on any node: `this.$<T>("Path")` (or `getNode`) finds a node and throws an error naming the closest match if it's missing; `getNodeOrNull` returns `null` instead. `queueFree()` deletes a node at the end of the frame. `getTree()` gives the `SceneTree` (groups, `rng`, `paused`, time, `changeSceneToFile`, `reloadCurrentScene`). `load("res://scenes/X.scene.json").instantiate()` builds a copy of a scene to `addChild`. `print(...)` writes to the log that `get_logs` and the editor's Output panel show. `createTween()` animates props over time (see [tweens](../recipes/tweens.md)).
 
 ## Signals
 
@@ -572,7 +574,7 @@ Actions are named in `loom.project.json`:
 "input": { "jump": ["Space", "ArrowUp", "KeyW"], "shoot": ["KeyJ", "Mouse0"] }
 ```
 
-Keys use `KeyboardEvent.code` names (`KeyA`, `Space`, `ArrowLeft`); `Mouse0`, `Mouse1`, `Mouse2` are mouse buttons. Read them with `Input.isActionPressed("jump")`, `isActionJustPressed`, `isActionJustReleased`, `Input.getAxis("move_left", "move_right")` (-1..1) or `Input.getVector(...)`. New projects have `move_left`, `move_right`, `move_up`, `move_down`, `jump`, and the `ui_*` actions.
+Keys use `KeyboardEvent.code` names (`KeyA`, `Space`, `ArrowLeft`); `Mouse0`, `Mouse1`, `Mouse2` are mouse buttons. For the pointer itself, use `getGlobalMousePosition()` / `getLocalMousePosition()` on a node, `Input.isMouseButtonPressed(0)`, mouse events in `input(event)`, or a `Button` node (see [mouse and buttons](../recipes/mouse-and-buttons.md)). Read them with `Input.isActionPressed("jump")`, `isActionJustPressed`, `isActionJustReleased`, `Input.getAxis("move_left", "move_right")` (-1..1) or `Input.getVector(...)`. New projects have `move_left`, `move_right`, `move_up`, `move_down`, `jump`, and the `ui_*` actions.
 
 ## Determinism
 
@@ -610,6 +612,8 @@ step {"frames": 30, "watch": ["Player"]}                  -> position, velocity,
 send_input {"action": "move_right"}                       -> held until released
 step {"frames": 45, "watch": ["Player.velocity", "Hud/Score.text", "Player.isOnFloor"]}
 send_input {"action": "move_right", "pressed": false}
+send_input {"pointer": "click", "at": "Hud/Start"}        -> mouse click at a node's center; step 2 frames
+send_input {"pointer": "drag", "at": "Card", "to": [700, 250]} -> [x, y] is world space unless "space": "screen"
 get_logs {"since": 12}                                    -> print() output and errors after entry #12
 get_tree {"source": "game"}                               -> the running game's tree, live values
 stop {}
@@ -723,11 +727,14 @@ Everything a script uses is imported from `"@loom/runtime"`.
 | `StaticBody2D`, `AnimatableBody2D`, `RigidBody2D`, `CharacterBody2D`, `Area2D` | same | |
 | `CollisionShape2D` + `RectangleShape2D` / `CircleShape2D` / `CapsuleShape2D` | `CollisionShape2D` with `shape: "rectangle" \| "circle" \| "capsule"` and `size` / `radius` / `height` | No separate shape resource. |
 | `ColorRect` (a `Control`) | `ColorRect` (a `Node2D`, centered by default, `cornerRadius`) | Placeholder art: rectangles, circles, pills. |
-| `Control`, containers, anchors | not yet | Use a `CanvasLayer` with positioned `Label`s and `ColorRect`s. |
+| `create_tween()`, `tween_property(obj, "position:x", v, t).set_trans(Tween.TRANS_SINE)` | `createTween()`, `tweenProperty(obj, "position:x", v, t).setTrans("sine")` | Transitions and eases are strings (`"sine"`, `"inOut"`). Numbers, `Vector2` and `Color`. |
+| `Button` (a `Control`) | `Button` (a `Node2D`, centered by default) | `pressed`, `buttonDown`, `buttonUp`, `mouseEntered`, `mouseExited`; colors per state. |
+| `get_global_mouse_position()`, `get_local_mouse_position()`, `Input.is_mouse_button_pressed()` | `getGlobalMousePosition()`, `getLocalMousePosition()`, `Input.isMouseButtonPressed(0)` | Buttons are 0 = left, 1 = middle, 2 = right (DOM order). |
+| `Control`, containers, anchors | not yet | Use a `CanvasLayer` with positioned `Label`s, `Button`s and `ColorRect`s. |
 | `AnimatedSprite2D` + `SpriteFrames` | `AnimatedSprite2D` + a `.frames.json` file | See [Art and assets](assets.md). A file's frames all come from one image. |
 | `AtlasTexture` | `texture: "res://x.frames.json#frame"` on a `Sprite2D` | |
 | `AudioStreamPlayer` | same | `stream` is a file path; `loop` is a prop of the player, not the stream. No buses yet. |
-| `AudioStreamPlayer2D`, `AnimationPlayer`, `Tween`, `TileMap`, particles | not yet | |
+| `AudioStreamPlayer2D`, `AnimationPlayer`, `TileMap`, particles | not yet | |
 | `PackedScene`, `load()` / `preload("x.tscn")`, `instantiate()` | `load("res://x.scene.json").instantiate()` | One `load`; it is safe at module top level, so it covers `preload` too. |
 | `get_tree().change_scene_to_file()`, `change_scene_to_packed()`, `reload_current_scene()` | `getTree().changeSceneToFile()`, `changeSceneToPacked()`, `reloadCurrentScene()` | Deferred to the end of the frame, like Godot 4. |
 
@@ -740,7 +747,7 @@ Everything a script uses is imported from `"@loom/runtime"`.
 - **Collision layers are 16 bits, and the check is symmetric:** two objects interact only if each one's layer is in the other's mask. In Godot, only the detecting object's mask matters.
 - **`CharacterBody2D.moveAndSlide()` uses only the first `CollisionShape2D`.**
 - **SpriteFrames and atlas regions are one file.** A `.frames.json` names regions of one image (grid cells or rectangles) and groups them into animations. `Sprite2D.texture` takes `file#frame` where Godot uses an `AtlasTexture`.
-- **No `Control` layout yet.** `ColorRect` and `Label` are `Node2D`s; HUDs are a `CanvasLayer` with positioned children.
+- **No `Control` layout yet.** `ColorRect`, `Label` and `Button` are `Node2D`s; HUDs are a `CanvasLayer` with positioned children.
 - **Agents step the game manually.** `play` from MCP waits for `step(frames)`, so runs are deterministic. In the editor the game runs in real time.
 - **`Math.random()` is allowed but not reproducible.** The seeded helpers (`randf`, `getTree().rng`) are.
 
@@ -1020,13 +1027,15 @@ Short, complete solutions to common game mechanics. Each one has the scripts, th
 | [Moving platforms and conveyors](moving-platforms.md) | `AnimatableBody2D` platforms characters ride; conveyor belts. |
 | [HUD](hud.md) | Score display with `CanvasLayer` and `Label`; signals, groups and unique names. |
 | [Bouncing balls and contact signals](bouncing-ball.md) | Breakout ball with `moveAndCollide` + `bounce`; `RigidBody2D.contactMonitor` and `bodyEntered`. |
+| [Mouse input and buttons](mouse-and-buttons.md) | A clickable `Button`, dragging a node with the mouse, and driving both over MCP with `send_input` pointer input. |
 | [Scene instancing and spawning](scene-instancing.md) | Reusable scenes, per-instance overrides, spawning scenes from scripts, restarting and switching scenes. |
 | [Art from the asset library](library-art.md) | `search_assets` and `import_asset`: an animated player and enemy, tiles, a coin and a background from Kenney's CC0 packs. |
+| [Tweens](tweens.md) | Grid moves with an ease-out, looping pulses and fades: `createTween`, sequences, `parallel`, loops. |
 | [Exporting for the web](export.md) | `export_web`, testing locally, publishing to itch.io and static hosts. |
 
 Animated sprites, sprite sheets and sound are covered in the [Art and assets](../guide/assets.md) guide.
 
-Not yet possible, so no recipe: saving and loading game state, tweens, tilemaps. They're on the engine roadmap.
+Not yet possible, so no recipe: saving and loading game state, tilemaps. They're on the engine roadmap.
 
 ---
 
@@ -1574,6 +1583,182 @@ get_logs {}
 - `moveAndCollide(motion, true)` only tests: it returns the collision without moving.
 - Paddle "english": tilt the bounce by where the ball hit, e.g. `velocity.x += (this.globalPosition.x - paddle.globalPosition.x) * 4` when `getCollider()` is the paddle.
 - `bodyEntered` fires once per touching body (not per contact point), after the physics step. Areas don't trigger it: use an `Area2D` for that.
+
+---
+
+<!-- docs/recipes/tweens.md -->
+
+# Tweens: grid moves, fades and pulses
+
+A tween animates values over time without code in `process`. `this.createTween()` returns a `Tween` bound to the node. Add tweeners to it right away and it starts on the next frame. It pauses when the node can't process and stops when the node is freed.
+
+## Grid movement
+
+A piece that slides one tile per key press, the usual move in puzzle games. While a move runs, `moving` is true and new presses are ignored.
+
+```ts
+// res://scripts/Piece.ts
+import { ColorRect, Input, Vector2, prop } from "@loom/runtime";
+
+/** Slides one tile per arrow press, with an ease-out. */
+export class Piece extends ColorRect {
+  @prop tile = 64;
+  @prop moveTime = 0.15;
+  moving = false;
+
+  process() {
+    if (this.moving) return;
+    const dir = Input.getVector("move_left", "move_right", "move_up", "move_down");
+    if (dir.x === 0 && dir.y === 0) return;
+    this.moving = true;
+    const step = Math.abs(dir.x) >= Math.abs(dir.y) ? new Vector2(Math.sign(dir.x), 0) : new Vector2(0, Math.sign(dir.y));
+    const t = this.createTween();
+    t.tweenProperty(this, "position", step.mul(this.tile), this.moveTime).asRelative().setTrans("quad").setEase("out");
+    t.tweenCallback(() => (this.moving = false));
+  }
+}
+```
+
+`asRelative()` makes the final value an offset from where the piece is when the move starts. Without it, the value is absolute.
+
+## A pulsing pickup
+
+`setLoops()` with no argument repeats forever. Tweeners run one after another, and `parallel()` runs the next one alongside the previous one. `"scale:x"` and `"modulate:a"` animate one component of a value.
+
+```ts
+// res://scripts/Gem.ts
+import { ColorRect, Vector2 } from "@loom/runtime";
+
+/** Grows and fades in a loop. */
+export class Gem extends ColorRect {
+  ready() {
+    const t = this.createTween().setLoops().setTrans("sine");
+    t.tweenProperty(this, "scale", new Vector2(1.3, 1.3), 0.4);
+    t.parallel().tweenProperty(this, "modulate:a", 0.5, 0.4);
+    t.tweenProperty(this, "scale", new Vector2(1, 1), 0.4);
+    t.parallel().tweenProperty(this, "modulate:a", 1, 0.4);
+  }
+}
+```
+
+## Scene
+
+```mcp
+new_scene {"path": "res://scenes/Board.scene.json", "rootName": "Board"}
+add_node {"parent": ".", "type": "ColorRect", "name": "Piece", "script": "res://scripts/Piece.ts", "props": {"position": [96, 96], "size": [56, 56], "color": "#88c0d0"}}
+add_node {"parent": ".", "type": "ColorRect", "name": "Gem", "script": "res://scripts/Gem.ts", "props": {"position": [480, 96], "size": [32, 32], "cornerRadius": 16, "color": "#b48ead"}}
+save_scene {}
+```
+
+Pressing `move_right` for one frame moves the piece from x = 96 to 160 in 0.15 s (9 frames):
+
+```mcp
+play {}
+send_input {"action": "move_right"}
+step {"frames": 1}
+send_input {"action": "move_right", "pressed": false}
+step {"frames": 10, "watch": ["Piece.position", "Piece.moving"]}
+```
+
+## Reference
+
+- Tweeners: `tweenProperty(object, "prop" | "prop:sub", final, seconds)` (numbers, `Vector2`, `Color`), `tweenInterval(seconds)`, `tweenCallback(fn)`, `tweenMethod(fn, from, to, seconds)`.
+- Per tweener: `setTrans`, `setEase`, `setDelay`, and for properties `from(value)`, `fromCurrent()`, `asRelative()`.
+- Per tween: `parallel()`, `setParallel()`, `chain()`, `setLoops(n)` (0 = forever), `setTrans`, `setEase` (defaults for its tweeners), `setSpeedScale`, `setProcessMode("physics")` to move bodies in step with physics, `pause()`, `play()`, `stop()`, `kill()`, `isRunning()`, and the signals `finished`, `stepFinished` and `loopFinished`.
+- Transitions: `linear`, `sine`, `quad`, `cubic`, `quart`, `quint`, `expo`, `circ`, `elastic`, `back`, `bounce`, `spring`. Eases: `in`, `out`, `inOut` (default), `outIn`.
+- Stepping with `step` advances tweens by exactly 1/60 s per frame, so tweened games stay deterministic.
+
+---
+
+<!-- docs/recipes/mouse-and-buttons.md -->
+
+# Mouse input and buttons
+
+Click-driven games (cards, puzzles, menus) use the pointer. This recipe builds a menu `Button` and a card you drag with the mouse, then drives both over MCP with `send_input`.
+
+## Scripts
+
+A `Button` emits `pressed` when it's clicked (pressed and released over it). The level script listens and updates a label:
+
+```ts
+// res://scripts/Table.ts
+import { Button, Label, Node2D } from "@loom/runtime";
+
+/** Counts clicks on the Deal button. */
+export class Table extends Node2D {
+  deals = 0;
+
+  ready() {
+    this.$<Button>("Hud/Deal").pressed.connect(this.onDeal);
+  }
+
+  onDeal = () => {
+    this.deals++;
+    this.$<Label>("Hud/Status").text = `Deals: ${this.deals}`;
+  };
+}
+```
+
+For dragging, a node reads mouse events in `input(event)`. `getLocalMousePosition()` gives the pointer in the node's own coordinates (through the camera), so the hit test is a rectangle check:
+
+```ts
+// res://scripts/Card.ts
+import { ColorRect, InputEvent, Vector2 } from "@loom/runtime";
+
+/** A card you can pick up and drop with the left mouse button. */
+export class Card extends ColorRect {
+  dragging = false;
+  private grab = new Vector2();
+
+  input(event: InputEvent) {
+    if (event.kind === "mouseButton" && event.button === 0) {
+      const local = this.getLocalMousePosition();
+      const inside = Math.abs(local.x) <= this.size.x / 2 && Math.abs(local.y) <= this.size.y / 2;
+      if (event.pressed && inside) {
+        this.dragging = true;
+        this.grab = this.globalPosition.sub(this.getGlobalMousePosition());
+        this.getTree().setInputAsHandled(event); // cards underneath don't pick it up too
+      } else if (!event.pressed) {
+        this.dragging = false;
+      }
+    } else if (event.kind === "mouseMotion" && this.dragging) {
+      this.globalPosition = this.getGlobalMousePosition().add(this.grab);
+    }
+  }
+}
+```
+
+`Input.isMouseButtonPressed(0)` and `Input.getMousePosition()` (screen pixels) are there for polling in `process` instead.
+
+## Scene
+
+The button goes under a `CanvasLayer`, so it stays put on screen whatever the camera does.
+
+```mcp
+new_scene {"path": "res://scenes/Table.scene.json", "rootName": "Table"}
+attach_script {"path": ".", "script": "res://scripts/Table.ts"}
+add_node {"parent": ".", "type": "CanvasLayer", "name": "Hud"}
+add_node {"parent": "Hud", "type": "Button", "name": "Deal", "props": {"text": "Deal", "position": [576, 600], "size": [160, 48]}}
+add_node {"parent": "Hud", "type": "Label", "name": "Status", "props": {"text": "Deals: 0", "position": [24, 24], "fontSize": 24}}
+add_node {"parent": ".", "type": "ColorRect", "name": "Card", "script": "res://scripts/Card.ts", "props": {"position": [300, 300], "size": [80, 120], "color": "#eceff4"}}
+save_scene {}
+```
+
+## Driving it over MCP
+
+`send_input` with `pointer` sends mouse input. `"at"` is a node path (it aims at the node's center) or `[x, y]` in world coordinates; add `"space": "screen"` for viewport pixels. A click presses on the next frame and releases on the one after, so step at least 2 frames; the reply says how many.
+
+```mcp
+play {}
+send_input {"pointer": "click", "at": "Hud/Deal"}
+step {"frames": 2}
+send_input {"pointer": "drag", "at": "Card", "to": [700, 250], "frames": 10}
+step {"frames": 11}
+```
+
+After that, `Hud/Status.text` is `"Deals: 1"` and the card sits at (700, 250). Other pointer kinds: `press` and `release` (hold a button across steps), `move` (hover), and `"button": "right"` or `"middle"`.
+
+The `Button` has `color`, `hoverColor`, `pressedColor`, `textColor`, `fontSize`, `cornerRadius` and `disabled`, and signals `buttonDown`, `buttonUp`, `mouseEntered` and `mouseExited` besides `pressed`. A pressed button marks the click as handled, so `unhandledInput` doesn't see it. When buttons overlap, the one on the highest `CanvasLayer`, then the last in the tree, gets the click.
 
 ---
 
@@ -2245,12 +2430,18 @@ Advances the running game by N physics frames (60 per second). Returns new log l
 
 ## send_input
 
-Presses (pressed: true, default) or releases an input action in the running game. It stays held until released. Takes effect on the next step.
+Input for the running game, applied on the next step. Actions: {"action": "jump"} presses (held until {"action": "jump", "pressed": false}). Pointer (mouse): {"pointer": "click", "at": "Hud/Start"} clicks a node's center; "at" can also be [x, y] in world coordinates (or screen pixels with space "screen"). pointer is click (press, release next frame), press, release, move or drag (with "to" and frames). The reply says how many frames to step.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
-| `action` | string | yes | e.g. "jump", "move_right" |
-| `pressed` | boolean |  |  |
+| `action` | string |  | e.g. "jump", "move_right" |
+| `pressed` | boolean |  | For action: true (default) presses, false releases |
+| `pointer` | "click" \| "press" \| "release" \| "move" \| "drag" |  |  |
+| `at` | string \| any[] |  | Node path (its center) or [x, y] |
+| `to` | string \| any[] |  | Where a drag ends |
+| `space` | "world" \| "screen" |  | How to read [x, y]: "world" (default, through the camera) or "screen" (viewport pixels, e.g. for CanvasLayer UI) |
+| `button` | "left" \| "middle" \| "right" |  | Default "left" |
+| `frames` | integer 1.. |  | Frames a drag takes (default 10) |
 
 ## get_logs
 
@@ -2293,6 +2484,8 @@ Key facts:
 - Moving platforms: AnimatableBody2D, moved by setting position in its physicsProcess; characters standing on it ride along. Conveyors: StaticBody2D.constantLinearVelocity.
 - Bouncy walls: StaticBody2D and RigidBody2D have bounce (0..1, larger of the two wins) and friction (smaller wins).
 - Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
+- Tweens: const t = this.createTween(); t.tweenProperty(this, "position", new Vector2(300, 100), 0.4).setTrans("sine").setEase("out"); t.tweenCallback(() => ...). Sequential by default, t.parallel() runs the next one alongside, t.setLoops() repeats forever, "modulate:a" tweens one component.
+- Mouse: Button nodes (under a CanvasLayer for menus) emit pressed on click. Scripts read getGlobalMousePosition()/getLocalMousePosition(), Input.isMouseButtonPressed(0), or mouse events in input(event). Test with send_input {"pointer": "click", "at": "Hud/Start"} then step 2 frames.
 - Groups tag nodes: pass groups: ["enemies"] to add_node (also on each children entry) or instance_scene. Tools reject arguments they don't take, and the error lists the valid ones.
 - Spawning: build the prefab as its own saved scene, then in a script: const Bullet = load("res://scenes/Bullet.scene.json") (top level is fine); const b = Bullet.instantiate<Area2D>(); b.position = ...; this.addChild(b). Restart: this.getTree().reloadCurrentScene(). Switch: this.getTree().changeSceneToFile(path). Scene changes happen at the end of the frame.
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
@@ -2386,6 +2579,7 @@ Base of every node. Dimension-agnostic: no transform, no rendering.
 - `getSignal(name: string): Signal<unknown[]>`
 - `hasSignal(name: string): boolean`
 - `requestReady(): void` — Makes ready() run again the next time this node enters the tree.
+- `createTween(): Tween` — Creates a Tween bound to this node: it starts on the next frame, pauses when this node can't process, and stops when this node is freed. Add tweeners right away, e.g. `this.createTween().tweenProperty(this, "position", new Vector2(300, 100), 0.5)`.
 - `queueFree(): void` — Frees this node at the end of the current frame. Safe to call during iteration and signal handlers.
 - `isQueuedForDeletion(): boolean`
 - `free(): void` — Frees this node and its children immediately. Prefer queueFree() inside game logic.
@@ -2441,7 +2635,9 @@ Inherited: `treeEntered`, `treeExiting`.
 - `getEffectiveZIndex(): number` — zIndex after adding ancestors' zIndex.
 - `getEffectiveModulate(): Color` — Product of this item's and its ancestors' modulate.
 - `getGlobalTransform(): Transform2D` — Global transform. CanvasItem itself has none (identity); Node2D overrides.
-- `getGlobalMousePosition(): Vector2` — Mouse position in world coordinates (accounts for the current camera).
+- `getGlobalMousePosition(): Vector2` — Mouse position in this item's canvas: world coordinates (through the current camera), or, under a CanvasLayer, screen pixels minus the layer's offset. Compare it with `globalPosition`.
+- `screenToCanvas(screen: Vector2): Vector2` — Converts a viewport (screen) pixel position to this item's canvas (see getGlobalMousePosition).
+- `canvasToScreen(canvas: Vector2): Vector2` — Converts a position in this item's canvas to viewport (screen) pixels.
 
 Also everything from [Node](Node.md).
 
@@ -2453,7 +2649,7 @@ Also everything from [Node](Node.md).
 
 **Inherits:** [CanvasItem](CanvasItem.md) < [Node](Node.md)
 
-**Inherited by:** [Sprite2D](Sprite2D.md), [AnimatedSprite2D](AnimatedSprite2D.md), [ColorRect](ColorRect.md), [Label](Label.md), [Camera2D](Camera2D.md), [CollisionObject2D](CollisionObject2D.md), [CollisionShape2D](CollisionShape2D.md)
+**Inherited by:** [Sprite2D](Sprite2D.md), [AnimatedSprite2D](AnimatedSprite2D.md), [ColorRect](ColorRect.md), [Label](Label.md), [Button](Button.md), [Camera2D](Camera2D.md), [CollisionObject2D](CollisionObject2D.md), [CollisionShape2D](CollisionShape2D.md)
 
 2D transform (position, rotation, scale). Base of all 2D nodes.
 
@@ -2485,6 +2681,7 @@ Inherited: `treeEntered`, `treeExiting`.
 - `setGlobalTransform(t: Transform2D): void` — Sets the global transform (position, rotation, scale).
 - `toLocal(globalPoint: Vector2): Vector2` — Converts a global point to this node's local space.
 - `toGlobal(localPoint: Vector2): Vector2` — Converts a local point to global space.
+- `getLocalMousePosition(): Vector2` — Mouse position in this node's local coordinates (see getGlobalMousePosition).
 - `translate(offset: Vector2): void`
 - `globalTranslate(offset: Vector2): void`
 - `rotate(radians: number): void`
@@ -2645,6 +2842,54 @@ Inherited: `treeEntered`, `treeExiting`.
 ## Methods and properties
 
 None of its own.
+
+Also everything from [Node2D](Node2D.md).
+
+---
+
+<!-- docs/reference/nodes/Button.md -->
+
+# Button
+
+**Inherits:** [Node2D](Node2D.md) < [CanvasItem](CanvasItem.md) < [Node](Node.md)
+
+Clickable rectangle with text; emits pressed on click. Centered by default. Put it under a CanvasLayer for menus.
+
+A clickable rectangle with a text label. Emits `pressed` when the left mouse button goes down and comes back up over it (Godot's default "release" action mode), plus `buttonDown` / `buttonUp`. Put it under a CanvasLayer for menus and HUDs; in the world it follows the camera. Unlike Godot's Button (a Control), this is a Node2D and is centered on its position by default.
+
+## Props
+
+| Prop | Type | Default | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `text` | string | `""` |  |  |
+| `size` | vector2 | `[120,40]` |  | Width and height in pixels. |
+| `fontSize` | int | `18` | min 1 |  |
+| `color` | color | `"#3b4252ff"` |  | Background color. |
+| `hoverColor` | color | `"#4c566aff"` |  | Background while the pointer is over it. |
+| `pressedColor` | color | `"#2e3440ff"` |  | Background while held down. |
+| `textColor` | color | `"#ffffffff"` |  |  |
+| `cornerRadius` | float | `6` | min 0 | Rounds the corners (pixels). |
+| `centered` | bool | `true` |  | Centered on the position (otherwise the top-left corner is at the position). |
+| `disabled` | bool | `false` |  | A disabled button draws faded and ignores the pointer. |
+
+Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md); `visible`, `modulate`, `zIndex` from [CanvasItem](CanvasItem.md); `position`, `rotation`, `scale`, `skew` from [Node2D](Node2D.md).
+
+## Signals
+
+- `pressed()` — Clicked: pressed and released over the button.
+- `buttonDown()`
+- `buttonUp()`
+- `mouseEntered()`
+- `mouseExited()`
+
+Inherited: `treeEntered`, `treeExiting`.
+
+## Methods and properties
+
+- `isHovered(): boolean` — Whether the pointer is over the button.
+- `isPressed(): boolean` — Whether the button is held down.
+- `getDrawColor(): Color` — The background color for the current state (what the renderer draws).
+- `hasScreenPoint(screen: Vector2): boolean` — Whether a viewport (screen) pixel position is over the button.
 
 Also everything from [Node2D](Node2D.md).
 
@@ -3295,6 +3540,8 @@ Owns the node hierarchy and runs the frame loop.
 - `step(frames?: number): void` — Deterministic stepping: runs exactly `frames` physics steps, each followed by a process frame with the same fixed delta. Same seed + same inputs => same result.
 - `canProcess(n: Node): boolean`
 - `setInputAsHandled(event: InputEvent): void` — Stops the current input event from reaching other nodes.
+- `createTween(): Tween` — Creates a tween that isn't bound to a node (it runs until it finishes, and stops while the tree is paused). Usually you want `node.createTween()` instead. It starts on the next frame.
+- `getProcessedTweens(): Tween[]` — Tweens that are still valid (running or paused).
 - `callDeferred(fn: () => void): void`
 - `flushDeferred(): void` — Runs deferred calls and deletions. Called at the end of each process frame.
 - `onChange(fn: (e: TreeChangeEvent) => void): () => void`
@@ -3332,6 +3579,77 @@ this.getParent()!.addChild(b);
 
 ---
 
+<!-- docs/reference/api/Tween.md -->
+
+# Tween
+
+Animates values over time (Godot's Tween). Create one with `node.createTween()`: it's bound to
+that node (it stops when the node is freed and pauses with it) and starts on the next frame.
+Tweeners run one after another; `parallel()` runs the next one alongside the previous.
+
+```ts
+this.createTween().tweenProperty(this, "position", new Vector2(300, 100), 0.4).setTrans("sine").setEase("out");
+const t = this.createTween().setLoops();             // 0 = forever
+t.tweenProperty(this, "modulate:a", 0, 0.5);
+t.tweenProperty(this, "modulate:a", 1, 0.5);
+```
+
+## Constructor
+
+- `new Tween(tree: SceneTree, bound: Node | null)`
+
+## Properties
+
+- `finished: Signal<[]>` — Emitted when every step (and every loop) has run. The tween is then finished and can't be reused.
+- `stepFinished: Signal<[index: number]>` — Emitted after each step, with its index.
+- `loopFinished: Signal<[loopCount: number]>` — Emitted after each loop, with the number of loops done.
+
+## Methods
+
+- `tweenProperty(object: object, property: string, final: TweenValue, duration: number): PropertyTweener` — Animates `object[property]` to `final` over `duration` seconds. `property` may be a sub-property like "position:x" or "modulate:a". Works on numbers, Vector2 and Color.
+- `tweenInterval(time: number): IntervalTweener` — Waits `time` seconds before the next step.
+- `tweenCallback(callback: () => void): CallbackTweener` — Calls `callback` once, when its step is reached.
+- `tweenMethod<T extends TweenValue>(method: (value: T) => void, from: T, to: T, duration: number): MethodTweener` — Calls `method(value)` every frame with a value eased from `from` to `to` over `duration` seconds.
+- `parallel(): this` — The next tweener runs at the same time as the previous one.
+- `chain(): this` — After setParallel(true): the next tweener starts a new step instead.
+- `setParallel(parallel?: boolean): this` — Run all tweeners added after this at the same time (default false).
+- `setLoops(loops?: number): this` — Repeats the whole tween `loops` times; 0 repeats forever.
+- `setTrans(trans: "linear" | "sine" | "quint" | "quart" | "quad" | "expo" | "elastic" | "cubic" | "circ" | "bounce" | "back" | "spring"): this` — Default transition for tweeners that don't set one ("linear" by default).
+- `setEase(easeType: "in" | "out" | "inOut" | "outIn"): this` — Default ease for tweeners that don't set one ("inOut" by default).
+- `setSpeedScale(speed: number): this` — Plays faster (> 1) or slower (< 1).
+- `setProcessMode(mode: "idle" | "physics"): this` — "idle" (default) advances in process, "physics" in physicsProcess (use it for moving bodies).
+- `bindNode(node: Node): this` — Binds the tween to `node`: it stops when the node is freed and pauses when the node can't process.
+- `pause(): void`
+- `play(): void`
+- `stop(): void` — Stops and rewinds to the start; play() runs it again from the beginning.
+- `kill(): void` — Aborts the tween for good.
+- `isRunning(): boolean`
+- `isValid(): boolean` — False once the tween finished or was killed.
+- `getTotalElapsedTime(): number` — Seconds this tween has run (scaled by its speed).
+- `customStep(delta: number): boolean` — Advances the tween by `delta` seconds. Returns false once it's finished or invalid. The tree calls this; call it yourself only for a tween you paused and drive by hand.
+
+---
+
+<!-- docs/reference/api/PropertyTweener.md -->
+
+# PropertyTweener
+
+Animates a property from its value when the step starts (or `from()`) to a final value.
+
+## Constructor
+
+- `new PropertyTweener(tween: Tween, object: object, property: string, final: TweenValue, duration: number)`
+
+## Methods
+
+- `from(value: TweenValue): this` — Starts from `value` instead of the property's value when the step starts.
+- `fromCurrent(): this` — Starts from the property's current value now (rather than when the step starts).
+- `asRelative(): this` — Treats the final value as an offset from the start value.
+- `setTrans(trans: "linear" | "sine" | "quint" | "quart" | "quad" | "expo" | "elastic" | "cubic" | "circ" | "bounce" | "back" | "spring"): this`
+- `setEase(easeType: "in" | "out" | "inOut" | "outIn"): this`
+
+---
+
 <!-- docs/reference/api/InputEvent.md -->
 
 # InputEvent
@@ -3340,7 +3658,7 @@ An input event delivered to `input()` / `unhandledInput()` hooks.
 
 ## Constructor
 
-- `new InputEvent(kind: InputEventKind, pressed: boolean, actions: readonly string[], code?: string | null, button?: number | null, position?: { x: number; y: number; } | null, echo?: boolean)`
+- `new InputEvent(kind: InputEventKind, pressed: boolean, actions: readonly string[], code?: string | null, button?: number | null, position?: { x: number; y: number; } | null, echo?: boolean, relative?: { ...; } | null)`
 
 ## Methods
 
@@ -3426,6 +3744,7 @@ Actions are named in `loom.project.json` under `input` (e.g. `"jump": ["Space", 
 - `Input.getAxis(negative: string, positive: string): number`
 - `Input.getVector(negX: string, posX: string, negY: string, posY: string): Vector2`
 - `Input.isKeyPressed(code: string): boolean`
+- `Input.isMouseButtonPressed(button: number): boolean`
 - `Input.getMousePosition(): Vector2`
 
 ---
