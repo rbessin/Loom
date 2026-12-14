@@ -9,6 +9,7 @@ Key facts for writing Loom code:
 - `@prop speed = 200;` declares a prop: saved, per-instance overridable, editable (Godot's `@export`; Loom only calls it "prop"). Signals are typed fields: `died = signal<[cause: string]>();`.
 - `this.$<Area2D>("Hitbox")` gets a node by path. Groups (`addToGroup`, `getTree().getNodesInGroup`) replace a global event bus.
 - Free art: `search_assets` finds CC0 Kenney images (with numbered thumbnails), `import_asset` copies them in or packs animation frames into a `.frames.json`.
+- Make your own: `create_pixel_sprite` (text grids + palette), `create_image_from_svg` (SVG to PNG), `create_sound` (sfxr presets to WAV).
 - Art: `Sprite2D` (`texture`) and `AnimatedSprite2D` (`spriteFrames`, `play("run")`). Sprite sheets become `.frames.json` files with the `create_sprite_frames` tool; `preview_asset` shows any image or sheet. Sound: `AudioStreamPlayer` (`stream`, `play()`); `step` lists sounds played.
 - Y points down, units are pixels, angles are radians. Bodies and areas need a `CollisionShape2D` child. `CharacterBody2D` has no built-in gravity. Moving platforms are `AnimatableBody2D`. HUDs go under a `CanvasLayer`.
 - Random numbers: `randf()`, `randfRange()`, `randiRange()` (seeded, deterministic).
