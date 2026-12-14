@@ -1,5 +1,5 @@
 import { parseSceneFile, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
-import { compileScriptWith, ScriptCompileError, type EditorSession, type TransformFn } from "@loom/commands";
+import { compileScriptWith, isExportedAsset, ScriptCompileError, type EditorSession, type GameManifest, type TransformFn } from "@loom/commands";
 import type { BridgeConnection, ProjectFile } from "./backend";
 
 /** Result of saving a file: a message, plus a compile error for scripts that saved but don't compile. */
@@ -29,6 +29,8 @@ export interface ProjectBackend {
   newScene(path: string, rootType: string, rootName: string): Promise<string>;
   /** URL the renderer can load a res:// file from. */
   resUrl(path: string): string | null;
+  /** Exports the saved project as a static web game into export/web/. Returns a summary. */
+  exportWeb(): Promise<string>;
 }
 
 // ---------------------------------------------------------------------------- bridge
@@ -75,6 +77,9 @@ export class BridgeProject implements ProjectBackend {
   }
   resUrl(path: string): string {
     return this.resBase + path.slice("res://".length);
+  }
+  exportWeb(): Promise<string> {
+    return this.bridge.request<string>("export_web");
   }
 }
 
@@ -341,6 +346,65 @@ export class FolderProject implements ProjectBackend {
     this.session.newScene(rootType, rootName, path);
     await this.saveScene(path);
     return `Created ${path}.`;
+  }
+
+  async exportWeb(): Promise<string> {
+    await this.scan();
+    const raw: unknown = JSON.parse(await this.read(`res://${PROJECT_FILE}`));
+    const main = this.session.project.mainScene;
+    if (!main) throw new Error(`The project has no main scene. Save a scene first (the first saved scene becomes the main one), then export.`);
+    if (!this.entries.has(main)) throw new Error(`The main scene ${main} doesn't exist.`);
+    const scenes: Record<string, unknown> = {};
+    const scripts: Record<string, string> = {};
+    const errors: string[] = [];
+    for (const p of this.paths()) {
+      if (p.endsWith(".scene.json")) scenes[p] = parseSceneFile(await this.read(p), p);
+      else if (isScript(p)) {
+        try {
+          scripts[p] = await compileInBrowser(p, await this.read(p));
+        } catch (e) {
+          errors.push(`${p}: ${(e as Error).message}`);
+        }
+      }
+    }
+    if (errors.length) throw new Error(`Can't export because scripts don't compile:\n${errors.join("\n")}`);
+
+    const base = new URL("player-game/", document.baseURI);
+    const listRes = await fetch(new URL("files.json", base)).catch(() => null);
+    if (!listRes?.ok) throw new Error("This editor build doesn't include the game player, so it can't export. Use a built editor (pnpm build) rather than the dev server.");
+    const playerFiles = (await listRes.json()) as string[];
+
+    await this.root.removeEntry("export", { recursive: true }).catch(() => undefined);
+    const out = await (await this.root.getDirectoryHandle("export", { create: true })).getDirectoryHandle("web", { create: true });
+    const put = async (rel: string, data: Blob | string): Promise<void> => {
+      const parts = rel.split("/");
+      let dir = out;
+      for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part, { create: true });
+      const w = await (await dir.getFileHandle(parts[parts.length - 1]!, { create: true })).createWritable();
+      await w.write(data);
+      await w.close();
+    };
+    for (const f of playerFiles) {
+      if (f === "files.json") continue;
+      const r = await fetch(new URL(f, base));
+      if (!r.ok) throw new Error(`Couldn't read the game player file ${f} (HTTP ${r.status}).`);
+      await put(f === "game.html" ? "index.html" : f, await r.blob());
+    }
+    let assets = 0;
+    for (const p of this.paths()) {
+      const rel = p.slice("res://".length);
+      if (!isExportedAsset(rel)) continue;
+      await put(`res/${rel}`, await this.entry(p).handle.getFile());
+      assets++;
+    }
+    const manifest: GameManifest = { format: "loom.game", version: 1, project: raw, scenes, scripts };
+    await put("game.json", JSON.stringify(manifest));
+    const lines = [
+      `Exported to export/web/ in the project folder (${Object.keys(scenes).length} scenes, ${Object.keys(scripts).length} scripts, ${assets} asset files).`,
+      "Upload that folder to any static host (itch.io, GitHub Pages, Netlify), or run `npx serve` in it to try it. Opening index.html from disk won't work.",
+    ];
+    if (this.session.isDirty) lines.push("The open scene has unsaved changes, which aren't in the export.");
+    return lines.join("\n");
   }
 
   resUrl(path: string): string | null {

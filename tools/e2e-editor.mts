@@ -326,6 +326,34 @@ const rot = await fpage.evaluate(() => {
 });
 check(rot > 0.2, `the game runs in folder mode (rotation ${rot.toFixed(2)})`);
 await fpage.screenshot({ path: "/tmp/loom-editor-folder.png" });
+await fpage.getByTestId("stop").click();
+// Export writes a static game into export/web/ inside the folder.
+await fpage.getByTestId("export").click();
+const exported = await fpage.evaluate(async () => {
+  const root = await navigator.storage.getDirectory();
+  const proj = await root.getDirectoryHandle("game");
+  // Wait for the export to finish (game.json is written last).
+  let web: FileSystemDirectoryHandle | null = null;
+  for (let i = 0; i < 150 && !web; i++) {
+    web = await proj
+      .getDirectoryHandle("export")
+      .then((e) => e.getDirectoryHandle("web"))
+      .then(async (w) => (await w.getFileHandle("game.json"), w))
+      .catch(() => null);
+    if (!web) await new Promise((r) => setTimeout(r, 200));
+  }
+  if (!web) return { names: [], scripts: [], dot: false };
+  const names: string[] = [];
+  for await (const [n] of web as unknown as AsyncIterable<[string]>) names.push(n);
+  const game = JSON.parse(await (await (await web.getFileHandle("game.json")).getFile()).text()) as { scripts: Record<string, string> };
+  const dot = await (await (await web.getDirectoryHandle("res")).getDirectoryHandle("assets")).getFileHandle("dot.png").then(() => true, () => false);
+  return { names: names.sort(), scripts: Object.keys(game.scripts), dot };
+});
+check(
+  exported.names.includes("index.html") && exported.names.includes("game.json") && exported.names.includes("assets") && exported.scripts.length > 0 && exported.dot,
+  "Export in folder mode writes index.html, game.json (with compiled scripts) and res/ assets",
+  JSON.stringify(exported),
+);
 check(ferrors.length === 0, "no console errors in folder mode", ferrors.join("\n"));
 server.close();
 await browser.close();

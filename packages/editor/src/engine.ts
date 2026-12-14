@@ -601,6 +601,26 @@ export class ${cls} extends ${type} {
     }
   }
 
+  exporting = false;
+  /** Exports the project as a static web game (export/web/ in the project folder). */
+  async exportWeb(): Promise<void> {
+    if (!this.project || this.exporting) return;
+    if (!(await this.confirmDiscard("export"))) return;
+    this.exporting = true;
+    this.bump();
+    try {
+      const msg = await this.project.exportWeb();
+      this.session.logger.info(msg, "export");
+      this.toast(msg.split("\n")[0]!);
+    } catch (e) {
+      this.session.logger.error((e as Error).message, "export");
+      this.toast((e as Error).message.split("\n")[0]!, "error");
+    } finally {
+      this.exporting = false;
+      this.bump();
+    }
+  }
+
   /** Asks to save unsaved changes. Returns false if the user cancelled. */
   async confirmDiscard(action: string): Promise<boolean> {
     const s = this.session;

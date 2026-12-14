@@ -34,6 +34,9 @@ export function Toolbar() {
       <button onClick={() => void app.save()} disabled={!s.hasScene || !app.canSave} title="Save scene (Ctrl+S)" data-testid="save">
         Save
       </button>
+      <button onClick={() => void app.exportWeb()} disabled={!app.canSave || app.exporting} title="Export the game as a static website (export/web/ in the project)" data-testid="export">
+        {app.exporting ? "Exporting…" : "Export"}
+      </button>
       <span className="scene-name" title={s.scenePath ?? "Not saved yet"}>
         {s.hasScene ? sceneName(s.scenePath) : "No scene"}
         {s.isDirty && s.hasScene ? " •" : ""}
