@@ -43,6 +43,7 @@ const sidebar: DefaultTheme.SidebarItem[] = [
           .map((f) => item(`recipes/${f}`)),
       },
       item("guide/agent-workflow.md"),
+      item("guide/assets.md"),
     ],
   },
   {

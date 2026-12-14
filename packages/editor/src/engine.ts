@@ -11,7 +11,7 @@ import {
   type SceneTree,
 } from "@loom/runtime";
 import { createRpcHandler, EditorSession, type RpcRequest } from "@loom/commands";
-import type { LocalBounds, PixiRenderer } from "@loom/render-pixi";
+import { WebAudioBackend, type LocalBounds, type PixiRenderer } from "@loom/render-pixi";
 import { BridgeConnection, type ConnectionState, type ProjectFile } from "./backend";
 import { BridgeProject, FolderProject, rememberFolder, type ProjectBackend } from "./project";
 
@@ -89,11 +89,16 @@ export class EditorApp {
   /** Called after the scene is drawn each frame (the viewport draws its overlay). */
   onFrame: (() => void) | null = null;
 
+  /** Sounds of the running game. */
+  readonly audio: WebAudioBackend;
+
   constructor(readonly renderer: PixiRenderer) {
+    this.audio = new WebAudioBackend((p) => renderer.resolveUrl(p), (m) => this.session.logger.error(m, "audio"));
     this.session = new EditorSession({
       modules: { "@loom/runtime": Loom },
       createPhysics: (g) => RapierPhysicsServer2D.create(g),
       renderer,
+      audio: this.audio,
     });
     renderer.useEditorView = (tree) => tree === this.session.editTree;
     this.session.userStorage.onChange((p, t) => {
@@ -149,6 +154,7 @@ export class EditorApp {
     };
     bridge.onFilesChanged = (paths) => {
       for (const p of paths) if (/\.(png|jpe?g|gif|webp|svg)$/i.test(p)) this.renderer.invalidateTexture(p);
+      for (const p of paths) if (/\.(wav|ogg|mp3)$/i.test(p)) this.audio.invalidate(p);
       void this.refreshFiles();
       this.onFilesChanged?.();
     };
@@ -181,7 +187,10 @@ export class EditorApp {
       void this.refreshFiles();
       this.onFilesChanged?.();
     };
-    folder.onTextureChanged = (p) => this.renderer.invalidateTexture(p);
+    folder.onTextureChanged = (p) => {
+      this.renderer.invalidateTexture(p);
+      this.audio.invalidate(p);
+    };
     await rememberFolder(handle).catch(() => {});
     for (const p of this.loadProblems) this.session.logger.error(p, "project");
     await this.refreshFiles();

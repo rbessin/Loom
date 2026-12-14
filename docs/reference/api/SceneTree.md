@@ -18,6 +18,9 @@ Owns the node hierarchy and runs the frame loop.
 - `rng: RandomNumberGenerator` (read-only)
 - `storage: UserStorage` (read-only) — The game's user:// files. Scripts use saveData/loadData; this is the raw text store.
 - `viewportSize: Vector2` (read-only)
+- `resources: ResourceLibrary` (read-only) — Resource files (SpriteFrames) nodes can read synchronously.
+- `audio: AudioBackend` (read-only) — Sound output (Web Audio in the browser, NullAudioBackend headless).
+- `soundsPlayed: { seq: number; frame: number; node: string; stream: string; }[]` (read-only) — The last 100 sounds started (by any host), so tools can report what played.
 - `physicsTicksPerSecond: number`
 - `maxPhysicsStepsPerFrame: number`
 - `paused: boolean`

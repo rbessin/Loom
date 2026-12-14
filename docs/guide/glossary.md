@@ -6,6 +6,8 @@ Every Loom term in one place, in plain words. Where Godot uses the same idea, it
 
 **Action** (input action): a name for one or more keys or buttons, like `jump` for Space, Up and W. Scripts ask about actions (`Input.isActionPressed("jump")`) instead of keys. Defined under `input` in `loom.project.json`.
 
+**Animated sprite** (`AnimatedSprite2D`): a node that plays frame-by-frame animations, like a character walking, from a SpriteFrames file. See [Art and assets](assets.md).
+
 **Area** (`Area2D`): a node that detects other objects overlapping it, without blocking them. Used for coins, hurtboxes and triggers.
 
 **Body**: a node that takes part in physics. A **static body** (`StaticBody2D`) never moves (floors, walls). An **animatable body** (`AnimatableBody2D`) is moved by your code and carries whatever stands on it (moving platforms). A **rigid body** (`RigidBody2D`) is moved by physics (crates, balls). A **character body** (`CharacterBody2D`) is moved by your code with `moveAndSlide()` (players, enemies).
@@ -49,6 +51,10 @@ Every Loom term in one place, in plain words. Where Godot uses the same idea, it
 **Script**: a TypeScript file that gives one node its behavior. It exports one class, named like the file, that extends the node's type.
 
 **Signal**: a message a node sends when something happens (`bodyEntered`, `timeout`, or your own like `died`). Other code connects a function to it, which then runs each time the signal is sent.
+
+**Sound player** (`AudioStreamPlayer`): a node that plays a WAV, OGG or MP3 file when its script calls `play()`.
+
+**SpriteFrames file** (`*.frames.json`, `SpriteFrames` in Godot): a small file that says where each frame sits in a sprite sheet image and groups frames into named animations.
 
 **Velocity**: speed and direction, in pixels per second, as an x and a y. Positive y is down.
 

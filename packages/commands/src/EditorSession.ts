@@ -20,6 +20,10 @@ import {
   normalizeProjectConfig,
   registerBuiltins,
   replaceNode,
+  ResourceLibrary,
+  AnimatedSprite2D,
+  isSpriteFramesPath,
+  splitFrameRef,
   hotSwapLiveNode,
   SCENE_FORMAT,
   SCENE_VERSION,
@@ -30,6 +34,7 @@ import {
   UserStorage,
   Vector2,
   walk,
+  type AudioBackend,
   type ConnectionData,
   type PhysicsServer2D,
   type ProjectConfig,
@@ -59,6 +64,8 @@ export interface EditorSessionOptions {
   modules: Record<string, unknown>;
   /** Creates a physics server for play mode. */
   createPhysics: (gravity: Vector2) => Promise<PhysicsServer2D>;
+  /** Sound output for the running game (default: plays nothing). */
+  audio?: AudioBackend;
   /** Renderer shared by the edited scene and the running game (null when headless). */
   renderer?: Renderer | null;
   project?: ProjectConfig;
@@ -107,6 +114,8 @@ export class EditorSession {
   connections: ConnectionData[] = [];
   /** Known scene files (for instancing), by res:// path. */
   readonly scenes = new Map<string, SceneFile>();
+  /** Loaded resource files (SpriteFrames), shared by the edited scene and the game. */
+  readonly resources = new ResourceLibrary();
   /** Script load errors, by res:// path. */
   readonly scriptErrors = new Map<string, string>();
   private savedVersion = 0;
@@ -132,6 +141,7 @@ export class EditorSession {
       editMode: true,
       renderer: this.renderer,
       logger: this.logger,
+      resources: this.resources,
       viewportSize: new Vector2(this.project.display.width, this.project.display.height),
     });
   }
@@ -596,6 +606,48 @@ export class EditorSession {
     this.execute(new SetPropCommand(node.id, prop, old, json));
   }
 
+  /**
+   * Problems with a node's SpriteFrames references (missing file, frame or animation), for tool
+   * output. Scenes still load with them; the renderer just draws nothing.
+   */
+  resourceWarnings(path: string): string[] {
+    const node = this.resolve(path);
+    const out: string[] = [];
+    const where = node.getPath();
+    const check = (fn: () => unknown) => {
+      try {
+        fn();
+      } catch (e) {
+        out.push(`${where}: ${(e as Error).message}`);
+      }
+    };
+    for (const def of this.registry.infoForNode(node).props) {
+      if (def.type !== "resource") continue;
+      const v = (node as unknown as Record<string, unknown>)[def.name];
+      if (typeof v !== "string") continue;
+      const { path: file, frame } = splitFrameRef(v);
+      if (def.hints.resource === "SpriteFrames" || (def.hints.resource === "Texture" && frame !== null)) {
+        if (def.hints.resource === "SpriteFrames" && frame !== null) {
+          out.push(`${where}.${def.name}: "${v}" names a frame; spriteFrames takes the file alone ("${file}").`);
+          continue;
+        }
+        if (!isSpriteFramesPath(file)) {
+          out.push(`${where}.${def.name}: "${file}" isn't a SpriteFrames file (they end in .frames.json).`);
+          continue;
+        }
+        check(() => {
+          const sf = this.resources.getSpriteFrames(file);
+          if (frame !== null) sf.getFrameRect(frame);
+          if (node instanceof AnimatedSprite2D && def.name === "spriteFrames") {
+            sf.getAnimation(node.animation);
+            if (node.autoplay) sf.getAnimation(node.autoplay);
+          }
+        });
+      }
+    }
+    return out;
+  }
+
   /** Sets several props on one node as a single undo step. */
   setProps(path: string, props: Record<string, unknown>): void {
     const node = this.resolve(path);
@@ -838,6 +890,8 @@ export class EditorSession {
       renderer: this.renderer,
       input,
       logger: this.logger,
+      resources: this.resources,
+      ...(this.options.audio ? { audio: this.options.audio } : {}),
       seed: this.project.seed,
       storage: this.userStorage,
       physicsTicksPerSecond: this.project.physics.ticksPerSecond,
