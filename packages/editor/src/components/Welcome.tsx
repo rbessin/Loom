@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { defaultProjectConfig, PROJECT_FILE, stableStringify } from "@loom/runtime";
 import { useApp } from "../hooks";
 import { lastFolder } from "../project";
+import { Icon, LoomMark } from "./icons";
 
 type Picker = (o?: { mode?: string; id?: string }) => Promise<FileSystemDirectoryHandle>;
 
@@ -41,29 +42,41 @@ export function Welcome() {
   return (
     <div className="welcome">
       <div className="welcome-card">
-        <h1>Loom</h1>
+        <div className="welcome-head">
+          <LoomMark size={36} />
+          <div>
+            <h1>Loom</h1>
+            <div className="muted">A 2D game engine you build with an agent</div>
+          </div>
+        </div>
         {picker ? (
           <>
             <p>Open a Loom project folder to edit it here. Scripts compile in the browser, and files are saved straight to the folder.</p>
             <div className="welcome-buttons">
               <button className="primary" disabled={busy} onClick={() => void open(null)} data-testid="open-folder">
-                Open project folder…
+                <Icon name="folderOpen" /> Open project folder…
               </button>
               <button disabled={busy} onClick={() => void open(null, true)}>
-                New project in a folder…
+                <Icon name="plus" /> New project in a folder…
               </button>
               {last && (
                 <button disabled={busy} onClick={() => void open(last)}>
-                  Reopen {last.name}
+                  <Icon name="undo" /> Reopen {last.name}
                 </button>
               )}
             </div>
           </>
         ) : (
-          <p>This browser can't open local folders. Use Chrome or Edge, or run the bridge (below).</p>
+          <div className="note">
+            <Icon name="warning" size={14} />
+            This browser can't open local folders. Use Chrome or Edge, or run the bridge (below).
+          </div>
         )}
-        <p className="muted small">
-          To build with an AI agent, run <code>pnpm mcp</code> (or let Claude Code start the loom MCP server) and open the URL it prints. The agent's edits then show up here live.
+        <p className="welcome-agent">
+          <Icon name="agent" size={16} />
+          <span>
+            To build with an AI agent, run <code>pnpm mcp</code> (or let Claude Code start the loom MCP server) and open the URL it prints. The agent's edits then show up here live.
+          </span>
         </p>
       </div>
     </div>

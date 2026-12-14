@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Node2D, type Node } from "@loom/runtime";
 import { useApp } from "../hooks";
+import { Icon } from "./icons";
 import { beginDrag, drawBackground, drawOverlay, endDrag, hitHandle, updateDrag, type Drag, type Handle } from "../viewport/gizmos";
 
 const GAME_KEYS = new Set(["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
@@ -285,14 +286,17 @@ export function Viewport() {
       <canvas ref={gridRef} className="overlay" />
       <canvas ref={overlayRef} className="overlay" />
       {!s.hasScene && (
-        <div className="empty-hint">
-          <p>No scene open.</p>
-          <p>Open one from the FileSystem panel, create one with New Scene, or ask your agent to build one.</p>
+        <div className="empty-state viewport-empty">
+          <Icon name="sceneFile" size={28} />
+          <div className="empty-title">No scene open</div>
+          <div className="empty-text">Open one from Files, create one with New scene, or ask your agent to build one.</div>
         </div>
       )}
       {!playing && s.hasScene && (
         <div className="nav-hint" onPointerDown={(e) => e.stopPropagation()}>
-          <span>Pan: two-finger scroll, middle/right-drag or Space+drag · Zoom: wheel, pinch or Ctrl+scroll · F frames selection</span>
+          <span className="nav-help" title="Pan: two-finger scroll, middle/right-drag or Space+drag · Zoom: wheel, pinch or Ctrl+scroll · F frames the selection, Home the game">
+            <Icon name="info" size={14} />
+          </span>
           <button onClick={() => app.zoomAt(app.viewportSize.width / 2, app.viewportSize.height / 2, 1 / 1.25)} title="Zoom out">−</button>
           <button onClick={() => app.frameGame()} title="Fit the game view (Home)">
             {Math.round(app.view.zoom * 100)}%
@@ -300,7 +304,12 @@ export function Viewport() {
           <button onClick={() => app.zoomAt(app.viewportSize.width / 2, app.viewportSize.height / 2, 1.25)} title="Zoom in">+</button>
         </div>
       )}
-      {playing && <div className="play-badge">{s.isManual ? `Paused for agent stepping · frame ${s.gameTree?.physicsFrames}` : "Playing · F8 to stop"}</div>}
+      {playing && (
+        <div className={`play-badge${s.isManual ? " manual" : ""}`}>
+          <span className="pulse" />
+          {s.isManual ? `Paused for agent stepping · frame ${s.gameTree?.physicsFrames}` : "Playing · F8 to stop"}
+        </div>
+      )}
     </div>
   );
 }

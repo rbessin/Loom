@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useApp } from "../hooks";
-import { TypeIcon } from "./icons";
+import { Icon, TypeIcon } from "./icons";
 
 interface Choice {
   label: string;
@@ -47,7 +47,9 @@ export function AddNodeDialog({ onClose }: { onClose: () => void }) {
     <div className="modal-backdrop" onPointerDown={onClose}>
       <div className="modal add-node" onPointerDown={(e) => e.stopPropagation()}>
         <div className="modal-title">Add node</div>
-        <input
+        <div className="search-box">
+          <Icon name="search" />
+          <input
           autoFocus
           placeholder="Search types and scripts…"
           value={q}
@@ -60,7 +62,8 @@ export function AddNodeDialog({ onClose }: { onClose: () => void }) {
             else if (e.key === "Escape") onClose();
           }}
           data-testid="add-node-search"
-        />
+          />
+        </div>
         <div className="choice-list">
           {filtered.map((c, i) => (
             <div key={c.label + (c.script ?? "")} className={`choice${i === index ? " active" : ""}`} onMouseEnter={() => setIndex(i)} onClick={() => pick(c)}>
@@ -70,7 +73,7 @@ export function AddNodeDialog({ onClose }: { onClose: () => void }) {
               {c.description && !c.script && <div className="choice-desc">{c.description}</div>}
             </div>
           ))}
-          {!filtered.length && <div className="muted pad">No match.</div>}
+          {!filtered.length && <div className="muted pad">No node type or script matches “{q}”.</div>}
         </div>
       </div>
     </div>
