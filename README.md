@@ -17,7 +17,7 @@ Then open this folder in Claude Code. `.mcp.json` registers the `loom` MCP serve
 
 The agent's edits show up in the editor as it makes them, and yours are part of the scene it sees (tell it "make the selected node bigger": `get_status` reports your selection). Saving writes the scene file through the bridge.
 
-Editor keys: Q/W/E/R select, move, rotate, scale · Ctrl+Z / Ctrl+Shift+Z undo/redo · Ctrl+S save · Ctrl+D duplicate · Del delete · F2 rename · F frame selection · Home frame the game · F5 play · F8 stop. Drag empty space with the middle or right button (or Space+drag) to pan, wheel to zoom, hold Ctrl while dragging to toggle snapping. Click selects top-level nodes first; double-click goes one level deeper, Alt+click picks the exact node.
+Editor keys: Q/W/E/R select, move, rotate, scale · Ctrl+Z / Ctrl+Shift+Z undo/redo · Ctrl+S save · Ctrl+D duplicate · Del delete · F2 rename · F frame selection · Home frame the game · F5 play · F8 stop. Pan with a two-finger trackpad scroll, middle/right-drag or Space+drag; zoom with the mouse wheel, a pinch or Ctrl+scroll (or the −/%/+ buttons in the viewport corner). Hold Ctrl while dragging a node to toggle snapping. Click selects top-level nodes first; double-click goes one level deeper, Alt+click picks the exact node.
 
 Try: "Using the loom tools, add a moving platform between the second and third ledge and test that the player can ride it."
 

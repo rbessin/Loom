@@ -92,6 +92,40 @@ export function Viewport() {
     };
   }, [s]);
 
+  // Wheel: a mouse wheel zooms; a trackpad's two-finger scroll pans; pinch or Ctrl+wheel zooms.
+  // Native listener so preventDefault works (stops the page/browser from zooming).
+  useEffect(() => {
+    const host = hostRef.current!;
+    let mode: "pan" | "zoom" | null = null;
+    let modeUntil = 0;
+    const onWheel = (e: WheelEvent) => {
+      if (s.isPlaying || !s.hasScene) return;
+      e.preventDefault();
+      const r = host.getBoundingClientRect();
+      const px = e.clientX - r.left;
+      const py = e.clientY - r.top;
+      const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
+      const dx = e.deltaX * scale;
+      const dy = e.deltaY * scale;
+      const now = performance.now();
+      if (now > modeUntil) {
+        // Mouse wheels send whole "notches" (big vertical steps); trackpads send small or sideways deltas.
+        const mouseWheel = e.deltaMode !== 0 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 50);
+        mode = e.ctrlKey || e.metaKey || (mouseWheel && !e.shiftKey) ? "zoom" : "pan";
+      }
+      modeUntil = now + 150;
+      if (mode === "zoom" && (e.ctrlKey || e.metaKey || !e.shiftKey)) {
+        app.zoomAt(px, py, Math.exp(-dy * (e.ctrlKey || e.metaKey ? 0.01 : 0.0015)));
+      } else {
+        app.view.x += (e.shiftKey && dx === 0 ? dy : dx) / app.view.zoom;
+        app.view.y += (e.shiftKey && dx === 0 ? 0 : dy) / app.view.zoom;
+        app.bump();
+      }
+    };
+    host.addEventListener("wheel", onWheel, { passive: false });
+    return () => host.removeEventListener("wheel", onWheel);
+  }, [app, s]);
+
   const local = (e: { clientX: number; clientY: number }) => {
     const r = hostRef.current!.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -202,16 +236,6 @@ export function Viewport() {
     if (hit) app.select(app.resolvePick(hit, "deeper"));
   };
 
-  const onWheel = (e: React.WheelEvent) => {
-    if (playing || !s.hasScene) return;
-    const p = local(e);
-    if (e.shiftKey) {
-      app.view.x += e.deltaY / app.view.zoom;
-      return;
-    }
-    app.zoomAt(p.x, p.y, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
-  };
-
   // Drop scenes (instance) and images (Sprite2D) from the file panel.
   const onDrop = (e: React.DragEvent) => {
     const res = e.dataTransfer.getData("application/x-loom-res");
@@ -246,7 +270,10 @@ export function Viewport() {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerLeave={() => (state.current.hover = null)}
-      onWheel={onWheel}
+      onMouseDown={(e) => {
+        // Stop Windows' middle-click autoscroll so middle-drag pans.
+        if (e.button === 1) e.preventDefault();
+      }}
       onDoubleClick={onDoubleClick}
       onContextMenu={(e) => e.preventDefault()}
       onDragOver={(e) => {
@@ -261,6 +288,16 @@ export function Viewport() {
         <div className="empty-hint">
           <p>No scene open.</p>
           <p>Open one from the FileSystem panel, create one with New Scene, or ask your agent to build one.</p>
+        </div>
+      )}
+      {!playing && s.hasScene && (
+        <div className="nav-hint" onPointerDown={(e) => e.stopPropagation()}>
+          <span>Pan: two-finger scroll, middle/right-drag or Space+drag · Zoom: wheel, pinch or Ctrl+scroll · F frames selection</span>
+          <button onClick={() => app.zoomAt(app.viewportSize.width / 2, app.viewportSize.height / 2, 1 / 1.25)} title="Zoom out">−</button>
+          <button onClick={() => app.frameGame()} title="Fit the game view (Home)">
+            {Math.round(app.view.zoom * 100)}%
+          </button>
+          <button onClick={() => app.zoomAt(app.viewportSize.width / 2, app.viewportSize.height / 2, 1.25)} title="Zoom in">+</button>
         </div>
       )}
       {playing && <div className="play-badge">{s.isManual ? `Paused for agent stepping · frame ${s.gameTree?.physicsFrames}` : "Playing · F8 to stop"}</div>}

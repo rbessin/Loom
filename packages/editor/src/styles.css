@@ -140,3 +140,5 @@ input[type="color"] { width: 32px; height: 20px; padding: 0; border: 1px solid #
 .choice.active { background: var(--sel); }
 .choice .muted { text-align: right; font-size: 11px; }
 .choice-desc { grid-column: 2 / 4; color: var(--muted); font-size: 11px; }
+.nav-hint { position: absolute; right: 8px; bottom: 8px; display: flex; align-items: center; gap: 4px; background: #111318d9; border: 1px solid var(--line); border-radius: 6px; padding: 3px 4px 3px 8px; font-size: 11px; color: var(--muted); }
+.nav-hint button { padding: 0 7px; min-width: 24px; }

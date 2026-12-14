@@ -171,6 +171,28 @@ await page.keyboard.press("F8");
 await until(async () => (s = await tool("get_status")).includes("game: stopped"), "game stops");
 check(true, "F8 stops the game");
 
+// Navigation: two-finger scroll pans, a mouse-wheel notch zooms, middle-drag pans.
+const view = () => page.evaluate(() => ({ ...(window as unknown as { loomEditor: { view: { x: number; y: number; zoom: number } } }).loomEditor.view }));
+const box = (await page.getByTestId("viewport").boundingBox())!;
+await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+let v0 = await view();
+await page.mouse.wheel(30, 20);
+await page.waitForTimeout(200);
+let v1 = await view();
+check(v1.zoom === v0.zoom && v1.x > v0.x && v1.y > v0.y, "trackpad scroll pans");
+await page.mouse.wheel(0, -100);
+await page.waitForTimeout(200);
+v0 = v1;
+v1 = await view();
+check(v1.zoom > v0.zoom, "mouse wheel zooms");
+await page.mouse.move(box.x + 50, box.y + 50);
+await page.mouse.down({ button: "middle" });
+await page.mouse.move(box.x + 150, box.y + 90, { steps: 5 });
+await page.mouse.up({ button: "middle" });
+v0 = v1;
+v1 = await view();
+check(v1.x < v0.x && v1.y < v0.y, "middle-drag pans");
+
 await row("Player").click();
 await page.screenshot({ path: "/tmp/loom-editor.png" });
 
