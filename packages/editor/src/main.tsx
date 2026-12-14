@@ -7,6 +7,8 @@ import { AppContext } from "./hooks";
 import "./styles.css";
 
 const params = new URLSearchParams(location.search);
+// Visual direction under review (?theme=graphite|thread|blueprint).
+document.documentElement.dataset.theme = params.get("theme") ?? localStorage.getItem("loom-theme") ?? "graphite";
 
 /** Served by a Loom bridge (or pointed at one with ?ws=)? Otherwise the editor opens local folders. */
 async function findBridge(): Promise<{ ws: string; res: string } | null> {

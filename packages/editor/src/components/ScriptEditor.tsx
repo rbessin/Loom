@@ -5,6 +5,7 @@ import { oneDark } from "@codemirror/theme-one-dark";
 import { EditorState, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, keymap, type DecorationSet } from "@codemirror/view";
 import { useApp } from "../hooks";
+import { Icon } from "./icons";
 import type { EditorApp } from "../engine";
 
 const setErrorLine = StateEffect.define<number | null>();
@@ -132,20 +133,24 @@ export function CenterTabs({ app }: { app: EditorApp }) {
   return (
     <div className="center-tabs">
       <div className={`tab${app.activeTab === "scene" ? " active" : ""}`} onClick={() => app.showTab("scene")} data-testid="tab-scene">
+        <Icon name="sceneFile" size={14} />
         Scene
       </div>
       {app.openScripts.map((p) => (
         <div key={p} className={`tab${app.activeTab === p ? " active" : ""}`} onClick={() => app.showTab(p)} title={p} data-testid={`tab-${p}`}>
+          <Icon name="scriptFile" size={14} />
           {p.split("/").pop()}
-          {app.isScriptDirty(p) ? " •" : ""}
+          {app.isScriptDirty(p) && <span className="dirty" title="Unsaved changes" />}
           <button
             className="tab-close"
+            title="Close"
+            aria-label="Close"
             onClick={(e) => {
               e.stopPropagation();
               void app.closeScript(p);
             }}
           >
-            ×
+            <Icon name="close" size={12} />
           </button>
         </div>
       ))}

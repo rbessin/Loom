@@ -10,6 +10,7 @@ import { Toolbar } from "./Toolbar";
 import { Viewport } from "./Viewport";
 import { Welcome } from "./Welcome";
 import { CenterTabs, ScriptEditor } from "./ScriptEditor";
+import { Icon, type IconName } from "./icons";
 
 export function App() {
   const app = useApp();
@@ -26,15 +27,15 @@ export function App() {
   return (
     <div
       className="app"
-      style={{ gridTemplateColumns: `${sizes.left}px 4px 1fr 4px ${sizes.right}px`, gridTemplateRows: `auto 1fr 4px ${sizes.bottom}px` }}
+      style={{ gridTemplateColumns: `${sizes.left}px 1px 1fr 1px ${sizes.right}px`, gridTemplateRows: `auto 1fr 1px ${sizes.bottom}px` }}
     >
       <Toolbar />
-      <div className="col left" style={{ gridTemplateRows: `1fr 4px ${sizes.files}px` }}>
-        <Panel title="Scene">
+      <div className="col left" style={{ gridTemplateRows: `1fr 1px ${sizes.files}px` }}>
+        <Panel title="Scene" icon="tree">
           <Hierarchy />
         </Panel>
         <Splitter dir="row" onDrag={(d) => setSizes((s) => ({ ...s, files: clamp(s.files - d, 80, 600) }))} />
-        <Panel title="FileSystem">
+        <Panel title="Files" icon="folder">
           <FileSystem />
         </Panel>
       </div>
@@ -52,13 +53,13 @@ export function App() {
       </div>
       <Splitter dir="col" onDrag={(d) => setSizes((s) => ({ ...s, right: clamp(s.right - d, 220, 700) }))} />
       <div className="col right">
-        <Panel title="Inspector">
+        <Panel title="Inspector" icon="sliders">
           <Inspector />
         </Panel>
       </div>
       <Splitter dir="row" className="bottom-split" onDrag={(d) => setSizes((s) => ({ ...s, bottom: clamp(s.bottom - d, 60, 600) }))} />
       <div className="bottom">
-        <Panel title="Output">
+        <Panel title="Output" icon="terminal">
           <Output />
         </Panel>
       </div>
@@ -72,10 +73,13 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
 }
 
-function Panel({ title, children }: { title: string; children: React.ReactNode }) {
+function Panel({ title, icon, children }: { title: string; icon: IconName; children: React.ReactNode }) {
   return (
     <section className="panel">
-      <div className="panel-title">{title}</div>
+      <div className="panel-title">
+        <Icon name={icon} size={14} />
+        {title}
+      </div>
       {children}
     </section>
   );

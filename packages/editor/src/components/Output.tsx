@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLogs } from "../hooks";
+import { Icon } from "./icons";
 
 /** The session log: prints, warnings, errors (the same log agents read with get_logs). */
 export function Output() {
@@ -24,7 +25,10 @@ export function Output() {
           <option value="warn">Warnings + errors</option>
           <option value="error">Errors</option>
         </select>
-        <button onClick={() => setSince(app.session.logger.lastSeq)}>Clear</button>
+        <span className="grow" />
+        <button className="icon-btn" onClick={() => setSince(app.session.logger.lastSeq)} title="Clear the output" aria-label="Clear the output">
+          <Icon name="trash" />
+        </button>
       </div>
       <div
         className="log"
@@ -34,9 +38,11 @@ export function Output() {
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 20;
         }}
       >
+        {!entries.length && <div className="log-empty">No output yet. print() and errors from scripts and the engine show up here.</div>}
         {entries.map((e) => (
           <div key={e.seq} className={`log-line ${e.level}`}>
-            <span className="muted">f{e.frame}</span> {e.source && <span className="src">{e.source}</span>} {e.message}
+            {e.level !== "info" && <Icon name={e.level === "error" ? "error" : "warning"} size={12} className="lvl" />}
+            <span className="frame">f{e.frame}</span> {e.source && <span className="src">{e.source}</span>} {e.message}
             {e.count > 1 && <span className="count">×{e.count}</span>}
           </div>
         ))}
