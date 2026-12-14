@@ -19,7 +19,7 @@ Acceptance contract:
 - The shop is the project's main scene. Save everything before you finish. No camera (screen coordinates equal world coordinates).
 - The scene root's script has fields \`gold\` (starts 100) and \`inventory\` (an array of item name strings, starts empty).
 - Three clickable buttons, each a ColorRect (size at least 80x40) somewhere fully on screen (1152x648): "BuySword" (item "sword", costs 50), "BuyShield" ("shield", 30), "BuyPotion" ("potion", 10). Give each a Label with its name and price.
-- A left mouse click (mouse button 1) inside a button's rectangle buys the item: if \`gold\` is enough, subtract the cost and append the item name to \`inventory\`; otherwise nothing changes. A click outside every button does nothing. One click buys once, even if the button is held down for several frames.
+- A left mouse click (mouse button 0: Loom numbers buttons like the browser, 0 = left) inside a button's rectangle buys the item: if \`gold\` is enough, subtract the cost and append the item name to \`inventory\`; otherwise nothing changes. A click outside every button does nothing. One click buys once, even if the button is held down for several frames.
 - A ColorRect named "SellLast" (also a button) sells the last item in \`inventory\` back for half its price (removes it, adds the gold).
 - A Label shows the current gold amount (the number).
 - While the mouse hovers over a buy button the player cannot afford, that button's \`color\` is different from its color when affordable (a "disabled" look).
@@ -60,9 +60,9 @@ ${CONTRACT_NOTE}`,
     await r.run("holding the button buys once", () => {
       const c = at("BuyPotion");
       p.tree.input.pushMouseMotion(c.x, c.y);
-      p.tree.input.pushMouseButton(1, true, c.x, c.y);
+      p.tree.input.pushMouseButton(0, true, c.x, c.y);
       p.step(10);
-      p.tree.input.pushMouseButton(1, false, c.x, c.y);
+      p.tree.input.pushMouseButton(0, false, c.x, c.y);
       p.step(2);
       need(p.num(p.root, "gold") === 60, `gold is ${String(p.field(p.root, "gold"))}, expected 60`);
     });

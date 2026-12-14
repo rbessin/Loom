@@ -21,12 +21,12 @@ export function waitForRoot(p: Probe, name: string, frames = 30): void {
   );
 }
 
-/** Left-clicks (mouse button 1) at a screen point: press for one frame, release, then wait a frame. */
+/** Left-clicks (mouse button 0) at a screen point: press for one frame, release, then wait a frame. */
 export function click(p: Probe, x: number, y: number): void {
   p.tree.input.pushMouseMotion(x, y);
-  p.tree.input.pushMouseButton(1, true, x, y);
+  p.tree.input.pushMouseButton(0, true, x, y);
   p.step(1);
-  p.tree.input.pushMouseButton(1, false, x, y);
+  p.tree.input.pushMouseButton(0, false, x, y);
   p.step(2);
 }
 
