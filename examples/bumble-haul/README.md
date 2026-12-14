@@ -21,16 +21,16 @@ node packages/mcp/dist/cli.js export --project examples/bumble-haul   # static s
 
 ## What it shows
 
-| Feature | Where |
-| --- | --- |
+| Feature                                                                               | Where                                 |
+| ------------------------------------------------------------------------------------- | ------------------------------------- |
 | Title screen, scene switching and restart (`changeSceneToFile`, `reloadCurrentScene`) | `scripts/Title.ts`, `scripts/Main.ts` |
-| Spawning a saved scene at runtime (`load(...).instantiate()`) | `Main.spawnWasp` |
-| Clickable `Button`s in a `CanvasLayer` HUD | `scenes/Main.scene.json` (Hud/Panel) |
-| Tweens: flower sway, pollen pulse, pop on delivery, screen shake, panel entrance | `Flower.ts`, `Main.ts`, `Title.ts` |
-| `AnimatedSprite2D` from CC0 Kenney art (`import_asset`) | bee and wasp |
-| Art drawn with `create_image_from_svg` (flowers, hive, pollen, honey icon) | `assets/art/` |
-| Sound effects made with `create_sound`, played by `AudioStreamPlayer` | `assets/sfx/` |
-| Reusable scenes with per-instance overrides (flower colors) | `scenes/Flower.scene.json` |
+| Spawning a saved scene at runtime (`load(...).instantiate()`)                         | `Main.spawnWasp`                      |
+| Clickable `Button`s in a `CanvasLayer` HUD                                            | `scenes/Main.scene.json` (Hud/Panel)  |
+| Tweens: flower sway, pollen pulse, pop on delivery, screen shake, panel entrance      | `Flower.ts`, `Main.ts`, `Title.ts`    |
+| `AnimatedSprite2D` from CC0 Kenney art (`import_asset`)                               | bee and wasp                          |
+| Art drawn with `create_image_from_svg` (flowers, hive, pollen, honey icon)            | `assets/art/`                         |
+| Sound effects made with `create_sound`, played by `AudioStreamPlayer`                 | `assets/sfx/`                         |
+| Reusable scenes with per-instance overrides (flower colors)                           | `scenes/Flower.scene.json`            |
 
 ## Credits
 

@@ -1,4 +1,15 @@
-import { AudioStreamPlayer, Area2D, Button, Label, Node2D, Sprite2D, Vector2, load, prop, randfRange } from "@loom/runtime";
+import {
+  AudioStreamPlayer,
+  Area2D,
+  Button,
+  Label,
+  Node2D,
+  Sprite2D,
+  Vector2,
+  load,
+  prop,
+  randfRange,
+} from "@loom/runtime";
 import type { Bee } from "./Bee";
 
 const WaspScene = load("res://scenes/Wasp.scene.json");
@@ -17,7 +28,7 @@ export class Main extends Node2D {
     return this.$<Bee>("World/Bee");
   }
 
-  ready() {
+  override ready() {
     this.bee.pollenChanged.connect(this.onPollen);
     this.bee.stung.connect(this.onStung);
     this.$<Button>("Hud/Panel/Retry").pressed.connect(this.onRetry);
@@ -31,7 +42,7 @@ export class Main extends Node2D {
     hint.parallel().tweenProperty(this.$<Node2D>("Hud/HintBg"), "modulate:a", 0, 0.8);
   }
 
-  physicsProcess(_delta: number) {
+  override physicsProcess(_delta: number) {
     if (this.over) return;
     if (this.bee.pollen > 0 && this.$<Area2D>("World/Hive").overlapsBody(this.bee)) this.deliver();
   }
@@ -58,7 +69,10 @@ export class Main extends Node2D {
     // Screen shake: jolt the world and ease it back.
     const world = this.$<Node2D>("World");
     world.position = new Vector2(12, -6);
-    this.createTween().tweenProperty(world, "position", new Vector2(0, 0), 0.35).setTrans("elastic").setEase("out");
+    this.createTween()
+      .tweenProperty(world, "position", new Vector2(0, 0), 0.35)
+      .setTrans("elastic")
+      .setEase("out");
     if (this.lives <= 0) this.finish(false);
   };
 
@@ -72,7 +86,9 @@ export class Main extends Node2D {
   private updateHud() {
     for (let i = 0; i < 3; i++) {
       this.$<Sprite2D>(`Hud/Bar/Heart${i + 1}`).texture =
-        i < this.lives ? "res://assets/new-platformer-pack/hud_heart.png" : "res://assets/new-platformer-pack/hud_heart_empty.png";
+        i < this.lives
+          ? "res://assets/new-platformer-pack/hud_heart.png"
+          : "res://assets/new-platformer-pack/hud_heart_empty.png";
       this.$<Sprite2D>(`Hud/Bar/Pollen${i + 1}`).modulate.a = i < this.bee.pollen ? 1 : 0.25;
     }
     this.$<Label>("Hud/Bar/Honey").text = `${this.honey} / ${this.goal}`;

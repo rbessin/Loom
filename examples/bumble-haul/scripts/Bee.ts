@@ -1,4 +1,12 @@
-import { AnimatedSprite2D, AudioStreamPlayer, CharacterBody2D, Input, Vector2, prop, signal } from "@loom/runtime";
+import {
+  AnimatedSprite2D,
+  AudioStreamPlayer,
+  CharacterBody2D,
+  Input,
+  Vector2,
+  prop,
+  signal,
+} from "@loom/runtime";
 
 /** The player: a bumblebee that flies in eight directions and carries up to maxPollen pollen. */
 export class Bee extends CharacterBody2D {
@@ -15,7 +23,7 @@ export class Bee extends CharacterBody2D {
 
   private target = new Vector2();
 
-  physicsProcess(delta: number) {
+  override physicsProcess(delta: number) {
     const dir = Input.getVector("move_left", "move_right", "move_up", "move_down");
     this.target.set(dir.x * this.speed, dir.y * this.speed);
     this.velocity = this.velocity.moveToward(this.target, this.acceleration * delta);
@@ -66,7 +74,10 @@ export class Bee extends CharacterBody2D {
     this.grace = this.graceTime;
     this.pollen = 0;
     this.pollenChanged.emit(0);
-    this.velocity = this.globalPosition.sub(from).normalized().mul(this.speed * 1.6);
+    this.velocity = this.globalPosition
+      .sub(from)
+      .normalized()
+      .mul(this.speed * 1.6);
     this.stung.emit();
     return true;
   }

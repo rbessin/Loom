@@ -10,7 +10,7 @@ export class Wasp extends Area2D {
   private goal = new Vector2();
   private vel = new Vector2();
 
-  ready() {
+  override ready() {
     this.pickGoal();
     // Fade in so a new wasp never appears out of nowhere on top of the player.
     this.modulate.a = 0;
@@ -20,7 +20,7 @@ export class Wasp extends Area2D {
     t.tweenCallback(() => (this.monitoring = true));
   }
 
-  physicsProcess(delta: number) {
+  override physicsProcess(delta: number) {
     const bee = this.getTree().getFirstNodeInGroup<Bee>("bee");
     let speed = this.wanderSpeed;
     let to = this.goal;
