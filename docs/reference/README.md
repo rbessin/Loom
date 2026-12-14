@@ -24,6 +24,7 @@ Generated from the engine: prop schemas and signals come from the node registry 
         - [Area2D](nodes/Area2D.md) — Detects overlapping bodies/areas (bodyEntered, areaEntered). Doesn't block movement.
       - [CollisionShape2D](nodes/CollisionShape2D.md) — Gives its parent body/area a rectangle, circle or capsule shape.
   - [CanvasLayer](nodes/CanvasLayer.md) — Draws its children in screen space, ignoring the camera. Use for HUDs and menus.
+  - [AudioStreamPlayer](nodes/AudioStreamPlayer.md) — Plays a sound (WAV, OGG, MP3): play(), stop(), finished. One sound at a time; loop for music.
   - [Timer](nodes/Timer.md) — Emits timeout after waitTime seconds (optionally repeating).
 
 ## Script API

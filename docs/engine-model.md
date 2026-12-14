@@ -28,6 +28,7 @@ packages/
 Rules:
 
 - `runtime` must run in Node with the null renderer and no DOM. Tests and headless MCP sessions depend on this.
+- Platform capabilities are adapter interfaces the hosts fill in: `Renderer` (Pixi in browsers, null headless) and `AudioBackend` (`WebAudioBackend` from `@loom/render-pixi` in browsers, `NullAudioBackend` headless). `@loom/render-pixi` holds the browser implementations of both.
 - `runtime` never imports `pixi.js`, React or any editor code. Pixi types never appear in the public node API.
 - Engine state never lives in React state. The editor subscribes to `CommandStack` and tree change events and re-renders panels from them; the viewport is drawn by the renderer, not React.
 
@@ -51,9 +52,10 @@ Built-in node types for the MVP (Godot names):
 | `CollisionShape2D`                                         | Inline shape: rectangle (`size`), circle (`radius`), capsule (`radius`, `height`). Child of a body or area.                             |
 | `StaticBody2D`, `RigidBody2D`, `CharacterBody2D`, `Area2D` | Physics, backed by Rapier (§8).                                                                                                         |
 | `AnimatableBody2D`                                         | Static body moved from code (moving platforms, doors). Characters standing on it ride along.                                            |
+| `AudioStreamPlayer`                                        | Plays a sound (`stream`, `volumeDb`, `pitchScale`, `autoplay`, `loop`, `finished`) through the tree's `AudioBackend`.                     |
 | `Timer`                                                    | `waitTime`, `oneShot`, `autostart`, `timeout` signal.                                                                                   |
 
-Planned: `AudioStreamPlayer`, tweens.
+Planned: positional audio (`AudioStreamPlayer2D`), tweens.
 
 Each node has **at most one script**. A script is a TypeScript class that extends the node's type (§6). Composition means children, not multiple components.
 
@@ -207,7 +209,9 @@ Rules:
 
 A resource file is a JSON file nodes read at runtime, loaded by every host like scene files: the bridge sends it to the active host (`set_resource_file`), the editor's folder mode reads it, and exports put it in `game.json` (`resources`). `EditorSession.resources` (a `ResourceLibrary`) holds the parsed files and is shared by the edited tree and the game tree (`tree.resources`), so nodes read them synchronously and headless runs match the browser.
 
-The only kind so far is **SpriteFrames** (`*.frames.json`, format `loom.spriteframes`): one `image`, frames as a `grid` (cells named `"0"`, `"1"`, ... row-major) and/or named `frames` (`[x, y, w, h]`), and `animations` (`{frames, fps, loop}`). `AnimatedSprite2D.spriteFrames` points at the file; any Texture prop accepts `file#frame`. The renderer gets frame rectangles from `tree.resources` and loads only the image. `create_sprite_frames` builds the file from a PNG (reading its size), a grid, a Starling/Kenney XML or TexturePacker JSON atlas, or named rectangles.
+Hosts also register every sound file's length (`set_audio_lengths`; `audio` in `game.json`), read from WAV/OGG headers by `audioLength()`. `AudioStreamPlayer` tracks its position from frame deltas and emits `finished` when it passes the length, so timing doesn't depend on the backend and matches headless. MP3 lengths aren't read (no `finished`). Each tree keeps the last 100 sounds started (`soundsPlayed`); `step` reports new ones.
+
+The only resource file kind so far is **SpriteFrames** (`*.frames.json`, format `loom.spriteframes`): one `image`, frames as a `grid` (cells named `"0"`, `"1"`, ... row-major) and/or named `frames` (`[x, y, w, h]`), and `animations` (`{frames, fps, loop}`). `AnimatedSprite2D.spriteFrames` points at the file; any Texture prop accepts `file#frame`. The renderer gets frame rectangles from `tree.resources` and loads only the image. `create_sprite_frames` builds the file from a PNG (reading its size), a grid, a Starling/Kenney XML or TexturePacker JSON atlas, or named rectangles.
 
 ### Project layout
 

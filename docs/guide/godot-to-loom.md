@@ -56,7 +56,8 @@ Everything a script uses is imported from `"@loom/runtime"`.
 | `Control`, containers, anchors | not yet | Use a `CanvasLayer` with positioned `Label`s and `ColorRect`s. |
 | `AnimatedSprite2D` + `SpriteFrames` | `AnimatedSprite2D` + a `.frames.json` file | See [Art and assets](assets.md). A file's frames all come from one image. |
 | `AtlasTexture` | `texture: "res://x.frames.json#frame"` on a `Sprite2D` | |
-| `AnimationPlayer`, `Tween`, `AudioStreamPlayer`, `TileMap`, particles | not yet | |
+| `AudioStreamPlayer` | same | `stream` is a file path; `loop` is a prop of the player, not the stream. No buses yet. |
+| `AudioStreamPlayer2D`, `AnimationPlayer`, `Tween`, `TileMap`, particles | not yet | |
 | `PackedScene`, `preload("x.tscn").instantiate()` | not yet | Instance scenes in the editor/MCP; at runtime build nodes in code. |
 
 ## Deliberate differences

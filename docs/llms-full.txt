@@ -8,7 +8,7 @@ Key facts for writing Loom code:
 - Names follow Godot 4 in camelCase: `ready()`, `physicsProcess(delta)`, `moveAndSlide()`, `isOnFloor()`, `queueFree()`, `globalPosition`, `bodyEntered`, `Input.isActionJustPressed("jump")`.
 - `@prop speed = 200;` declares a prop: saved, per-instance overridable, editable (Godot's `@export`; Loom only calls it "prop"). Signals are typed fields: `died = signal<[cause: string]>();`.
 - `this.$<Area2D>("Hitbox")` gets a node by path. Groups (`addToGroup`, `getTree().getNodesInGroup`) replace a global event bus.
-- Art: `Sprite2D` (`texture`) and `AnimatedSprite2D` (`spriteFrames`, `play("run")`). Sprite sheets become `.frames.json` files with the `create_sprite_frames` tool; `preview_asset` shows any image or sheet.
+- Art: `Sprite2D` (`texture`) and `AnimatedSprite2D` (`spriteFrames`, `play("run")`). Sprite sheets become `.frames.json` files with the `create_sprite_frames` tool; `preview_asset` shows any image or sheet. Sound: `AudioStreamPlayer` (`stream`, `play()`); `step` lists sounds played.
 - Y points down, units are pixels, angles are radians. Bodies and areas need a `CollisionShape2D` child. `CharacterBody2D` has no built-in gravity. Moving platforms are `AnimatableBody2D`. HUDs go under a `CanvasLayer`.
 - Random numbers: `randf()`, `randfRange()`, `randiRange()` (seeded, deterministic).
 - MCP loop: `get_status` → `write_script` / `add_node` / `set_prop` / `connect_signal` → `save_scene` → `play` → `send_input` + `step(frames, watch)` → `stop` → fix → repeat.
@@ -19,7 +19,7 @@ Key facts for writing Loom code:
 - [Concepts](guide/concepts.md): project layout, nodes, scenes, props, scripts and lifecycle, signals, groups, physics, input, determinism, play mode
 - [Building games as an agent](guide/agent-workflow.md): the MCP workflow, testing mechanics with step and watch, common mistakes
 - [Godot to Loom](guide/godot-to-loom.md): GDScript-to-TypeScript name mapping, node type mapping, deliberate differences
-- [Art and assets](guide/assets.md): images, sprite sheets as SpriteFrames files, AnimatedSprite2D, previewing assets
+- [Art and assets](guide/assets.md): images, sprite sheets as SpriteFrames files, AnimatedSprite2D, previewing assets, sound
 
 ## Recipes
 
@@ -411,7 +411,8 @@ Everything a script uses is imported from `"@loom/runtime"`.
 | `Control`, containers, anchors | not yet | Use a `CanvasLayer` with positioned `Label`s and `ColorRect`s. |
 | `AnimatedSprite2D` + `SpriteFrames` | `AnimatedSprite2D` + a `.frames.json` file | See [Art and assets](assets.md). A file's frames all come from one image. |
 | `AtlasTexture` | `texture: "res://x.frames.json#frame"` on a `Sprite2D` | |
-| `AnimationPlayer`, `Tween`, `AudioStreamPlayer`, `TileMap`, particles | not yet | |
+| `AudioStreamPlayer` | same | `stream` is a file path; `loop` is a prop of the player, not the stream. No buses yet. |
+| `AudioStreamPlayer2D`, `AnimationPlayer`, `Tween`, `TileMap`, particles | not yet | |
 | `PackedScene`, `preload("x.tscn").instantiate()` | not yet | Instance scenes in the editor/MCP; at runtime build nodes in code. |
 
 ## Deliberate differences
@@ -443,7 +444,7 @@ Everything a script uses is imported from `"@loom/runtime"`.
 
 # Art and assets
 
-How images get into a Loom game, and how agents can look at them. Assets are plain files in the project (`res://assets/...`). Nodes reference them by `res://` path.
+How images and sounds get into a Loom game, and how agents can check them. Assets are plain files in the project (`res://assets/...`). Nodes reference them by `res://` path.
 
 ## Images
 
@@ -527,9 +528,29 @@ A `Sprite2D`'s `texture` can point at a single frame: `"res://assets/tiles.frame
 
 The old way still works: `hframes`/`vframes` split a plain image into a grid and `frame` picks the cell.
 
+## Sound
+
+`AudioStreamPlayer` plays a WAV, OGG or MP3 file (not positional; one sound at a time per player, so give overlapping sounds their own players):
+
+```mcp
+add_node {"parent": "Player", "type": "AudioStreamPlayer", "name": "JumpSound", "props": {"stream": "res://assets/jump.wav", "volumeDb": -4}}
+add_node {"parent": ".", "type": "AudioStreamPlayer", "name": "Music", "props": {"stream": "res://assets/theme.ogg", "autoplay": true, "loop": true, "volumeDb": -10}}
+```
+
+```ts
+this.$<AudioStreamPlayer>("JumpSound").play();
+```
+
+`play(fromPosition?)` restarts the sound, `stop()`, `playing`, `getPlaybackPosition()`, `getStreamLength()`. `volumeDb` (0 is unchanged, -6 about half as loud), `pitchScale` (speed and pitch), `loop`. `finished` fires when a non-looping sound ends.
+
+Timing is tracked by the engine from each file's length, read from WAV and OGG headers, so `finished` comes on the same frame headless and in the browser. MP3 lengths can't be read that way: an MP3 plays, but never emits `finished`. Prefer OGG or WAV.
+
+Headless runs make no sound, but `step` lists what started: `Sounds played: f12 /Level/Player/JumpSound res://assets/jump.wav`. Use that to check that a sound is wired up. Browsers only allow sound after the player clicks or presses a key in the page.
+
 ## Mistakes the tools catch
 
 - A wrong animation or frame name: `set_prop` and `add_node` add a `Warning:` line with the closest name and the list of names. In a running game the error goes to `get_logs` once, with the node's path.
+- `play()` on a sound file that isn't in the project logs an error with the closest file name.
 - A `.frames.json` that doesn't parse or points at frames that don't exist: `write_file` refuses it and says what's wrong.
 
 ---
@@ -549,9 +570,9 @@ Short, complete solutions to common game mechanics. Each one has the scripts, th
 | [Scene instancing and spawning](scene-instancing.md) | Reusable scenes, per-instance overrides, spawning nodes from code with seeded randomness. |
 | [Exporting for the web](export.md) | `export_web`, testing locally, publishing to itch.io and static hosts. |
 
-Animated sprites and sprite sheets are covered in the [Art and assets](../guide/assets.md) guide.
+Animated sprites, sprite sheets and sound are covered in the [Art and assets](../guide/assets.md) guide.
 
-Not yet possible, so no recipe: saving and loading game state, sound, tweens, tilemaps, loading a scene file from a script at runtime. They're on the engine roadmap.
+Not yet possible, so no recipe: saving and loading game state, tweens, tilemaps, loading a scene file from a script at runtime. They're on the engine roadmap.
 
 ---
 
@@ -1511,6 +1532,7 @@ Key facts:
 - Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
 - Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Turn a sprite sheet into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3".
+- Sound: AudioStreamPlayer (stream "res://assets/jump.ogg", play(), volumeDb, loop, finished). Headless runs are silent; step lists "Sounds played:" so you can check a sound fires.
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
 - Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").
 - The human may have the Loom editor open (get_status says so): your edits show up live there, and they can edit too. When they say "this" or "the selected node", get_status shows the editor selection. Their unsaved edits are part of the scene you see.
@@ -1541,7 +1563,7 @@ Lifecycle: enterTree (top-down), ready (bottom-up, children first), physicsProce
 
 # Node
 
-**Inherited by:** [CanvasItem](CanvasItem.md), [CanvasLayer](CanvasLayer.md), [Timer](Timer.md)
+**Inherited by:** [CanvasItem](CanvasItem.md), [CanvasLayer](CanvasLayer.md), [AudioStreamPlayer](AudioStreamPlayer.md), [Timer](Timer.md)
 
 Base node. No transform; use for grouping and pure logic.
 
@@ -1931,6 +1953,46 @@ Inherited: `treeEntered`, `treeExiting`.
 ## Methods and properties
 
 - `static of(node: Node): CanvasLayer | null` — The CanvasLayer a node draws in, or null for the world.
+
+Also everything from [Node](Node.md).
+
+---
+
+<!-- docs/reference/nodes/AudioStreamPlayer.md -->
+
+# AudioStreamPlayer
+
+**Inherits:** [Node](Node.md)
+
+Plays a sound (WAV, OGG, MP3): play(), stop(), finished. One sound at a time; loop for music.
+
+Plays a sound (not positional): music, UI and effect sounds. One sound at a time per player; play() while playing restarts it. Use several players for overlapping sounds.
+
+## Props
+
+| Prop | Type | Default | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `stream` | resource | `null` | Audio resource | Sound file (`res://assets/jump.wav`; WAV, OGG or MP3). |
+| `volumeDb` | float | `0` | min -80, max 24 | Volume in decibels: 0 is unchanged, -6 about half as loud, -80 silent. |
+| `pitchScale` | float | `1` | min 0.01, max 4 | Playback speed and pitch (2 = an octave up and twice as fast). |
+| `autoplay` | bool | `false` |  | Start playing when the game starts. |
+| `loop` | bool | `false` |  | Restart from the beginning when it ends (music). |
+
+Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md).
+
+## Signals
+
+- `finished()` — The sound reached its end (not emitted for loop or after stop()). MP3 lengths are unknown, so MP3s never emit it.
+
+Inherited: `treeEntered`, `treeExiting`.
+
+## Methods and properties
+
+- `playing: boolean` (read-only)
+- `play(fromPosition?: number): void` — Starts playing from `fromPosition` seconds (restarts if already playing).
+- `stop(): void`
+- `getPlaybackPosition(): number` — Seconds since the start of the sound.
+- `getStreamLength(): number | null` — Length of the stream in seconds, or null when unknown (MP3, or no stream).
 
 Also everything from [Node](Node.md).
 
@@ -2430,6 +2492,8 @@ Owns the node hierarchy and runs the frame loop.
 - `rng: RandomNumberGenerator` (read-only)
 - `viewportSize: Vector2` (read-only)
 - `resources: ResourceLibrary` (read-only) — Resource files (SpriteFrames) nodes can read synchronously.
+- `audio: AudioBackend` (read-only) — Sound output (Web Audio in the browser, NullAudioBackend headless).
+- `soundsPlayed: { seq: number; frame: number; node: string; stream: string; }[]` (read-only) — The last 100 sounds started (by any host), so tools can report what played.
 - `physicsTicksPerSecond: number`
 - `maxPhysicsStepsPerFrame: number`
 - `paused: boolean`

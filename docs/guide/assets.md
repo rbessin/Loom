@@ -1,6 +1,6 @@
 # Art and assets
 
-How images get into a Loom game, and how agents can look at them. Assets are plain files in the project (`res://assets/...`). Nodes reference them by `res://` path.
+How images and sounds get into a Loom game, and how agents can check them. Assets are plain files in the project (`res://assets/...`). Nodes reference them by `res://` path.
 
 ## Images
 
@@ -84,7 +84,27 @@ A `Sprite2D`'s `texture` can point at a single frame: `"res://assets/tiles.frame
 
 The old way still works: `hframes`/`vframes` split a plain image into a grid and `frame` picks the cell.
 
+## Sound
+
+`AudioStreamPlayer` plays a WAV, OGG or MP3 file (not positional; one sound at a time per player, so give overlapping sounds their own players):
+
+```mcp
+add_node {"parent": "Player", "type": "AudioStreamPlayer", "name": "JumpSound", "props": {"stream": "res://assets/jump.wav", "volumeDb": -4}}
+add_node {"parent": ".", "type": "AudioStreamPlayer", "name": "Music", "props": {"stream": "res://assets/theme.ogg", "autoplay": true, "loop": true, "volumeDb": -10}}
+```
+
+```ts
+this.$<AudioStreamPlayer>("JumpSound").play();
+```
+
+`play(fromPosition?)` restarts the sound, `stop()`, `playing`, `getPlaybackPosition()`, `getStreamLength()`. `volumeDb` (0 is unchanged, -6 about half as loud), `pitchScale` (speed and pitch), `loop`. `finished` fires when a non-looping sound ends.
+
+Timing is tracked by the engine from each file's length, read from WAV and OGG headers, so `finished` comes on the same frame headless and in the browser. MP3 lengths can't be read that way: an MP3 plays, but never emits `finished`. Prefer OGG or WAV.
+
+Headless runs make no sound, but `step` lists what started: `Sounds played: f12 /Level/Player/JumpSound res://assets/jump.wav`. Use that to check that a sound is wired up. Browsers only allow sound after the player clicks or presses a key in the page.
+
 ## Mistakes the tools catch
 
 - A wrong animation or frame name: `set_prop` and `add_node` add a `Warning:` line with the closest name and the list of names. In a running game the error goes to `get_logs` once, with the node's path.
+- `play()` on a sound file that isn't in the project logs an error with the closest file name.
 - A `.frames.json` that doesn't parse or points at frames that don't exist: `write_file` refuses it and says what's wrong.
