@@ -75,11 +75,11 @@ page.on("console", (m) => {
 page.on("pageerror", (e) => consoleErrors.push(String(e)));
 await page.goto(url);
 for (let i = 0; i < 50; i++) {
-  if ((await tool("get_status")).text.includes("): tools run in the browser")) break;
+  if ((await tool("get_status")).text.includes("Active engine: browser")) break;
   await new Promise((r) => setTimeout(r, 200));
 }
 const st = (await tool("get_status")).text;
-if (!st.includes("): tools run in the browser")) throw new Error(`browser never connected:\n${st}\n${consoleErrors.join("\n")}`);
+if (!st.includes("Active engine: browser")) throw new Error(`browser never connected:\n${st}\n${consoleErrors.join("\n")}`);
 console.log((await tool("get_tree")).text);
 
 const shot1 = await tool("screenshot", { collisions: true });
@@ -118,8 +118,8 @@ await gpage.keyboard.down("ArrowRight");
 await gpage.waitForTimeout(1200);
 await gpage.keyboard.up("ArrowRight");
 const game = await gpage.evaluate(() => {
-  const s = (window as unknown as { loomGame: { session: { gameTree: { currentScene: { getNode(p: string): { position: { x: number; y: number }; isOnFloor(): boolean } } } | null } } }).loomGame.session;
-  const p = s.gameTree!.currentScene.getNode("Player");
+  const s = (window as unknown as { loomGame: { runner: { tree: { currentScene: { getNode(p: string): { position: { x: number; y: number }; isOnFloor(): boolean } } } | null } } }).loomGame.runner;
+  const p = s.tree!.currentScene.getNode("Player");
   return { x: p.position.x, y: p.position.y, floor: p.isOnFloor(), title: document.title };
 });
 console.log("exported game:", game);

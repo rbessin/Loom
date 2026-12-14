@@ -1,6 +1,6 @@
 import * as Loom from "@loom/runtime";
 import { initRapier, RapierPhysicsServer2D } from "@loom/runtime";
-import { createRpcHandler, EditorSession, type RpcRequest } from "@loom/commands";
+import { createRpcHandler, EditorSession, SceneMirror, type RpcRequest } from "@loom/commands";
 import { PixiRenderer } from "@loom/render-pixi";
 import { attachInput } from "./input";
 
@@ -61,7 +61,8 @@ function applyProject(): void {
 
 // ------------------------------------------------------------ bridge connection
 let socket: WebSocket | null = null;
-let superseded = false;
+// The bridge owns the edited scene; this page mirrors it (and makes no edits of its own).
+const mirror = new SceneMirror(session, (msg) => socket?.send(JSON.stringify(msg)));
 let everConnected = false;
 /** After the bridge restarts it may serve a newer player build, so reload the page instead of reconnecting with stale code. */
 async function reloadWhenBridgeIsBack(): Promise<void> {
@@ -87,17 +88,13 @@ function connect(): void {
   };
   socket.onclose = () => {
     dot.classList.remove("on");
-    if (superseded) return;
     if (everConnected) void reloadWhenBridgeIsBack();
     else setTimeout(connect, 1000);
   };
   socket.onmessage = async (ev) => {
     const msg = JSON.parse(ev.data as string) as RpcRequest | { type: string };
     if ("type" in msg) {
-      if (msg.type === "superseded") {
-        superseded = true;
-        statusEl.textContent = "Another player tab took over. Reload to reconnect.";
-      }
+      mirror.handle(msg);
       return;
     }
     const res = await rpc(msg);
@@ -108,7 +105,7 @@ function connect(): void {
 connect();
 
 // ------------------------------------------------------------ input
-attachInput(canvas, session);
+attachInput(canvas, session.runner);
 
 // ------------------------------------------------------------ toolbar
 playBtn.onclick = async () => {

@@ -89,8 +89,7 @@ const errors: string[] = [];
 page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
 page.on("pageerror", (e) => errors.push(String(e)));
 await page.goto(`http://localhost:${port}/`);
-let s = "";
-await until(async () => (s = await tool("get_status")).includes("browser editor") && s.includes("tools run in the browser"), "editor connects as the engine");
+await until(async () => (await tool("get_status")).includes("Active engine: browser editor"), "editor connects as the engine");
 check(true, "editor tab is the active engine");
 await page.getByTestId("tree-Player").click();
 check((await tool("get_status")).includes("editor selection: /Level/Player (Player)"), "get_status reports the editor's selection");
@@ -193,7 +192,7 @@ await page.getByTestId("tab-scene").click();
 
 // Play, send keys to the game, stop.
 await page.getByTestId("play").click();
-await until(async () => (s = await tool("get_status")).includes("running"), "game starts");
+await until(async () => (await tool("get_status")).includes("running"), "game starts");
 await page.getByTestId("viewport").focus();
 await page.keyboard.down("ArrowRight");
 await page.waitForTimeout(600);
@@ -202,7 +201,7 @@ const lx = ((await props("Player", "game")).position as number[])[0]!;
 check(lx > 210, `keyboard input reaches the running game (x=${lx})`);
 await page.screenshot({ path: "/tmp/loom-editor-play.png" });
 await page.keyboard.press("F8");
-await until(async () => (s = await tool("get_status")).includes("game: stopped"), "game stops");
+await until(async () => (await tool("get_status")).includes("game: stopped"), "game stops");
 check(true, "F8 stops the game");
 
 // Navigation: two-finger scroll pans, a mouse-wheel notch zooms, middle-drag pans.
@@ -230,16 +229,30 @@ check(v1.x < v0.x && v1.y < v0.y, "middle-drag pans");
 await row("Player").click();
 await page.screenshot({ path: "/tmp/loom-editor.png" });
 
-// Closing the tab hands the scene (including UI edits) to the headless engine.
+// UI edits reach the bridge, which owns the scene.
 await page.getByTestId("tool-move").click();
 await row("Gem").click();
 await page.getByTestId("prop-position-x").fill("640");
 await page.getByTestId("prop-position-x").press("Enter");
+
+// The bridge owns the scene, so a reload gets it back with its undo history.
+await until(async () => (await tool("get_tree")).includes("Gem (Area2D) pos=(640,500)"), "the UI edit reaches the bridge");
+await page.reload();
+await until(
+  () => page.evaluate(() => (window as unknown as { loomEditor?: { session: { hasScene: boolean; stack: { undoLabel(): string | null } } } }).loomEditor?.session.stack.undoLabel() === "Set position"),
+  "the reloaded tab has the undo history",
+);
+check(true, "undo history survives a tab reload");
+await page.keyboard.press("Control+z");
+await until(async () => !(await tool("get_tree")).includes("Gem (Area2D) pos=(640,500)"), "undo in the reloaded tab reaches the bridge");
+await page.keyboard.press("Control+Shift+z");
+await until(async () => (await tool("get_tree")).includes("Gem (Area2D) pos=(640,500)"), "redo in the reloaded tab reaches the bridge");
+
 await page.close();
-await until(async () => (s = await tool("get_status")).includes("Active engine: headless"), "headless takes over");
+await until(async () => (await tool("get_status")).includes("Active engine: headless"), "headless takes over");
 
 const handoff = await tool("get_tree");
-check(handoff.includes("Gem (Area2D) pos=(640,500)") && handoff.includes("Gem2"), "unsaved UI edits survive the handoff", handoff);
+check(handoff.includes("Gem (Area2D) pos=(640,500)") && handoff.includes("Gem2"), "unsaved UI edits are kept when the tab closes", handoff);
 
 check(errors.length === 0, "no console errors", errors.join("\n"));
 await client.close();

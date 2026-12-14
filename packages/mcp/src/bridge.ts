@@ -4,7 +4,17 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSceneFile, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
-import { describeExport, loadScriptsInOrder, type RpcResult } from "@loom/commands";
+import {
+  describeExport,
+  loadScriptsInOrder,
+  methodEffect,
+  type EditOp,
+  type HostMethod,
+  type RpcResult,
+  type SceneOpsMessage,
+  type SceneSyncMessage,
+  type TabSceneMessage,
+} from "@loom/commands";
 import { WebSocketServer } from "ws";
 import { BrowserHost, HeadlessHost, type Host } from "./hosts";
 import { exportWeb } from "./export";
@@ -20,6 +30,8 @@ export interface BridgeOptions {
   /** Serve HTTP/WebSocket for browser players (off in some tests). */
   serve?: boolean;
   watch?: boolean;
+  /** How long the headless engine may take for one call before it counts as hung and restarts (ms). Default 20000. */
+  engineTimeoutMs?: number;
 }
 
 const MIME: Record<string, string> = {
@@ -45,28 +57,36 @@ const MIME: Record<string, string> = {
 /**
  * Connects agents (MCP tools) to the engine. Owns the project folder (files, script compilation,
  * scene saving) and forwards engine calls to the active host: the most recently connected browser
- * player, or a headless in-process engine when no browser is connected.
+ * player, or the headless engine (a worker thread) when no browser is connected.
  */
 export class Bridge {
   readonly project: Project;
-  private headless = new HeadlessHost();
-  private browser: BrowserHost | null = null;
+  /**
+   * Owns the edited scene and its undo history (in a worker thread). Edits from agents run here;
+   * edits made in a tab's UI are applied here too and sent on to every tab (SceneMirror).
+   */
+  private readonly headless: HeadlessHost;
+  /** Connected browser tabs, oldest first. Each mirrors the edited scene. */
+  private tabs: BrowserHost[] = [];
   private server: Server | null = null;
   private wss: WebSocketServer | null = null;
   port = 0;
   private hasEditor = false;
-  /** Last known scene state, used to move the open scene between hosts. */
-  private snapshot: { path: string | null; file: SceneFile | null; dirty: boolean } = { path: null, file: null, dirty: false };
+  /** The edited scene as the tabs see it: the file it was opened from, plus every edit op since. */
+  private scene: { epoch: number; path: string | null; file: SceneFile; ops: EditOp[]; savedAt: number | null } | null = null;
+  private epochs = 0;
+  /** Scene calls run one at a time, so ops reach the tabs in the order the scene applied them. */
+  private sceneQueue: Promise<unknown> = Promise.resolve();
   private compiled = new Map<string, string>();
   private ready: Promise<void>;
   private portWarnings: string[] = [];
-  /** Host calls since the scene was opened, replayed when the active host changes (keeps undo + running game). */
-  private journal: { method: string; params: Record<string, unknown> }[] = [];
+  /** Game calls since the last play, replayed when the game moves to another engine. */
+  private gameJournal: { method: HostMethod; params: Record<string, unknown> }[] = [];
   private notices: string[] = [];
-  /** The editor UI changed the scene itself, so replaying the journal wouldn't reproduce it. */
-  private journalStale = false;
-  /** A host handoff in progress. */
+  /** A game handoff or engine restart in progress. */
   private switching: Promise<unknown> | null = null;
+  /** Reloading a restarted headless engine. */
+  private restoring = false;
   private filesTimer: NodeJS.Timeout | null = null;
   private typeCheckTimer: NodeJS.Timeout | null = null;
   private typeChecker: ScriptTypeChecker | null = null;
@@ -77,11 +97,15 @@ export class Bridge {
   constructor(private readonly options: BridgeOptions) {
     this.project = new Project(options.projectDir);
     this.project.onWrite = (p) => this.notifyFilesChanged(p);
+    this.headless = new HeadlessHost(options.engineTimeoutMs === undefined ? {} : { timeoutMs: options.engineTimeoutMs });
+    this.headless.onRestart = (method) => this.onHeadlessRestart(method);
+    this.headless.onOps = (ops, origin) => this.onSceneOps(ops, origin as BrowserHost | null);
     this.ready = this.init();
   }
 
+  /** The engine that runs the game, takes screenshots and answers status: the newest tab, else headless. */
   get host(): Host {
-    return this.browser && !this.browser.closed ? this.browser : this.headless;
+    return this.tabs.at(-1) ?? this.headless;
   }
 
   get url(): string | null {
@@ -93,10 +117,8 @@ export class Bridge {
     if (this.project.config.mainScene && this.project.exists(this.project.config.mainScene)) {
       try {
         const path = this.project.config.mainScene;
-        const params = { path, file: JSON.parse(this.project.read(path)) };
-        await this.host.call("open_scene", params);
-        this.record("open_scene", params);
-        await this.refreshSnapshot();
+        await this.sceneCall("open_scene", { path, file: JSON.parse(this.project.read(path)) });
+        await this.resetScene();
       } catch (e) {
         this.log(`Couldn't open main scene: ${(e as Error).message}`);
       }
@@ -110,11 +132,49 @@ export class Bridge {
     }
     // Type-check existing scripts in the background so get_status can list problems.
     this.typeCheckTimer = setTimeout(() => {
+      this.typeCheckTimer = null;
       for (const s of this.project.scripts()) {
         const r = this.typeCheckReport(s);
         if (this.typeErrors.has(s)) this.log(`${s}:${r}`);
       }
-    }, 0).unref?.();
+    }, 0);
+    this.typeCheckTimer.unref?.();
+  }
+
+  /** The headless worker hung and was replaced: load the project, the scene and its history into the new one. */
+  private onHeadlessRestart(method: string): void {
+    this.log(`The headless engine hung during "${method}" and was restarted.`);
+    if (this.restoring) {
+      // It hung again while reloading (e.g. a script loops at load time): leave it empty.
+      this.notices.push("The headless engine hung again while reloading the project, so it was left empty. Fix the looping script, then open_scene.");
+      return;
+    }
+    this.restoring = true;
+    const run = (async () => {
+      await this.syncHost(this.headless);
+      const sc = this.scene;
+      if (sc) {
+        await this.headless.call("open_scene", { path: sc.path ?? "res://(unsaved).scene.json", file: sc.file });
+        if (sc.savedAt === 0 && sc.path) await this.headless.call("mark_saved", { path: sc.path, file: sc.file });
+        for (let i = 0; i < sc.ops.length; i++) {
+          await this.headless.call("apply_ops", { ops: [sc.ops[i]] });
+          if (sc.savedAt === i + 1 && sc.path) {
+            const file = (await this.headless.call("serialize_scene")).data as SceneFile;
+            await this.headless.call("mark_saved", { path: sc.path, file });
+          }
+        }
+      }
+      const game = this.host === this.headless ? await this.replayGame(this.headless, false) : "";
+      this.notices.push(`The headless engine was restarted after "${method}" hung (scene and undo history restored${game ? `; ${game}` : ""}).`);
+    })()
+      .catch((e: unknown) => this.log(`Reloading the restarted headless engine failed: ${(e as Error).message}`))
+      .finally(() => {
+        this.restoring = false;
+      });
+    this.switching = run;
+    void run.finally(() => {
+      if (this.switching === run) this.switching = null;
+    });
   }
 
   whenReady(): Promise<void> {
@@ -149,42 +209,116 @@ export class Bridge {
     return [...errors].map(([s, m]) => `${s}: ${m}`);
   }
 
-  private async refreshSnapshot(): Promise<void> {
+  // ------------------------------------------------------------------ the edited scene
+
+  /** Runs a call on the scene's owner (the headless engine), one at a time. */
+  private sceneCall(method: HostMethod, params: Record<string, unknown> = {}, origin: BrowserHost | null = null): Promise<RpcResult> {
+    const run = this.sceneQueue.then(() => this.headless.call(method, params, origin));
+    this.sceneQueue = run.catch(() => {});
+    return run;
+  }
+
+  /** The scene owner made edits: record them and send them to every tab, in order. */
+  private onSceneOps(ops: EditOp[], origin: BrowserHost | null): void {
+    const sc = this.scene;
+    // Opening a scene clears the history; the tabs get a full sync for that (resetScene).
+    const edits = ops.filter((op) => op.type !== "clear");
+    if (!sc || this.restoring || !edits.length) return;
+    const from = sc.ops.length;
+    sc.ops.push(...edits);
+    for (const tab of this.tabs) tab.notify({ type: "scene_ops", epoch: sc.epoch, from, ops: edits, own: tab === origin } satisfies SceneOpsMessage);
+  }
+
+  /** After the owner opened or reloaded a scene: start a new epoch and send every tab the whole state. */
+  private async resetScene(): Promise<void> {
+    const st = (await this.sceneCall("status")).data as { scenePath: string | null; dirty: boolean };
+    let file: SceneFile | null = null;
     try {
-      const st = await this.host.call("status");
-      const data = st.data as { scenePath: string | null; dirty: boolean };
-      const ser = await this.host.call("serialize_scene");
-      this.snapshot = { path: data.scenePath, file: ser.data as SceneFile, dirty: data.dirty };
+      file = (await this.sceneCall("serialize_scene")).data as SceneFile;
     } catch {
       // No scene open.
     }
+    this.scene = file ? { epoch: ++this.epochs, path: st.scenePath, file, ops: [], savedAt: st.dirty ? null : 0 } : null;
+    for (const tab of this.tabs) this.syncTab(tab);
   }
 
-  private async attachBrowser(host: BrowserHost): Promise<void> {
-    const prev = this.browser;
-    await this.refreshSnapshot();
-    const problems = await this.syncHost(host);
-    const moved = await this.moveSessionTo(host, true);
-    this.browser = host;
-    host.onEdited = (snap) => this.onTabEdited(snap);
-    this.notices.push(`The ${host.label} connected and is now the active engine (${moved}).`);
-    host.onClose = () => {
-      if (this.browser !== host) return;
-      this.browser = null;
-      this.log(`The ${host.label} disconnected; using the headless engine.`);
-      // Tool calls wait for the handoff so they don't see a half-moved scene.
-      this.switching = this.moveSessionTo(this.headless, false).then(
-        (m) => this.notices.push(`The ${host.label} disconnected; the headless engine took over (${m}). screenshot needs a browser tab.`),
+  private syncTab(tab: BrowserHost): void {
+    const sc = this.scene;
+    tab.notify({
+      type: "scene_sync",
+      epoch: sc?.epoch ?? ++this.epochs,
+      path: sc?.path ?? null,
+      file: sc?.file ?? null,
+      ops: sc?.ops ?? [],
+      savedAt: sc?.savedAt ?? null,
+    } satisfies SceneSyncMessage);
+  }
+
+  /** A tab's UI edited the scene (already applied there): apply it to the owner, which sends it on. */
+  private async onTabScene(tab: BrowserHost, msg: TabSceneMessage): Promise<void> {
+    if (msg.type === "scene_resync" || !this.scene || msg.epoch !== this.scene.epoch) {
+      // After the scene calls already queued, so the sync includes their ops.
+      await this.sceneQueue;
+      this.syncTab(tab);
+      return;
+    }
+    try {
+      await this.sceneCall("apply_ops", { ops: msg.ops }, tab);
+    } catch (e) {
+      // The tab edited a state the scene has already moved past (e.g. a node the agent deleted).
+      this.log(`An edit from the ${tab.label} didn't apply (${(e as Error).message}); resyncing it.`);
+      this.syncTab(tab);
+    }
+  }
+
+  // ------------------------------------------------------------------ tabs and the game
+
+  private async attachBrowser(tab: BrowserHost): Promise<void> {
+    const prev = this.host;
+    const problems = await this.syncHost(tab);
+    tab.onScene = (msg) => void this.onTabScene(tab, msg);
+    this.syncTab(tab);
+    this.tabs.push(tab);
+    const moved = await this.moveGame(prev, tab);
+    this.notices.push(`The ${tab.label} connected; it mirrors the scene and now runs the game${moved ? ` (${moved})` : ""}.`);
+    tab.onClose = () => {
+      const wasGameHost = this.host === tab;
+      this.tabs = this.tabs.filter((t) => t !== tab);
+      this.log(`The ${tab.label} disconnected.`);
+      if (!wasGameHost) return;
+      const next = this.host;
+      // Tool calls wait for the handoff so they don't see a half-moved game.
+      const run = this.moveGame(null, next).then(
+        (m) => this.notices.push(`The ${tab.label} disconnected; the game now runs in the ${next.label}${m ? ` (${m})` : ""}.${next === this.headless ? " screenshot needs a browser tab." : ""}`),
         () => {},
       );
-      void this.switching.finally(() => (this.switching = null));
+      this.switching = run;
+      void run.finally(() => {
+        if (this.switching === run) this.switching = null;
+      });
     };
-    if (prev && prev !== host) {
-      prev.notify({ type: "superseded" });
-      prev.onClose = null;
-      prev.close();
+    this.log(`Connected: ${tab.label}.${problems.length ? ` Problems: ${problems.join("; ")}` : ""}`);
+  }
+
+  /** Moves a running game to another engine by replaying its calls since play (stepping is deterministic). */
+  private async moveGame(from: Host | null, to: Host): Promise<string> {
+    if (from === to) return "";
+    if (from) await from.call("stop").catch(() => {});
+    return this.replayGame(to, to.kind === "browser");
+  }
+
+  private async replayGame(to: Host, live: boolean): Promise<string> {
+    const j = this.gameJournal;
+    const last = j.findLast((c) => c.method === "play" || c.method === "stop");
+    if (last?.method !== "play") return "";
+    const realtime = j.some((c) => c.method === "play" && c.params.manual === false);
+    try {
+      for (const c of j) await to.call(c.method, !live && c.method === "play" ? { ...c.params, manual: true } : c.params);
+      return realtime && !live ? "the real-time game was restarted, paused for stepping" : "the running game carried over";
+    } catch (e) {
+      this.gameJournal = [];
+      return `the running game couldn't be moved (${(e as Error).message}) and was stopped`;
     }
-    this.log(`Connected: ${host.label}.${problems.length ? ` Problems: ${problems.join("; ")}` : ""}`);
   }
 
   // ------------------------------------------------------------------ HTTP + WebSocket
@@ -290,14 +424,14 @@ export class Bridge {
         this.compiled.delete(resPath);
         this.typeErrors.delete(resPath);
         this.typeChecker?.touch(resPath);
-        const r = await this.host.call("unload_script", { path: resPath });
+        const r = await this.call("unload_script", { path: resPath });
         this.notices.push(`${resPath} was deleted on disk. ${r.text}`);
         this.log(r.text);
       } else if (resPath.endsWith(".scene.json")) {
-        const r = await this.host.call("remove_scene_file", { path: resPath });
+        const r = await this.call("remove_scene_file", { path: resPath });
         if ((r.data as { wasOpen?: boolean }).wasOpen) {
           this.notices.push(r.text);
-          await this.refreshSnapshot();
+          if (this.scene) this.scene.savedAt = null;
         }
         this.log(r.text);
       }
@@ -310,19 +444,17 @@ export class Bridge {
     try {
       if (resPath === `res://${PROJECT_FILE}`) {
         this.project.config = this.project.readConfig();
-        await this.host.call("set_project", { config: this.project.config });
+        await this.call("set_project", { config: this.project.config });
         this.log(`Reloaded ${PROJECT_FILE}.`);
       } else if (resPath.endsWith(".ts") && !resPath.endsWith(".d.ts")) {
         await this.reloadScript(resPath, this.project.read(resPath));
         this.log(`Reloaded ${resPath}.${this.typeCheckReport(resPath)}`);
       } else if (resPath.endsWith(".scene.json")) {
         const file = parseSceneFile(this.project.read(resPath), resPath);
-        await this.host.call("set_scene_file", { path: resPath, file });
-        const st = (await this.host.call("status")).data as { scenePath: string | null; dirty: boolean };
+        await this.call("set_scene_file", { path: resPath, file });
+        const st = (await this.call("status")).data as { scenePath: string | null; dirty: boolean };
         if (st.scenePath === resPath && !st.dirty) {
-          await this.host.call("open_scene", { path: resPath, file });
-          this.record("open_scene", { path: resPath, file });
-          await this.refreshSnapshot();
+          await this.call("open_scene", { path: resPath, file });
           this.log(`Reopened ${resPath} after it changed on disk.`);
         }
       }
@@ -336,27 +468,46 @@ export class Bridge {
     try {
       code = (await compileScript(resPath, source)).code;
     } catch (e) {
-      await this.host.call("script_error", { path: resPath, message: (e as Error).message }).catch(() => {});
+      await this.call("script_error", { path: resPath, message: (e as Error).message }).catch(() => {});
       throw e;
     }
     this.compiled.set(resPath, code);
-    return this.host.call("load_script", { path: resPath, code });
+    return this.call("load_script", { path: resPath, code });
   }
 
   // ------------------------------------------------------------------ operations used by tools
 
-  /** Forwards an engine call to the active host and keeps the scene snapshot fresh after edits. */
-  async call(method: string, params: Record<string, unknown> = {}, mutates = false): Promise<RpcResult> {
+  /**
+   * Runs an engine call where it belongs, by what it does (HOST_METHODS): scene reads and edits on
+   * the scene's owner (edits reach the tabs as ops), game calls and game reads on the engine that
+   * runs the game, and setup (project, scene files, scripts) on every engine.
+   */
+  async call(method: HostMethod, params: Record<string, unknown> = {}): Promise<RpcResult> {
     await this.ready;
     if (this.switching) await this.switching;
-    const r = await this.callActive(method, params);
-    this.record(method, params);
-    if (mutates) await this.refreshSnapshot();
+    const effect = methodEffect(method, params);
+    if (effect === "setup") {
+      const r = await this.sceneCall(method, params);
+      for (const tab of this.tabs) await tab.call(method, params).catch((e: unknown) => this.log(`${tab.label}: ${method} failed: ${(e as Error).message}`));
+      return r;
+    }
+    if (effect === "game" || GAME_READS.has(method) || params.source === "game") {
+      const r = await this.callGame(method, params);
+      if (method === "play") this.gameJournal = [{ method, params }];
+      else if (method === "stop") this.gameJournal = [];
+      else if (effect === "game" && this.gameJournal.length) this.gameJournal.push({ method, params });
+      return r;
+    }
+    const r = await this.sceneCall(method, params);
+    if (effect === "open") {
+      this.gameJournal = [];
+      await this.resetScene();
+    }
     return r;
   }
 
-  /** Calls the active host; if a browser tab closes mid-call, retries once on the engine that takes over. */
-  private async callActive(method: string, params: Record<string, unknown> = {}): Promise<RpcResult> {
+  /** Calls the game's engine; if a tab closes mid-call, retries once on the engine that takes over. */
+  private async callGame(method: HostMethod, params: Record<string, unknown> = {}): Promise<RpcResult> {
     const host = this.host;
     try {
       return await host.call(method, params);
@@ -368,66 +519,36 @@ export class Bridge {
     }
   }
 
-  private record(method: string, params: Record<string, unknown>): void {
-    if (method === "open_scene" || method === "new_scene") {
-      this.journal = [{ method, params }];
-      this.journalStale = false;
-    }
-    else if (JOURNALED.has(method) && this.journal.length) this.journal.push({ method, params });
-  }
-
-  /** Messages for the agent about things that happened between tool calls (host switches). */
+  /** Messages for the agent about things that happened between tool calls (tabs, restarts). */
   takeNotices(): string[] {
     const n = this.notices;
     this.notices = [];
     return n;
   }
 
-  /**
-   * Rebuilds the session on another host by replaying everything since the scene was opened, so
-   * undo history and a stepped game carry over. Falls back to the scene snapshot if replay fails.
-   */
-  private async moveSessionTo(host: Host, toBrowser: boolean): Promise<string> {
-    await host.call("stop").catch(() => {});
-    const realtime = this.journal.some((j) => j.method === "play" && j.params.manual === false);
-    if (this.journal.length && !this.journalStale) {
-      try {
-        for (const j of this.journal) {
-          const params = !toBrowser && j.method === "play" ? { ...j.params, manual: true } : j.params;
-          await host.call(j.method, params);
-        }
-        const playing = this.journal.some((j) => j.method === "play") && this.journal.findLast((j) => j.method === "play" || j.method === "stop")?.method === "play";
-        return `scene, undo history${playing ? (realtime && !toBrowser ? " and the game (restarted: a real-time run can't be replayed)" : " and the running game") : ""} carried over`;
-      } catch (e) {
-        this.log(`Replay on the new host failed (${(e as Error).message}); falling back to the saved snapshot.`);
-      }
-    }
-    if (this.snapshot.file) {
-      await host.call("open_scene", { path: this.snapshot.path ?? "res://(unsaved).scene.json", file: this.snapshot.file, dirty: this.snapshot.dirty });
-      if (!this.snapshot.dirty && this.snapshot.path) await host.call("mark_saved", { path: this.snapshot.path, file: this.snapshot.file });
-      this.journal = [];
-      this.journalStale = false;
-      return "scene carried over, but undo history and any running game were reset";
-    }
-    return "no scene was open";
-  }
-
   async status(): Promise<string> {
     await this.ready;
     if (this.switching) await this.switching;
-    const st = await this.callActive("status");
-    const connected = this.browser && !this.browser.closed;
+    let text = (await this.sceneCall("status")).text;
+    const tab = this.tabs.at(-1);
+    if (tab) {
+      // The game and the editor's selection live in the tab.
+      const g = await this.callGame("status").catch(() => null);
+      const fromTab = g ? g.text.split("\n").filter((l) => l.startsWith("game:") || l.startsWith("editor selection:")) : [];
+      text = [...text.split("\n").filter((l) => !l.startsWith("host:") && !(g && l.startsWith("game:"))), ...fromTab].join("\n");
+    }
     const lines = [
       `Loom MCP bridge. Project folder: ${this.project.root}`,
       !this.url
         ? "Browser: disabled"
         : `Browser: ${this.hasEditor ? `editor at ${this.url} (game-only view at ${this.url}play/)` : `player at ${this.url}`}. ${
-            connected
-              ? `Connected (${this.browser!.label}): tools run in the browser${this.browser!.label.includes("editor") ? " and the human sees your edits live" : ""}.`
+            tab
+              ? `Connected: ${this.tabs.map((t) => t.label).join(", ")}. ${this.tabs.some((t) => t.label.includes("editor")) ? "The human sees your edits live." : ""}`.trim()
               : "Not connected: open it in Chrome/Edge to see the game and enable screenshots."
           }`,
-      `Active engine: ${this.host.label}`,
-      st.text,
+      `Edited scene: held by the bridge${this.tabs.length ? ` and mirrored live in ${this.tabs.length} tab(s)` : ""}; undo history is kept across tab reloads.`,
+      `Active engine: ${this.host.label} (runs the game)`,
+      text,
     ];
     if (this.typeErrors.size) {
       const all = [...this.typeErrors.values()].flat();
@@ -449,11 +570,11 @@ export class Bridge {
     }
     this.project.write(resPath, source);
     if (compileError) {
-      await this.host.call("script_error", { path: resPath, message: compileError }).catch(() => {});
+      await this.call("script_error", { path: resPath, message: compileError }).catch(() => {});
       throw new ProjectError(`Saved ${resPath}, but it doesn't compile:\n${compileError}`);
     }
     this.compiled.set(resPath, code);
-    const r = await this.call("load_script", { path: resPath, code }, true);
+    const r = await this.call("load_script", { path: resPath, code });
     return `Saved ${resPath}. ${r.text}${this.typeCheckReport(resPath)}`;
   }
 
@@ -538,7 +659,7 @@ export class Bridge {
       }
     }
     const file = parseSceneFile(this.project.read(resPath), resPath);
-    const r = await this.call("open_scene", { path: resPath, file }, true);
+    const r = await this.call("open_scene", { path: resPath, file });
     return r.text;
   }
 
@@ -570,7 +691,11 @@ export class Bridge {
     if (!target.endsWith(".scene.json")) throw new ProjectError(`Scene files must end in .scene.json (got ${target}).`);
     const file = (await this.call("serialize_scene")).data as SceneFile;
     this.project.write(target, stableStringify(file));
-    await this.call("mark_saved", { path: target, file }, true);
+    await this.call("mark_saved", { path: target, file });
+    if (this.scene) {
+      this.scene.path = target;
+      this.scene.savedAt = this.scene.ops.length;
+    }
     await this.call("set_scene_file", { path: target, file });
     return `Saved ${target} (${file.nodes.length} node entries, where an instance counts as one; ${file.connections.length} connections).`;
   }
@@ -622,14 +747,6 @@ export class Bridge {
     }
   }
 
-  private onTabEdited(snapshot: unknown): void {
-    this.journalStale = true;
-    const snap = snapshot as { path?: unknown; file?: unknown; dirty?: unknown } | null;
-    if (snap && typeof snap === "object" && snap.file && typeof snap.file === "object") {
-      this.snapshot = { path: typeof snap.path === "string" ? snap.path : null, file: snap.file as SceneFile, dirty: snap.dirty === true };
-    }
-  }
-
   private changedPaths = new Set<string>();
   private notifyFilesChanged(resPath: string): void {
     this.changedPaths.add(resPath);
@@ -638,7 +755,7 @@ export class Bridge {
       this.filesTimer = null;
       const paths = [...this.changedPaths];
       this.changedPaths.clear();
-      this.browser?.notify({ type: "files_changed", paths });
+      for (const tab of this.tabs) tab.notify({ type: "files_changed", paths });
     }, 150);
   }
 
@@ -646,12 +763,20 @@ export class Bridge {
     if (this.filesTimer) clearTimeout(this.filesTimer);
     if (this.typeCheckTimer) clearTimeout(this.typeCheckTimer);
     this.project.close();
-    this.browser?.close();
+    // Closing: no game handoff to the headless engine, which is shutting down too.
+    for (const tab of this.tabs) {
+      tab.onClose = null;
+      tab.close();
+    }
+    this.tabs = [];
     this.headless.close();
     this.wss?.close();
     await new Promise<void>((r) => (this.server ? this.server.close(() => r()) : r()));
   }
 }
+
+/** Reads that are about the running game, so they go to the engine that runs it. */
+const GAME_READS = new Set<HostMethod>(["get_logs", "screenshot"]);
 
 function defaultAppDir(app: "player" | "editor"): string {
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -668,11 +793,6 @@ function browserLabel(ua: string, client: "editor" | "player"): string {
   return m ? `browser ${client} (${names[m[1]!]} ${m[2]})` : `browser ${client}`;
 }
 
-const JOURNALED = new Set([
-  "add_node", "set_prop", "delete_node", "rename_node", "reparent_node", "instance_scene", "attach_script",
-  "connect_signal", "disconnect_signal", "add_to_group", "remove_from_group", "undo", "redo", "mark_saved",
-  "play", "stop", "step", "send_input", "set_debug",
-]);
 
 /** Explains who holds a busy port, so a stale bridge isn't mistaken for this one. */
 async function describeBusyPort(port: number): Promise<string> {

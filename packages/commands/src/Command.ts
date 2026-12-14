@@ -1,3 +1,5 @@
+import type { ConnectionData, SceneFile } from "@loom/runtime";
+import { LoomError } from "@loom/runtime";
 import type { EditorSession } from "./EditorSession";
 
 /** One undoable edit. Commands address nodes by id so they survive hot reload and re-instantiation. */
@@ -7,11 +9,39 @@ export interface Command {
   undo(session: EditorSession): void;
   /** Merge `next` into this command (e.g. consecutive drags of the same prop). Return true if merged. */
   merge?(next: Command): boolean;
+  /** Plain JSON that rebuilds this command in another session (`commandFromData`). Taken after `do`. */
+  toData(): CommandData;
 }
+
+/** A command as JSON. Node ids are the same in every session that loaded the same scene. */
+export type CommandData =
+  | { kind: "addNode"; parentId: string; snapshot: SceneFile; index?: number; label: string }
+  | { kind: "deleteNode"; nodeId: string; name: string }
+  | { kind: "setProp"; nodeId: string; prop: string; old: unknown; value: unknown }
+  | { kind: "renameNode"; nodeId: string; oldName: string; newName: string }
+  | { kind: "reparentNode"; nodeId: string; newParentId: string; index?: number; keepGlobalTransform: boolean }
+  | { kind: "setScript"; nodeId: string; old: string | null; script: string | null }
+  | { kind: "connectSignal"; conn: ConnectionData; connect: boolean }
+  | { kind: "group"; nodeId: string; group: string; add: boolean }
+  | { kind: "batch"; label: string; commands: CommandData[] };
+
+/**
+ * One change to a CommandStack, as JSON. Applying a session's ops, in order, to another session
+ * that opened the same scene gives it the same scene and the same undo history (`applyOp`).
+ */
+export type EditOp = { type: "execute"; command: CommandData; merged: boolean } | { type: "undo" } | { type: "redo" } | { type: "clear" };
 
 export interface CommandStackEvent {
   type: "execute" | "undo" | "redo" | "clear";
   command?: Command;
+  /** For "execute": the command was folded into the previous undo step. */
+  merged?: boolean;
+}
+
+/** The op for a stack event (see CommandStack.onChange). */
+export function opFromEvent(e: CommandStackEvent): EditOp {
+  if (e.type === "execute") return { type: "execute", command: e.command!.toData(), merged: e.merged === true };
+  return { type: e.type };
 }
 
 /** Undo/redo history. Every edit (editor UI, MCP, tests) goes through `execute`. */
@@ -40,21 +70,43 @@ export class CommandStack {
   constructor(private readonly session: EditorSession) {}
 
   execute(cmd: Command): void {
-    cmd.do(this.session);
     const now = Date.now();
-    const last = this.done[this.done.length - 1];
     const mayMerge = this.group === "open" || (this.group === "none" && now - this.lastExecTime < this.mergeWindowMs);
     if (this.group === "start") this.group = "open";
-    if (last && mayMerge && last.merge?.(cmd)) {
-      this.serials.set(last, ++this.serial);
+    this.run(cmd, mayMerge ? "try" : "no");
+    this.lastExecTime = now;
+  }
+
+  private run(cmd: Command, merge: "try" | "no" | "must"): void {
+    cmd.do(this.session);
+    const last = this.done[this.done.length - 1];
+    const merged = merge !== "no" && !!last && last.merge?.(cmd) === true;
+    if (merge === "must" && !merged) {
+      cmd.undo(this.session);
+      throw new LoomError(`Couldn't merge "${cmd.label}" into "${last?.label ?? "(nothing)"}": this session's undo history is out of sync with the one that sent the edit. Reload the scene.`);
+    }
+    if (merged) {
+      this.serials.set(last!, ++this.serial);
     } else {
       this.done.push(cmd);
       this.serials.set(cmd, ++this.serial);
     }
-    this.lastExecTime = now;
     this.undone = [];
     this.version++;
-    this.emit({ type: "execute", command: cmd });
+    this.emit({ type: "execute", command: cmd, merged });
+  }
+
+  /**
+   * Applies an op that another session's stack emitted, so this stack mirrors it: the same
+   * command, folded into the previous step exactly when the sender folded it.
+   */
+  applyOp(op: EditOp, fromData: (d: CommandData) => Command): void {
+    if (op.type === "execute") this.run(fromData(op.command), op.merged ? "must" : "no");
+    else if (op.type === "clear") this.clear();
+    else if (!(op.type === "undo" ? this.undo() : this.redo())) {
+      throw new LoomError(`Nothing to ${op.type}: this session's undo history is out of sync with the one that sent the edit. Reload the scene.`);
+    }
+    this.lastExecTime = 0;
   }
 
   undo(): Command | null {
