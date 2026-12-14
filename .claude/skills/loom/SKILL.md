@@ -1,0 +1,89 @@
+---
+name: loom
+description: Build, test and debug 2D games with the Loom engine through its `loom` MCP server (tools like get_status, add_node, write_script, play, step). Use whenever the user asks to make or change a Loom game, scene, node or script, or when the loom MCP tools are available.
+---
+
+# Building games with Loom
+
+Loom is a 2D game engine in the browser. Games are Godot-style node trees saved as `.scene.json` files, with behavior in TypeScript scripts. You drive it through the `loom` MCP tools; a human may watch and edit in the Loom editor at the same time.
+
+Full docs: https://github.com/rbessin/loom/tree/main/docs (one-file version for agents: `docs/llms-full.txt`). When unsure of a name, call `list_node_types` (with `type` for one type's props, signals and methods) instead of guessing.
+
+## Workflow
+
+1. `get_status` first: project, open scene, loaded scripts and script errors, whether the editor is open and what the human selected.
+2. Write scripts with `write_script` (whole file) or `edit_file` (find/replace). Read the result: it must say "Type check: OK". Fix errors before going on.
+3. Build the scene: `new_scene` (or `open_scene`), `add_node` with `children` to create a body + shape + look in one call, `instance_scene` for reusable scenes, `set_prop`, `attach_script`, `connect_signal`, `add_to_group`. Then `save_scene`.
+4. Test every mechanic by running it, not by reading code: `play`, `send_input`, `step` with `watch`, `get_logs`, `get_tree {"source": "game"}`, `stop`. Fix and repeat.
+5. `screenshot` (needs the editor or player tab open) to check the look; `collisions: true` shows shapes.
+6. `save_scene` when done. Mention to the human how to play it (F5 in the editor, or `export_web`).
+
+## Testing with step and watch
+
+The game only advances on `step`, 60 frames per second of game time, so runs are deterministic.
+
+```text
+play {}
+step {"frames": 30, "watch": ["Player.isOnFloor"]}
+send_input {"action": "move_right"}              (held until {"pressed": false})
+step {"frames": 45, "watch": ["Player", "Player.velocity", "Hud/Score.text"]}
+stop {}
+```
+
+- `watch` takes node paths or `Path.member` (a prop, a script field, or an `is*`/`get*`/`has*` method with no arguments).
+- Set up situations in the running game with `set_prop` plus `"source": "game"` (e.g. the player's `globalPosition` above an enemy). It doesn't touch the saved scene.
+- Write down the expected result before stepping, then check it. Test the failure case too (walking into the enemy, missing the platform).
+
+## Script shape
+
+```ts
+// res://scripts/Player.ts (class name = file name; extends the node's exact type)
+import { Area2D, CharacterBody2D, Input, Node2D, prop, signal } from "@loom/runtime";
+
+export class Player extends CharacterBody2D {
+  @prop speed = 240;                 // prop: saved, per-instance overridable, set_prop-able
+  @prop({ min: 0 }) jumpVelocity = 620;
+  @prop gravity = 1500;
+  coins = 0;                         // plain field: runtime state
+  died = signal<[cause: string]>();  // typed signal
+
+  ready() {
+    this.$<Area2D>("Hurtbox").bodyEntered.connect(this.onHurt);
+  }
+
+  physicsProcess(delta: number) {
+    if (!this.isOnFloor()) this.velocity.y += this.gravity * delta;
+    if (Input.isActionJustPressed("jump") && this.isOnFloor()) this.velocity.y = -this.jumpVelocity;
+    this.velocity.x = Input.getAxis("move_left", "move_right") * this.speed;
+    this.moveAndSlide();
+  }
+
+  onHurt = (body: Node2D) => {
+    if (body.isInGroup("enemies")) this.died.emit("enemy");
+  };
+}
+```
+
+Names are Godot 4's in camelCase. Everything comes from `"@loom/runtime"`. Lifecycle: `enterTree` (parents first), `ready` (children first), `physicsProcess(delta)` (60 Hz, put movement and logic here), `process(delta)` (per frame), `exitTree`. `print(...)` writes to `get_logs`.
+
+## Rules that prevent most bugs
+
+- Every physics body and `Area2D` needs a `CollisionShape2D` child (`shape`: `"rectangle"` with `size`, `"circle"` with `radius`, `"capsule"` with `radius` + `height`).
+- `CharacterBody2D` has no gravity of its own. `velocity` is pixels/second; don't multiply it by `delta` before `moveAndSlide()`.
+- Stomps: `moveAndSlide` zeroes `velocity.y` on landing before `Area2D` signals fire. Check `getSlideCollision(i)` right after `moveAndSlide()`: collider in `"enemies"` and `getNormal().y < -0.7` means a stomp.
+- Moving platforms are `AnimatableBody2D` with `position` set in `physicsProcess`; characters ride them. Conveyors: `StaticBody2D.constantLinearVelocity`.
+- HUD and menus go under a `CanvasLayer` (screen space, 0,0 = top-left, ignores the camera). `uniqueName: true` + `$("%Score")` finds a node anywhere in the scene.
+- Signal handlers connected in code are arrow-function fields, so `this` is bound.
+- Reuse with scenes: build a coin or enemy as its own scene, `instance_scene` it, override props per instance. Scripts can't load scene files at runtime yet: spawn by creating nodes in code (`new RigidBody2D()`, `addChild`).
+- Placeholder art: `ColorRect` (centered, `cornerRadius` for circles). Y points down; angles are radians; default display 1152×648.
+- Randomness: `randf()`, `randfRange()`, `randiRange()` (seeded). Avoid `Math.random()` so tests reproduce.
+- Scene edits don't change a running game: `stop` and `play` again. Script changes do hot-reload into it.
+- Paths in tools: `"Player"` (relative to the scene root), `"/Level/Player"`, `"."` (root). Error messages list what exists and what to do; read them.
+
+## Not available yet
+
+Saving/loading game state, audio, tweens, `AnimatedSprite2D`, tilemaps, `Control` layout, runtime scene loading. Say so and propose a workaround rather than inventing an API.
+
+## Recipes
+
+Tested, complete examples (scripts + tool calls) in `docs/recipes/`: character movement (coyote time, jump buffer, top-down), stomping enemies, moving platforms and conveyors, HUD with CanvasLayer, scene instancing and spawning, web export.
