@@ -16,7 +16,7 @@ Key facts:
 - Bouncy walls: StaticBody2D and RigidBody2D have bounce (0..1, larger of the two wins) and friction (smaller wins).
 - Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
-- Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Turn a sprite sheet into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3".
+- Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Find free art with search_assets (look at the numbered thumbnails, keep one style), copy it in with import_asset (it packs animation frames into a .frames.json). Turn other sprite sheets into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3".
 - Sound: AudioStreamPlayer (stream "res://assets/jump.ogg", play(), volumeDb, loop, finished). Headless runs are silent; step lists "Sounds played:" so you can check a sound fires.
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
 - Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").
@@ -120,6 +120,33 @@ export function createMcpServer(bridge: Bridge): McpServer {
     "Writes any project file. .ts files are compiled and loaded like write_script; .scene.json files are validated; loom.project.json is applied (e.g. to add input actions).",
     { path: z.string(), content: z.string() },
     (a) => bridge.writeFile(a.path as string, a.content as string),
+  );
+  tool(
+    "search_assets",
+    "Finds free (CC0) game art in the built-in Kenney library: platformer, top-down, space, puzzle, characters, effects, UI and icons, in pixel or vector style. No arguments: the packs. With query and/or pack: matching files, best first, plus an image with numbered thumbnails so you can pick by look. Animation sequences (walk_a, walk_b) come back as one result with all frames. Grid-tile packs (tile_0042) have no meaningful names: search by pack and look at the image.",
+    {
+      query: z.string().optional().describe('Words, e.g. "player walk", "coin", "grass platform", "spaceship", "explosion", "button"'),
+      pack: z.string().optional().describe('Limit to one pack, e.g. "pixel-platformer"'),
+      style: z.enum(["pixel", "vector", "sketch"]).optional().describe("Keep a game's art consistent: pick one style"),
+      limit: z.number().int().min(1).max(200).optional().describe("Default 24 (the image shows them all)"),
+      preview: z.boolean().optional().describe("Image of the results (default true)"),
+    },
+    (a) => bridge.searchAssets(strip(a) as Parameters<Bridge["searchAssets"]>[0]),
+    true,
+  );
+  tool(
+    "import_asset",
+    "Copies library assets (ids from search_assets) into the project under res://assets/<pack>/ and credits the pack in CREDITS.md. Give name + animations to pack animation frames into one sheet with a SpriteFrames file, ready for AnimatedSprite2D.",
+    {
+      ids: z.array(z.string()).optional().describe('Files to copy, e.g. ["new-platformer-pack:Sprites/Tiles/terrain_grass_block.png"]'),
+      name: z.string().optional().describe('Sheet name for animations, e.g. "player" -> res://assets/<pack>/player.png + player.frames.json'),
+      animations: z
+        .record(z.union([z.array(z.string()), z.object({ frames: z.array(z.string()), fps: z.number().positive().optional(), loop: z.boolean().optional() })]))
+        .optional()
+        .describe('e.g. {"walk": {"frames": ["pack:a_walk_a.png", "pack:a_walk_b.png"], "fps": 8}, "idle": ["pack:a_idle.png"]}'),
+      dir: z.string().optional().describe("Destination folder (default res://assets/<pack>)"),
+    },
+    (a) => bridge.importAsset(strip(a) as Parameters<Bridge["importAsset"]>[0]),
   );
   tool(
     "create_sprite_frames",

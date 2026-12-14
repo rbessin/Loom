@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Bridge } from "../bridge";
 import { DOCS_DIR } from "../reference";
 import { createMcpServer } from "../tools";
+import { fakeAssetFetcher } from "./fakeAssets";
 
 /**
  * Runs the recipes in docs/recipes the way an agent would: every ```ts block that starts with
@@ -104,7 +105,7 @@ async function gameTree(): Promise<string> {
 // Each test gets a fresh project, like an agent starting a new game.
 beforeEach(async () => {
   dir = mkdtempSync(path.join(tmpdir(), "loom-recipes-"));
-  bridge = new Bridge({ projectDir: dir, serve: false, watch: false });
+  bridge = new Bridge({ projectDir: dir, serve: false, watch: false, assetFetcher: fakeAssetFetcher() });
   const server = createMcpServer(bridge);
   const [a, b] = InMemoryTransport.createLinkedPair();
   client = new Client({ name: "recipes", version: "0" });
@@ -121,7 +122,7 @@ afterEach(async () => {
 test("every recipe with runnable blocks has a test here", () => {
   const files = readdirSync(path.join(DOCS_DIR, "recipes")).filter((f) => f.endsWith(".md"));
   const runnable = files.filter((f) => parseRecipe(f).blocks.length > 0);
-  expect(runnable.sort()).toEqual(["character-movement.md", "hud.md", "moving-platforms.md", "scene-instancing.md", "stomp.md"]);
+  expect(runnable.sort()).toEqual(["character-movement.md", "hud.md", "library-art.md", "moving-platforms.md", "scene-instancing.md", "stomp.md"]);
 });
 
 test("scripts in the guides and the Claude skill compile and type-check", async () => {
@@ -208,6 +209,24 @@ describe("docs/recipes", () => {
     expect((await stepWatch(5, ["Hud/Score.text"]))["Hud/Score.text"]).toBe("Score: 1");
     await tool("set_prop", { path: "Player", prop: "globalPosition", value: [600, 300], source: "game" });
     expect((await stepWatch(5, ["Hud/Score.text"]))["Hud/Score.text"]).toBe("Score: 6");
+  });
+
+  test("library-art: imported animations drive the player's sprite", async () => {
+    await runRecipe("library-art.md", [0, 1, 2]);
+    const credits = readFileSync(path.join(dir, "CREDITS.md"), "utf8");
+    expect(credits).toContain("New Platformer Pack by Kenney");
+    const r = parseRecipe("library-art.md");
+    for (const calls of r.blocks.slice(3, 4)) for (const c of calls) await tool(c.tool, c.args);
+    await tool("play");
+    const landed = await stepWatch(30, ["Player.isOnFloor", "Player/Sprite.animation"]);
+    expect(landed).toEqual({ "Player.isOnFloor": true, "Player/Sprite.animation": "idle" });
+    await tool("send_input", { action: "move_left" });
+    const walking = await stepWatch(10, ["Player/Sprite.animation", "Player/Sprite.flipH", "Slime.frame"]);
+    expect(walking).toEqual({ "Player/Sprite.animation": "walk", "Player/Sprite.flipH": true, "Slime.frame": 0 });
+    await tool("send_input", { action: "move_left", pressed: false });
+    await tool("send_input", { action: "jump" });
+    expect((await stepWatch(5, ["Player/Sprite.animation"]))["Player/Sprite.animation"]).toBe("jump");
+    expect(((await stepWatch(10, ["Slime.frame"])) as Record<string, number>)["Slime.frame"]).toBe(1);
   });
 
   test("scene-instancing: instances keep overrides and the spawner drops crates", async () => {
