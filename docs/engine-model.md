@@ -217,6 +217,7 @@ my-game/
 ### Command layer (`@loom/commands`)
 
 - Every edit is a `Command` with `do()`, `undo()`, a label, and optional `merge()` (so dragging a gizmo is one undo step).
+- Commands are plain data underneath: `toData()` gives JSON (`CommandData`) and `commandFromData` rebuilds the command. A session reports every change to its undo history as an `EditOp` (`onEditOp`: executed and whether it merged into the previous step, undo, redo, clear), and `applyEditOp` replays one in another session that opened the same scene. That session ends up with the same scene, node ids and undo steps. Opening a scene is not an op; mirrors open the same scene file first. This is the base for keeping several views of one scene in sync.
 - Core commands: `AddNode`, `DeleteNode`, `RenameNode`, `ReparentNode`, `SetProp`, `AttachScript`, `DetachScript`, `ConnectSignal`, `DisconnectSignal`, `AddToGroup`, `RemoveFromGroup`, `InstanceScene`, `Batch`.
 - `CommandStack` emits change events. The editor UI, the browser player, the headless host and the MCP bridge all go through `EditorSession` (the edit API), which resolves paths, builds commands, validates input against the `NodeRegistry`, and returns agent-quality errors. It also owns play/stop/step, input injection, logs and script hot reload. `rpc.ts` exposes it as JSON-RPC methods so any host speaks the same protocol.
 

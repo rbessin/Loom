@@ -1,4 +1,4 @@
-export { CommandStack, type Command, type CommandStackEvent } from "./Command";
+export { CommandStack, opFromEvent, type Command, type CommandData, type CommandStackEvent, type EditOp } from "./Command";
 export * from "./commands";
 export { EditorSession, type EditorSessionOptions, type Source } from "./EditorSession";
 export { formatTree, summarizeNode, describeType, describePropDef } from "./format";
