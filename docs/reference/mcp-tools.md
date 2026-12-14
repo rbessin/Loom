@@ -4,7 +4,7 @@
 
 The `loom` MCP server (`loom-mcp`, started by `.mcp.json` or `node packages/mcp/dist/cli.js --project <dir>`) exposes these tools. Node arguments are paths (`/Level/Player`, or `Player` relative to the scene root). Errors say what exists instead and what to do next.
 
-[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
+[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [delete_file](#delete_file) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
 
 ## get_status
 
@@ -94,6 +94,14 @@ Writes any project file. .ts files are compiled and loaded like write_script; .s
 | `path` | string | yes |  |
 | `content` | string | yes |  |
 
+## delete_file
+
+Deletes a project file (a probe script, an unused scene or asset). Scripts are unloaded; nodes still using one are listed. Can't delete loom.project.json or the main scene.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | e.g. "res://scripts/Probe.ts" |
+
 ## new_scene
 
 Creates a scene file with a single root node and opens it. The project's main scene (what runs first) is set to it if there is none yet, or if main is true.
@@ -147,7 +155,7 @@ Adds a node. props are JSON values validated against the type (see list_node_typ
 
 ## set_prop
 
-Sets one prop (prop + value) or several at once (props). On nodes inside an instance this stores an override. With source "game" it changes the running game instead (no undo, not saved): props, script fields like coins, globalPosition or linearVelocity. Use that to set up test situations (e.g. put the player above an enemy) without editing the scene.
+Sets one prop (prop + value) or several at once (props). On nodes inside an instance this stores an override. With source "game" it changes the running game instead (no undo, not saved): props, script fields like coins (JSON arrays/objects for array/object fields, e.g. a deck), globalPosition or linearVelocity. Use that to set up test situations (e.g. put the player above an enemy) without editing the scene.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -334,7 +342,7 @@ Key facts:
 - Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
-- Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").
+- Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition, or a script field holding an array/object like a deck) instead of editing the scene. delete_file removes probe scripts afterwards. step's watch takes "Path.member" too ("Hud/Score.text").
 - The human may have the Loom editor open (get_status says so): your edits show up live there, and they can edit too. When they say "this" or "the selected node", get_status shows the editor selection. Their unsaved edits are part of the scene you see.
 - The game only advances when you call step (play defaults to manual stepping), so runs are deterministic.
 - Input actions come from loom.project.json: move_left, move_right, move_up, move_down, jump, ui_accept, ...

@@ -29,7 +29,7 @@ stop {}
 
 - `watch` takes node paths (a summary of the node) or `Path.member` for one value: a prop, a script field (`Player.coins`), or an `is*`/`get*`/`has*` method without arguments (`Player.isOnFloor`).
 - 60 frames is one second. Physics, timers and `process` all advance together.
-- Set up a test situation in the running game instead of editing the scene: `set_prop` with `"source": "game"` changes the live game only (no undo, not saved). `globalPosition`, `velocity`, `linearVelocity` and script fields work too.
+- Set up a test situation in the running game instead of editing the scene: `set_prop` with `"source": "game"` changes the live game only (no undo, not saved). `globalPosition`, `velocity`, `linearVelocity` and script fields work too, including arrays and plain objects (`{"prop": "deck", "value": [10, 1, 5]}` stages a short deck). Clean up probe scripts with `delete_file`.
 - `get_node {"path": "Player", "source": "game"}` returns every prop and live state as JSON.
 - A node freed with `queueFree` is gone from `get_tree {"source": "game"}`; asking for it says when it was freed.
 - `write_script` while the game runs updates the running nodes too (state kept).
