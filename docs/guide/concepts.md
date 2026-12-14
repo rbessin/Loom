@@ -81,7 +81,7 @@ Saving a script compiles and type-checks it, and nodes using it hot-reload with 
 | `input(event)`, `unhandledInput(event)` | Input events. Most games poll `Input` in `physicsProcess` instead. |
 | `exitTree()` | The node is being removed. |
 
-Useful calls on any node: `this.$<T>("Path")` (or `getNode`) finds a node and throws an error naming the closest match if it's missing; `getNodeOrNull` returns `null` instead. `queueFree()` deletes a node at the end of the frame. `getTree()` gives the `SceneTree` (groups, `rng`, `paused`, time). `print(...)` writes to the log that `get_logs` and the editor's Output panel show.
+Useful calls on any node: `this.$<T>("Path")` (or `getNode`) finds a node and throws an error naming the closest match if it's missing; `getNodeOrNull` returns `null` instead. `queueFree()` deletes a node at the end of the frame. `getTree()` gives the `SceneTree` (groups, `rng`, `paused`, time, `changeSceneToFile`, `reloadCurrentScene`). `load("res://scenes/X.scene.json").instantiate()` builds a copy of a scene to `addChild`. `print(...)` writes to the log that `get_logs` and the editor's Output panel show.
 
 ## Signals
 
@@ -108,7 +108,7 @@ Built-in signals: `Area2D.bodyEntered` / `bodyExited` / `areaEntered` / `areaExi
 
 ## Groups
 
-A **group** is a tag. `addToGroup("enemies")` in code or `add_to_group` / the Inspector in the editor (saved with the scene). Then `isInGroup("enemies")`, `getTree().getNodesInGroup("enemies")`, or `getTree().callGroup("enemies", "freeze")` to call a method on all of them. Groups replace a global event bus: there isn't one.
+A **group** is a tag. `addToGroup("enemies")` in code, or `groups` in `add_node` / `instance_scene`, `add_to_group`, or the Inspector in the editor (saved with the scene). Then `isInGroup("enemies")`, `getTree().getNodesInGroup("enemies")`, or `getTree().callGroup("enemies", "freeze")` to call a method on all of them. Groups replace a global event bus: there isn't one.
 
 ## Physics
 

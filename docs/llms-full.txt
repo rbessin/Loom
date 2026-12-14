@@ -29,7 +29,7 @@ Key facts for writing Loom code:
 - [Stomping enemies](recipes/stomp.md): stomp detection with slide collisions, hurtbox, respawn via a signal
 - [Moving platforms and conveyors](recipes/moving-platforms.md): AnimatableBody2D platforms, constantLinearVelocity conveyors
 - [HUD](recipes/hud.md): CanvasLayer, Label, unique names, coins and score
-- [Scene instancing and spawning](recipes/scene-instancing.md): reusable scenes, overrides, spawning nodes from code
+- [Scene instancing and spawning](recipes/scene-instancing.md): reusable scenes, overrides, spawning scenes from scripts, restarting and switching scenes
 - [Art from the asset library](recipes/library-art.md): search_assets / import_asset, animated player and enemy from CC0 packs
 - [Exporting for the web](recipes/export.md): export_web and publishing
 
@@ -203,7 +203,7 @@ Saving a script compiles and type-checks it, and nodes using it hot-reload with 
 | `input(event)`, `unhandledInput(event)` | Input events. Most games poll `Input` in `physicsProcess` instead. |
 | `exitTree()` | The node is being removed. |
 
-Useful calls on any node: `this.$<T>("Path")` (or `getNode`) finds a node and throws an error naming the closest match if it's missing; `getNodeOrNull` returns `null` instead. `queueFree()` deletes a node at the end of the frame. `getTree()` gives the `SceneTree` (groups, `rng`, `paused`, time). `print(...)` writes to the log that `get_logs` and the editor's Output panel show.
+Useful calls on any node: `this.$<T>("Path")` (or `getNode`) finds a node and throws an error naming the closest match if it's missing; `getNodeOrNull` returns `null` instead. `queueFree()` deletes a node at the end of the frame. `getTree()` gives the `SceneTree` (groups, `rng`, `paused`, time, `changeSceneToFile`, `reloadCurrentScene`). `load("res://scenes/X.scene.json").instantiate()` builds a copy of a scene to `addChild`. `print(...)` writes to the log that `get_logs` and the editor's Output panel show.
 
 ## Signals
 
@@ -230,7 +230,7 @@ Built-in signals: `Area2D.bodyEntered` / `bodyExited` / `areaEntered` / `areaExi
 
 ## Groups
 
-A **group** is a tag. `addToGroup("enemies")` in code or `add_to_group` / the Inspector in the editor (saved with the scene). Then `isInGroup("enemies")`, `getTree().getNodesInGroup("enemies")`, or `getTree().callGroup("enemies", "freeze")` to call a method on all of them. Groups replace a global event bus: there isn't one.
+A **group** is a tag. `addToGroup("enemies")` in code, or `groups` in `add_node` / `instance_scene`, `add_to_group`, or the Inspector in the editor (saved with the scene). Then `isInGroup("enemies")`, `getTree().getNodesInGroup("enemies")`, or `getTree().callGroup("enemies", "freeze")` to call a method on all of them. Groups replace a global event bus: there isn't one.
 
 ## Physics
 
@@ -285,7 +285,7 @@ How to build and test a Loom game through the `loom` MCP server. This is the lon
 1. **Orient.** `get_status`: project folder, open scene, whether a human has the editor open and what they selected, loaded scripts and their errors. `get_tree` for the scene, `list_files` for the project.
 2. **Look things up instead of guessing.** `list_node_types` lists every type; `list_node_types {"type": "CharacterBody2D"}` gives its props (type, default, limits), signals and methods. It also works for script classes.
 3. **Write scripts** with `write_script` (whole file) or `edit_file` (find/replace for small fixes). Each save compiles and type-checks; fix errors before moving on. A result without "Type check: OK" needs attention.
-4. **Build the scene** with `add_node` (use `children` to create a body + shape + look in one call), `instance_scene`, `set_prop`, `attach_script`, `connect_signal`, `add_to_group`. Then `save_scene`.
+4. **Build the scene** with `add_node` (use `children` to create a body + shape + look in one call, and `groups` to tag nodes as you create them), `instance_scene`, `set_prop`, `attach_script`, `connect_signal`, `add_to_group`. Then `save_scene`.
 5. **Test by running it.** `play`, then `send_input` and `step` with `watch`, and read the result. Repeat with `stop`, fix, `play`.
 6. **Look at it** with `screenshot` when a browser tab is open (`collisions: true` outlines shapes). Positions and sizes that look right in numbers can still look wrong.
 7. **Save** (`save_scene`). Scripts are saved by `write_script` itself.
@@ -336,7 +336,7 @@ stop {}
 - **Arrow-function fields for signal handlers** (`onHit = (body: Node2D) => {...}`) so `this` is bound when you `connect` them in code. Methods connected with `connect_signal` are called by name and can be regular methods.
 - **`ready()` runs children first.** A parent's `ready()` can use its children; a child's can't rely on its parent's `ready()` having run.
 - **HUD nodes go under a `CanvasLayer`**, positioned in screen pixels. Without it they move with the camera.
-- **Scripts can't load scene files at runtime yet.** Spawn by building nodes in code (see [spawning](../recipes/scene-instancing.md#spawning-at-runtime)).
+- **Spawn from scenes.** Build the bullet or enemy as its own scene, then `load("res://scenes/Bullet.scene.json").instantiate()` in a script and `addChild` it. `getTree().reloadCurrentScene()` restarts a level; `changeSceneToFile(path)` switches scenes (see [spawning](../recipes/scene-instancing.md#spawning-at-runtime)). Runtime loading uses the saved scene files, so `save_scene` the prefab first.
 - **Use `randf`/`randfRange`/`randiRange`** (seeded) rather than `Math.random()` so tests reproduce.
 - **Edits to the scene don't change a running game.** Stop and play again, or use `set_prop` with `"source": "game"`.
 - **Save before `export_web`.** Exports use the saved files.
@@ -415,7 +415,8 @@ Everything a script uses is imported from `"@loom/runtime"`.
 | `AtlasTexture` | `texture: "res://x.frames.json#frame"` on a `Sprite2D` | |
 | `AudioStreamPlayer` | same | `stream` is a file path; `loop` is a prop of the player, not the stream. No buses yet. |
 | `AudioStreamPlayer2D`, `AnimationPlayer`, `Tween`, `TileMap`, particles | not yet | |
-| `PackedScene`, `preload("x.tscn").instantiate()` | not yet | Instance scenes in the editor/MCP; at runtime build nodes in code. |
+| `PackedScene`, `load()` / `preload("x.tscn")`, `instantiate()` | `load("res://x.scene.json").instantiate()` | One `load`; it is safe at module top level, so it covers `preload` too. |
+| `get_tree().change_scene_to_file()`, `change_scene_to_packed()`, `reload_current_scene()` | `getTree().changeSceneToFile()`, `changeSceneToPacked()`, `reloadCurrentScene()` | Deferred to the end of the frame, like Godot 4. |
 
 ## Deliberate differences
 
@@ -592,13 +593,13 @@ Short, complete solutions to common game mechanics. Each one has the scripts, th
 | [Stomping enemies](stomp.md) | Defeating enemies by landing on them, side hits that hurt, respawning via a signal. |
 | [Moving platforms and conveyors](moving-platforms.md) | `AnimatableBody2D` platforms characters ride; conveyor belts. |
 | [HUD](hud.md) | Score display with `CanvasLayer` and `Label`; signals, groups and unique names. |
-| [Scene instancing and spawning](scene-instancing.md) | Reusable scenes, per-instance overrides, spawning nodes from code with seeded randomness. |
+| [Scene instancing and spawning](scene-instancing.md) | Reusable scenes, per-instance overrides, spawning scenes from scripts, restarting and switching scenes. |
 | [Art from the asset library](library-art.md) | `search_assets` and `import_asset`: an animated player and enemy, tiles, a coin and a background from Kenney's CC0 packs. |
 | [Exporting for the web](export.md) | `export_web`, testing locally, publishing to itch.io and static hosts. |
 
 Animated sprites, sprite sheets and sound are covered in the [Art and assets](../guide/assets.md) guide.
 
-Not yet possible, so no recipe: saving and loading game state, tweens, tilemaps, loading a scene file from a script at runtime. They're on the engine roadmap.
+Not yet possible, so no recipe: saving and loading game state, tweens, tilemaps. They're on the engine roadmap.
 
 ---
 
@@ -1105,11 +1106,25 @@ In the scene file an instance is a single entry with `instance` and `overrides` 
 
 ## Spawning at runtime
 
-Scripts can't load a scene file at runtime yet (there's no `PackedScene`/`preload` equivalent). To spawn things while the game runs, build the nodes in code and `addChild` them. They behave exactly like nodes from a scene.
+Scripts spawn copies of a scene with `load(path).instantiate()` (Godot's `PackedScene`). Build the prefab once, as above, and every spawned copy has its script, children, groups and saved signal connections.
+
+A crate scene:
+
+```mcp
+new_scene {"path": "res://scenes/Crate.scene.json", "rootType": "RigidBody2D", "rootName": "Crate"}
+add_node {"parent": ".", "type": "CollisionShape2D", "name": "Shape", "props": {"size": [24, 24]}}
+add_node {"parent": ".", "type": "ColorRect", "name": "Look", "props": {"size": [24, 24], "color": "#8d6e63"}}
+save_scene {}
+```
+
+A spawner that drops one every `interval` seconds:
 
 ```ts
 // res://scripts/CrateSpawner.ts
-import { CollisionShape2D, Color, ColorRect, Node2D, RigidBody2D, Timer, prop, randfRange } from "@loom/runtime";
+import { Node2D, RigidBody2D, Timer, load, prop, randfRange } from "@loom/runtime";
+
+// load() is fine at the top of a module: the file is looked up when you instantiate.
+const Crate = load("res://scenes/Crate.scene.json");
 
 /** Drops a crate from a random x every `interval` seconds. */
 export class CrateSpawner extends Node2D {
@@ -1125,28 +1140,45 @@ export class CrateSpawner extends Node2D {
   }
 
   spawn = () => {
-    const crate = new RigidBody2D();
-    crate.name = "Crate"; // addChild makes it unique: Crate, Crate2, ...
+    const crate = Crate.instantiate<RigidBody2D>();
     crate.position.set(randfRange(-this.spread, this.spread), 0);
-    const shape = new CollisionShape2D();
-    shape.size.set(24, 24);
-    const look = new ColorRect();
-    look.size.set(24, 24);
-    look.color = Color.fromHex("#8d6e63");
-    crate.addChild(shape);
-    crate.addChild(look);
-    this.addChild(crate);
+    this.addChild(crate); // names stay unique: Crate, Crate2, ...
   };
 }
 ```
 
 ```mcp
+open_scene {"path": "res://scenes/Coins.scene.json"}
 add_node {"parent": ".", "type": "Node2D", "name": "Spawner", "script": "res://scripts/CrateSpawner.ts", "props": {"position": [576, 50]}}
+save_scene {}
 ```
+
+`instantiate()` returns the new root outside the tree; set its props, then `addChild` it. Each copy gets fresh node ids, and `get_tree {"source": "game"}` shows spawned copies as `Crate2 (instance res://scenes/Crate.scene.json)`. A path that doesn't exist throws with the closest match (`load` checks right away when called inside a running game).
 
 `randfRange` uses the scene tree's seeded random number generator, so a run with the same inputs spawns crates in the same places every time. `Math.random()` works too, but isn't reproducible.
 
-Nodes added while the game runs are runtime state: they're never saved into the scene, and `stop` discards them.
+Nodes added while the game runs are runtime state: they're never saved into the scene, and `stop` discards them. Building nodes in code (`new RigidBody2D()`, `addChild`) also works when there's no scene for it.
+
+## Restarting and switching scenes
+
+`this.getTree().reloadCurrentScene()` rebuilds the current scene from its file, which resets all runtime state (a restart after game over). `changeSceneToFile("res://scenes/Level2.scene.json")` switches to another scene (title screen to level, level to level), and `changeSceneToPacked(load(...))` takes a PackedScene. Like Godot, both happen at the end of the current frame: the old scene is freed, then the new one is built and added, and `get_logs` records `Scene changed: ...`. When you play an unsaved scene, reloading restarts from the state it was played with.
+
+```ts
+// res://scripts/Restart.ts
+import { Input, Node2D } from "@loom/runtime";
+
+/** Press ui_accept (Enter or Space) to restart the level. */
+export class Restart extends Node2D {
+  process() {
+    if (Input.isActionJustPressed("ui_accept")) this.getTree().reloadCurrentScene();
+  }
+}
+```
+
+```mcp
+attach_script {"path": ".", "script": "res://scripts/Restart.ts"}
+save_scene {}
+```
 
 ---
 
@@ -1491,8 +1523,9 @@ Adds a node. props are JSON values validated against the type (see list_node_typ
 | `name` | string |  |  |
 | `props` | object |  | e.g. {"position": [100, 200]} |
 | `script` | string |  | e.g. "res://scripts/Player.ts" (must extend the same type) |
+| `groups` | string[] |  | Groups to put it in, e.g. ["enemies"] |
 | `index` | integer |  | Position among siblings (default: last) |
-| `children` | any[] |  | Nodes to create under it, each {type, name?, props?, script?, children?}. e.g. [{"type":"CollisionShape2D","props":{"size":[40,400]}},{"type":"ColorRect","props":{"size":[40,400]}}] |
+| `children` | any[] |  | Nodes to create under it, each {type, name?, props?, script?, groups?, children?}. e.g. [{"type":"CollisionShape2D","props":{"size":[40,400]}},{"type":"ColorRect","props":{"size":[40,400]}}] |
 
 ## set_prop
 
@@ -1544,6 +1577,7 @@ Adds an instance of another scene file (like a prefab). props override the insta
 | `scene` | string | yes | e.g. "res://scenes/Enemy.scene.json" |
 | `name` | string |  |  |
 | `props` | object |  |  |
+| `groups` | string[] |  | Groups for the instance on top of the scene's own, e.g. ["coins"] |
 | `index` | integer |  |  |
 
 ## attach_script
@@ -1681,6 +1715,8 @@ Key facts:
 - Moving platforms: AnimatableBody2D, moved by setting position in its physicsProcess; characters standing on it ride along. Conveyors: StaticBody2D.constantLinearVelocity.
 - Bouncy walls: StaticBody2D and RigidBody2D have bounce (0..1, larger of the two wins) and friction (smaller wins).
 - Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
+- Groups tag nodes: pass groups: ["enemies"] to add_node (also on each children entry) or instance_scene. Tools reject arguments they don't take, and the error lists the valid ones.
+- Spawning: build the prefab as its own saved scene, then in a script: const Bullet = load("res://scenes/Bullet.scene.json") (top level is fine); const b = Bullet.instantiate<Area2D>(); b.position = ...; this.addChild(b). Restart: this.getTree().reloadCurrentScene(). Switch: this.getTree().changeSceneToFile(path). Scene changes happen at the end of the frame.
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
 - Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Find free art with search_assets (look at the numbered thumbnails, keep one style), copy it in with import_asset (it packs animation frames into a .frames.json). Turn other sprite sheets into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3".
 - Sound: AudioStreamPlayer (stream "res://assets/jump.ogg", play(), volumeDb, loop, finished). Headless runs are silent; step lists "Sounds played:" so you can check a sound fires.
@@ -2654,11 +2690,15 @@ Owns the node hierarchy and runs the frame loop.
 - `time: number` — Simulated seconds elapsed.
 - `freedLog: Map<string, number>` (read-only) — Paths of nodes removed with queueFree, and the physics frame it happened (for agent-facing errors).
 - `currentScene: Node | null` (read-only)
+- `currentScenePacked: PackedScene | null` (read-only) — The PackedScene the current scene was built from, if any (used by reloadCurrentScene).
 - `physicsDelta: number` (read-only)
 
 ## Methods
 
-- `changeSceneToNode(scene: Node): void` — Replaces the current scene with `scene` (the old one is freed).
+- `changeSceneToNode(scene: Node): void` — Replaces the current scene with `scene` right away (the old one is freed).
+- `changeSceneToFile(resPath: string): void` — Switches to the scene file at `resPath` at the end of the current frame: the current scene is freed and the new one is instanced and added. Throws now if the file doesn't exist.
+- `changeSceneToPacked(packed: PackedScene): void` — Switches to `packed` at the end of the current frame (see changeSceneToFile).
+- `reloadCurrentScene(): void` — Restarts the current scene from its file at the end of the frame: every node is freed and built again, so all runtime state resets. While playing an unsaved scene, it restarts from the state it was played with.
 - `getNodeById(id: string): Node | null`
 - `getNode<T extends Node = Node>(path: string): T` — Node at an absolute path like "/Level/Player".
 - `getNodeOrNull<T extends Node = Node>(path: string): T | null`
@@ -2676,6 +2716,35 @@ Owns the node hierarchy and runs the frame loop.
 - `onChange(fn: (e: TreeChangeEvent) => void): () => void`
 - `emitChange(e: TreeChangeEvent): void` — Notify listeners (editor panels) that something changed.
 - `dispose(): void` — Frees everything and detaches the physics server and renderer.
+
+---
+
+<!-- docs/reference/api/PackedScene.md -->
+
+# PackedScene
+
+A scene file that can be turned into nodes at runtime, as many times as needed (Godot's PackedScene).
+Get one with `load("res://scenes/Bullet.scene.json")`, then call `instantiate()` and add the result
+to the tree. Spawning bullets, enemies and pickups this way reuses the prefab built in the editor or
+over MCP instead of rebuilding it in code.
+
+```ts
+const Bullet = load("res://scenes/Bullet.scene.json");
+// in a hook:
+const b = Bullet.instantiate<Area2D>();
+b.position = this.position.clone();
+this.getParent()!.addChild(b);
+```
+
+## Constructor
+
+- `new PackedScene(resPath: string, file?: SceneFile | null)`
+
+## Methods
+
+- `instantiate<T extends Node = Node>(): T` — Builds a new node tree from the scene. The root is returned outside the tree: add it with `addChild`. Signal connections saved in the scene are connected. Each call gives new nodes with their own ids, so a scene can be instanced any number of times.
+- `canInstantiate(): boolean` — Whether the scene can be found (it exists in the project, or was given as a file).
+- `toString(): string`
 
 ---
 
@@ -2773,6 +2842,7 @@ Import these from `"@loom/runtime"` like everything else.
 
 - `prop(value: undefined, ctx: FieldDecoratorContext): void` / `prop(hints: PropHints): (value: undefined, ctx: FieldDecoratorContext) => void` — Declares a prop: part of a node's configuration (as opposed to runtime state). Props are saved in scene files, can be overridden per instance, appear in the node type's schema (editor inspector, MCP `list_node_types`) and survive hot reload.
 - `signal<Args extends unknown[] = []>(): Signal<Args>` — Create a typed signal field: `died = signal<[cause: string]>()`.
+- `load(resPath: string): PackedScene` — Returns a PackedScene for a scene file in the project (Godot's `load`/`preload`). Safe to call at the top of a script module: the file is looked up when you instantiate it. Inside a running game, a path that doesn't exist throws right away with the closest match.
 - `print(...args: unknown[]): void` — Print to the running scene's log (MCP `get_logs`) and the console.
 - `pushWarning(...args: unknown[]): void`
 - `pushError(...args: unknown[]): void`

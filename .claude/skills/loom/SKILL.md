@@ -13,7 +13,7 @@ Full docs: https://github.com/rbessin/loom/tree/main/docs (one-file version for 
 
 1. `get_status` first: project, open scene, loaded scripts and script errors, whether the editor is open and what the human selected.
 2. Write scripts with `write_script` (whole file) or `edit_file` (find/replace). Read the result: it must say "Type check: OK". Fix errors before going on.
-3. Build the scene: `new_scene` (or `open_scene`), `add_node` with `children` to create a body + shape + look in one call, `instance_scene` for reusable scenes, `set_prop`, `attach_script`, `connect_signal`, `add_to_group`. Then `save_scene`.
+3. Build the scene: `new_scene` (or `open_scene`), `add_node` with `children` to create a body + shape + look in one call (and `groups: ["bricks"]` on any node spec), `instance_scene` for reusable scenes, `set_prop`, `attach_script`, `connect_signal`, `add_to_group`. Then `save_scene`.
 4. Test every mechanic by running it, not by reading code: `play`, `send_input`, `step` with `watch`, `get_logs`, `get_tree {"source": "game"}`, `stop`. Fix and repeat.
 5. `screenshot` (needs the editor or player tab open) to check the look; `collisions: true` shows shapes.
 6. `save_scene` when done. Mention to the human how to play it (F5 in the editor, or `export_web`).
@@ -74,7 +74,7 @@ Names are Godot 4's in camelCase. Everything comes from `"@loom/runtime"`. Lifec
 - Moving platforms are `AnimatableBody2D` with `position` set in `physicsProcess`; characters ride them. Conveyors: `StaticBody2D.constantLinearVelocity`.
 - HUD and menus go under a `CanvasLayer` (screen space, 0,0 = top-left, ignores the camera). `uniqueName: true` + `$("%Score")` finds a node anywhere in the scene.
 - Signal handlers connected in code are arrow-function fields, so `this` is bound.
-- Reuse with scenes: build a coin or enemy as its own scene, `instance_scene` it, override props per instance. Scripts can't load scene files at runtime yet: spawn by creating nodes in code (`new RigidBody2D()`, `addChild`).
+- Reuse with scenes: build a coin or enemy as its own scene, `instance_scene` it, override props per instance. Spawn at runtime with `const Bullet = load("res://scenes/Bullet.scene.json")` (module top level is fine) and `Bullet.instantiate<Area2D>()` + `addChild`. Restart with `getTree().reloadCurrentScene()`, switch with `getTree().changeSceneToFile(path)` (both at end of frame). They read saved scene files: `save_scene` first.
 - Don't settle for ColorRects when the user wants a real-looking game: `search_assets` finds free CC0 Kenney art (look at the numbered thumbnails, keep one style/pack), `import_asset` copies it in, or packs animation frames into a `.frames.json` with `name` + `animations`. Recipe: `docs/recipes/library-art.md`.
 - Art: `Sprite2D` (`texture`) and `AnimatedSprite2D` (`spriteFrames` + `animation`/`autoplay`, `play("run")`, `animationFinished`). Turn a sprite sheet PNG into a `.frames.json` with `create_sprite_frames` (grid, Kenney XML atlas or named rects, plus animations), and look at it with `preview_asset` before using it. One frame on a `Sprite2D`: `texture: "res://x.frames.json#3"`. Details: `docs/guide/assets.md`.
 - Sound: `AudioStreamPlayer` (`stream`, `play()`, `volumeDb`, `loop`, `finished`), one per overlapping sound. Prefer OGG/WAV (MP3s never emit `finished`). Headless `step` output lists `Sounds played:`, which is how you check a sound is wired up.
@@ -85,7 +85,7 @@ Names are Godot 4's in camelCase. Everything comes from `"@loom/runtime"`. Lifec
 
 ## Not available yet
 
-Saving/loading game state, positional audio, tweens, tilemaps, `Control` layout, runtime scene loading. Say so and propose a workaround rather than inventing an API.
+Saving/loading game state, positional audio, tweens, tilemaps, `Control` layout. Say so and propose a workaround rather than inventing an API.
 
 ## Recipes
 
