@@ -255,21 +255,31 @@ export class EditorSession {
     return { ...r, reloaded, failed };
   }
 
-  /** Loaded scripts that import `path`, directly or through other scripts, in an order that loads imports first. */
+  /** Loaded scripts that import `path`, directly or through other scripts, ordered so each loads after its imports. */
   private importersOf(path: string): string[] {
-    const out: string[] = [];
-    const seen = new Set([path]);
-    let frontier = [path];
-    while (frontier.length) {
-      const next: string[] = [];
+    const affected = new Set<string>();
+    let grew = true;
+    while (grew) {
+      grew = false;
       for (const [p, s] of this.scriptSources) {
-        if (seen.has(p) || !s.deps.some((d) => frontier.includes(d))) continue;
-        seen.add(p);
-        out.push(p);
-        next.push(p);
+        if (p === path || affected.has(p)) continue;
+        if (s.deps.some((d) => d === path || affected.has(d))) {
+          affected.add(p);
+          grew = true;
+        }
       }
-      frontier = next;
     }
+    // Depth-first over imports, so a script that imports two reloaded scripts (A -> B -> C and A -> C)
+    // loads after both of them, whatever order the scripts were first loaded in.
+    const out: string[] = [];
+    const done = new Set<string>();
+    const visit = (p: string): void => {
+      if (done.has(p)) return;
+      done.add(p);
+      for (const d of this.scriptSources.get(p)!.deps) if (affected.has(d)) visit(d);
+      out.push(p);
+    };
+    for (const p of affected) visit(p);
     return out;
   }
 
