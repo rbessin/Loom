@@ -30,8 +30,8 @@ export interface PixiRendererOptions {
   width: number;
   height: number;
   background: string;
-  /** Maps res:// paths to URLs the browser can fetch. */
-  resolveUrl: (resPath: string) => string;
+  /** Maps res:// paths to URLs the browser can fetch; null means "not available yet, ask again later". */
+  resolveUrl: (resPath: string) => string | null;
   pixelArt?: boolean;
   /** Called when a texture fails to load (so it can be logged). */
   onError?: (message: string) => void;
@@ -318,8 +318,9 @@ export class PixiRenderer implements Renderer {
     const t = this.textures.get(resPath);
     if (t) return t;
     if (!this.loading.has(resPath)) {
-      this.loading.add(resPath);
       const url = this.options.resolveUrl(resPath);
+      if (url === null) return null;
+      this.loading.add(resPath);
       Assets.load<Texture>({ src: url, ...(this.options.pixelArt ? { data: { scaleMode: "nearest" } } : {}) })
         .then((tex) => {
           if (this.options.pixelArt) tex.source.scaleMode = "nearest";
