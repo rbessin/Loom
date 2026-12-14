@@ -53,7 +53,7 @@ Everything a script uses is imported from `"@loom/runtime"`.
 
 | Godot | Loom | Notes |
 | --- | --- | --- |
-| `Node`, `Node2D`, `Sprite2D`, `Camera2D`, `CanvasLayer`, `Timer`, `Label` | same | `Label` is a `Node2D` here (see below). |
+| `Node`, `Node2D`, `Sprite2D`, `Camera2D`, `CanvasLayer`, `Timer`, `Label` | same | `Label` is a `Node2D` here (see below). Its outline is `outlineSize` + `outlineColor` on the node (Godot's `outline_size` / `font_outline_color`). |
 | `StaticBody2D`, `AnimatableBody2D`, `RigidBody2D`, `CharacterBody2D`, `Area2D` | same | |
 | `CollisionShape2D` + `RectangleShape2D` / `CircleShape2D` / `CapsuleShape2D` | `CollisionShape2D` with `shape: "rectangle" \| "circle" \| "capsule"` and `size` / `radius` / `height` | No separate shape resource. |
 | `ColorRect` (a `Control`) | `ColorRect` (a `Node2D`, centered by default, `cornerRadius`) | Placeholder art: rectangles, circles, pills. |

@@ -56,6 +56,27 @@ function cellsPng(colors: [number, number, number][]): Buffer {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
 }
 
+/** Number of strongly red pixels in a rectangle of a base64 PNG. */
+async function redPixels(png: string, x: number, y: number, w: number, h: number): Promise<number> {
+  return page.evaluate(
+    async ([src, rx, ry, rw, rh]) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${src}`;
+      await img.decode();
+      const c = document.createElement("canvas");
+      c.width = img.width;
+      c.height = img.height;
+      const ctx = c.getContext("2d")!;
+      ctx.drawImage(img, 0, 0);
+      const d = ctx.getImageData(rx as number, ry as number, rw as number, rh as number).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i]! > 200 && d[i + 1]! < 60 && d[i + 2]! < 60) n++;
+      return n;
+    },
+    [png, x, y, w, h] as const,
+  );
+}
+
 /** RGB of one pixel of a base64 PNG, decoded by the browser. */
 async function pixelAt(png: string, x: number, y: number): Promise<number[]> {
   return page.evaluate(
@@ -144,6 +165,23 @@ const savedOnDisk = path.join(dir, ".loom", "user", "e2e.json");
 for (let i = 0; i < 50 && !existsSync(savedOnDisk); i++) await new Promise((r) => setTimeout(r, 100));
 if (!existsSync(savedOnDisk) || readFileSync(savedOnDisk, "utf8") !== '{"ok":true}') throw new Error("A user:// save in the browser tab didn't reach .loom/user.");
 console.log("browser save persisted to .loom/user");
+
+// Label outline: a red outline shows around white text, and none without it.
+await tool("add_node", { parent: ".", type: "Label", name: "Outlined", props: { text: "III", fontSize: 80, position: [600, 160], outlineSize: 10, outlineColor: "#ff0000" } });
+await tool("add_node", { parent: ".", type: "Label", name: "Unoutlined", props: { text: "III", fontSize: 80, position: [800, 160] } });
+// Wait for the tab to draw the new labels (text renders asynchronously on slow CI machines).
+let outlined = 0;
+let unoutlined = 0;
+for (let i = 0; i < 20 && outlined < 200; i++) {
+  if (i > 0) await new Promise((r) => setTimeout(r, 100));
+  const outlineShot = (await tool("screenshot")).image!;
+  outlined = await redPixels(outlineShot, 590, 150, 150, 120);
+  unoutlined = await redPixels(outlineShot, 790, 150, 150, 120);
+}
+console.log("label outline red pixels:", { outlined, unoutlined });
+if (outlined < 200 || unoutlined > 0) throw new Error(`Label outline: expected red pixels around the outlined text only, got ${outlined} vs ${unoutlined}`);
+await tool("delete_node", { path: "Outlined" });
+await tool("delete_node", { path: "Unoutlined" });
 
 // SpriteFrames: an AnimatedSprite2D drawn from a sheet changes color as it animates.
 mkdirSync(path.join(dir, "assets"), { recursive: true });

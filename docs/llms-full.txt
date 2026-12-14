@@ -727,7 +727,7 @@ Everything a script uses is imported from `"@loom/runtime"`.
 
 | Godot | Loom | Notes |
 | --- | --- | --- |
-| `Node`, `Node2D`, `Sprite2D`, `Camera2D`, `CanvasLayer`, `Timer`, `Label` | same | `Label` is a `Node2D` here (see below). |
+| `Node`, `Node2D`, `Sprite2D`, `Camera2D`, `CanvasLayer`, `Timer`, `Label` | same | `Label` is a `Node2D` here (see below). Its outline is `outlineSize` + `outlineColor` on the node (Godot's `outline_size` / `font_outline_color`). |
 | `StaticBody2D`, `AnimatableBody2D`, `RigidBody2D`, `CharacterBody2D`, `Area2D` | same | |
 | `CollisionShape2D` + `RectangleShape2D` / `CircleShape2D` / `CapsuleShape2D` | `CollisionShape2D` with `shape: "rectangle" \| "circle" \| "capsule"` and `size` / `radius` / `height` | No separate shape resource. |
 | `ColorRect` (a `Control`) | `ColorRect` (a `Node2D`, centered by default, `cornerRadius`) | Placeholder art: rectangles, circles, pills. |
@@ -2998,6 +2998,8 @@ Draws text. The node's position is the text's top-left corner, or its anchor per
 | `color` | color | `"#ffffffff"` |  |  |
 | `horizontalAlignment` | enum | `"left"` | "left" \| "center" \| "right" |  |
 | `font` | resource | `null` | Font resource |  |
+| `outlineSize` | int | `0` | min 0 | Width in pixels of an outline around the glyphs (Godot's outline_size); 0 draws none. Keeps text readable on busy backgrounds. |
+| `outlineColor` | color | `"#000000ff"` |  | Color of the outline (Godot's font_outline_color). |
 
 Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md); `visible`, `modulate`, `zIndex` from [CanvasItem](CanvasItem.md); `position`, `rotation`, `scale`, `skew` from [Node2D](Node2D.md).
 
