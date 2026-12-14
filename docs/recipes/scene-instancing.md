@@ -68,11 +68,25 @@ In the scene file an instance is a single entry with `instance` and `overrides` 
 
 ## Spawning at runtime
 
-Scripts can't load a scene file at runtime yet (there's no `PackedScene`/`preload` equivalent). To spawn things while the game runs, build the nodes in code and `addChild` them. They behave exactly like nodes from a scene.
+Scripts spawn copies of a scene with `load(path).instantiate()` (Godot's `PackedScene`). Build the prefab once, as above, and every spawned copy has its script, children, groups and saved signal connections.
+
+A crate scene:
+
+```mcp
+new_scene {"path": "res://scenes/Crate.scene.json", "rootType": "RigidBody2D", "rootName": "Crate"}
+add_node {"parent": ".", "type": "CollisionShape2D", "name": "Shape", "props": {"size": [24, 24]}}
+add_node {"parent": ".", "type": "ColorRect", "name": "Look", "props": {"size": [24, 24], "color": "#8d6e63"}}
+save_scene {}
+```
+
+A spawner that drops one every `interval` seconds:
 
 ```ts
 // res://scripts/CrateSpawner.ts
-import { CollisionShape2D, Color, ColorRect, Node2D, RigidBody2D, Timer, prop, randfRange } from "@loom/runtime";
+import { Node2D, RigidBody2D, Timer, load, prop, randfRange } from "@loom/runtime";
+
+// load() is fine at the top of a module: the file is looked up when you instantiate.
+const Crate = load("res://scenes/Crate.scene.json");
 
 /** Drops a crate from a random x every `interval` seconds. */
 export class CrateSpawner extends Node2D {
@@ -88,25 +102,42 @@ export class CrateSpawner extends Node2D {
   }
 
   spawn = () => {
-    const crate = new RigidBody2D();
-    crate.name = "Crate"; // addChild makes it unique: Crate, Crate2, ...
+    const crate = Crate.instantiate<RigidBody2D>();
     crate.position.set(randfRange(-this.spread, this.spread), 0);
-    const shape = new CollisionShape2D();
-    shape.size.set(24, 24);
-    const look = new ColorRect();
-    look.size.set(24, 24);
-    look.color = Color.fromHex("#8d6e63");
-    crate.addChild(shape);
-    crate.addChild(look);
-    this.addChild(crate);
+    this.addChild(crate); // names stay unique: Crate, Crate2, ...
   };
 }
 ```
 
 ```mcp
+open_scene {"path": "res://scenes/Coins.scene.json"}
 add_node {"parent": ".", "type": "Node2D", "name": "Spawner", "script": "res://scripts/CrateSpawner.ts", "props": {"position": [576, 50]}}
+save_scene {}
 ```
+
+`instantiate()` returns the new root outside the tree; set its props, then `addChild` it. Each copy gets fresh node ids, and `get_tree {"source": "game"}` shows spawned copies as `Crate2 (instance res://scenes/Crate.scene.json)`. A path that doesn't exist throws with the closest match (`load` checks right away when called inside a running game).
 
 `randfRange` uses the scene tree's seeded random number generator, so a run with the same inputs spawns crates in the same places every time. `Math.random()` works too, but isn't reproducible.
 
-Nodes added while the game runs are runtime state: they're never saved into the scene, and `stop` discards them.
+Nodes added while the game runs are runtime state: they're never saved into the scene, and `stop` discards them. Building nodes in code (`new RigidBody2D()`, `addChild`) also works when there's no scene for it.
+
+## Restarting and switching scenes
+
+`this.getTree().reloadCurrentScene()` rebuilds the current scene from its file, which resets all runtime state (a restart after game over). `changeSceneToFile("res://scenes/Level2.scene.json")` switches to another scene (title screen to level, level to level), and `changeSceneToPacked(load(...))` takes a PackedScene. Like Godot, both happen at the end of the current frame: the old scene is freed, then the new one is built and added, and `get_logs` records `Scene changed: ...`. When you play an unsaved scene, reloading restarts from the state it was played with.
+
+```ts
+// res://scripts/Restart.ts
+import { Input, Node2D } from "@loom/runtime";
+
+/** Press ui_accept (Enter or Space) to restart the level. */
+export class Restart extends Node2D {
+  process() {
+    if (Input.isActionJustPressed("ui_accept")) this.getTree().reloadCurrentScene();
+  }
+}
+```
+
+```mcp
+attach_script {"path": ".", "script": "res://scripts/Restart.ts"}
+save_scene {}
+```
