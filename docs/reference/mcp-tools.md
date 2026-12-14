@@ -112,7 +112,7 @@ Exports the game as a static website: the player, saved scenes, precompiled scri
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
-| `outDir` | string |  | Absolute folder to write to (default <project>/export/web). It is replaced. |
+| `outDir` | string |  | Absolute folder to write to (default: export/web in the project). It is replaced. |
 
 ## open_scene
 
