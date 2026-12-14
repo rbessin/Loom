@@ -8,6 +8,9 @@ Key facts for writing Loom code:
 - Names follow Godot 4 in camelCase: `ready()`, `physicsProcess(delta)`, `moveAndSlide()`, `isOnFloor()`, `queueFree()`, `globalPosition`, `bodyEntered`, `Input.isActionJustPressed("jump")`.
 - `@prop speed = 200;` declares a prop: saved, per-instance overridable, editable (Godot's `@export`; Loom only calls it "prop"). Signals are typed fields: `died = signal<[cause: string]>();`.
 - `this.$<Area2D>("Hitbox")` gets a node by path. Groups (`addToGroup`, `getTree().getNodesInGroup`) replace a global event bus.
+- Free art: `search_assets` finds CC0 Kenney images (with numbered thumbnails), `import_asset` copies them in or packs animation frames into a `.frames.json`.
+- Make your own: `create_pixel_sprite` (text grids + palette), `create_image_from_svg` (SVG to PNG), `create_sound` (sfxr presets to WAV).
+- Art: `Sprite2D` (`texture`) and `AnimatedSprite2D` (`spriteFrames`, `play("run")`). Sprite sheets become `.frames.json` files with the `create_sprite_frames` tool; `preview_asset` shows any image or sheet. Sound: `AudioStreamPlayer` (`stream`, `play()`); `step` lists sounds played.
 - Y points down, units are pixels, angles are radians. Bodies and areas need a `CollisionShape2D` child. `CharacterBody2D` has no built-in gravity. Moving platforms are `AnimatableBody2D`. HUDs go under a `CanvasLayer`.
 - Random numbers: `randf()`, `randfRange()`, `randiRange()` (seeded, deterministic).
 - MCP loop: `get_status` → `write_script` / `add_node` / `set_prop` / `connect_signal` → `save_scene` → `play` → `send_input` + `step(frames, watch)` → `stop` → fix → repeat.
@@ -19,6 +22,7 @@ Key facts for writing Loom code:
 - [Concepts](guide/concepts.md): project layout, nodes, scenes, props, scripts and lifecycle, signals, groups, physics, input, determinism, play mode
 - [Building games as an agent](guide/agent-workflow.md): the MCP workflow, testing mechanics with step and watch, common mistakes
 - [Godot to Loom](guide/godot-to-loom.md): GDScript-to-TypeScript name mapping, node type mapping, deliberate differences
+- [Art and assets](guide/assets.md): images, sprite sheets as SpriteFrames files, AnimatedSprite2D, previewing assets, sound
 - [Glossary](guide/glossary.md): every Loom term in plain words
 
 ## Recipes
@@ -29,6 +33,7 @@ Key facts for writing Loom code:
 - [Moving platforms and conveyors](recipes/moving-platforms.md): AnimatableBody2D platforms, constantLinearVelocity conveyors
 - [HUD](recipes/hud.md): CanvasLayer, Label, unique names, coins and score
 - [Scene instancing and spawning](recipes/scene-instancing.md): reusable scenes, overrides, spawning scenes from scripts, restarting and switching scenes
+- [Art from the asset library](recipes/library-art.md): search_assets / import_asset, animated player and enemy from CC0 packs
 - [Exporting for the web](recipes/export.md): export_web and publishing
 
 ## Reference

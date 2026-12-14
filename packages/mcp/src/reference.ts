@@ -324,6 +324,14 @@ function schemaType(s: JsonSchema): string {
   return s.type ?? "any";
 }
 
+/** Tool text is plain prose: escape "<" outside code spans so "res://assets/<pack>" or an SVG example isn't read as HTML (the docs site compiles Markdown HTML as Vue). */
+function prose(text: string): string {
+  return text
+    .split(/(`[^`]*`)/)
+    .map((part, i) => (i % 2 ? part : part.replace(/</g, "&lt;")))
+    .join("");
+}
+
 async function mcpToolsPage(): Promise<string> {
   // Registration doesn't touch the bridge; only tool handlers do, and none run here.
   const server = createMcpServer({} as Bridge);
@@ -343,7 +351,7 @@ async function mcpToolsPage(): Promise<string> {
     "",
   ];
   for (const t of tools) {
-    lines.push(`## ${t.name}`, "", t.description ?? "", "");
+    lines.push(`## ${t.name}`, "", prose(t.description ?? ""), "");
     const schema = t.inputSchema as JsonSchema;
     const params = Object.entries(schema.properties ?? {});
     if (params.length) {
@@ -351,7 +359,7 @@ async function mcpToolsPage(): Promise<string> {
       lines.push("| Argument | Type | Required | Description |", "| --- | --- | --- | --- |");
       for (const [name, p] of params) {
         const def = p.default !== undefined ? ` Default ${code(JSON.stringify(p.default))}.` : "";
-        lines.push(`| ${code(name)} | ${schemaType(p)} | ${required.has(name) && p.default === undefined ? "yes" : ""} | ${cell((p.description ?? "") + def)} |`);
+        lines.push(`| ${code(name)} | ${schemaType(p)} | ${required.has(name) && p.default === undefined ? "yes" : ""} | ${cell(prose(p.description ?? "") + def)} |`);
       }
       lines.push("");
     } else {
