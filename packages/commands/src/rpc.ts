@@ -145,10 +145,12 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       const n = session.addNode(str(p, "parent"), str(p, "type"), optStr(p, "name"), (p.props as Params) ?? {}, {
         ...(optNum(p, "index") === undefined ? {} : { index: optNum(p, "index")! }),
         ...(optStr(p, "script") ? { script: optStr(p, "script")! } : {}),
+        ...(p.groups !== undefined ? { groups: p.groups as string[] } : {}),
         ...(p.children !== undefined ? { children: p.children as NodeSpec[] } : {}),
       });
       if (p.children !== undefined) return { text: `Added:\n${formatTree(n, session.registry, { connections: [] })}` };
-      return { text: `Added ${n.getPath()} (${n.nativeTypeName}${n.scriptPath ? `, script ${n.scriptPath}` : ""}).` };
+      const groups = n.getGroups().length ? `, groups ${n.getGroups().join(", ")}` : "";
+      return { text: `Added ${n.getPath()} (${n.nativeTypeName}${n.scriptPath ? `, script ${n.scriptPath}` : ""}${groups}).` };
     },
     set_prop: (p) => {
       const path = str(p, "path");
@@ -184,7 +186,7 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       return { text: `Moved to ${session.editTree.getNodeById(node.id)!.getPath()}.` };
     },
     instance_scene: (p) => {
-      const n = session.instanceScene(str(p, "parent"), str(p, "scene"), optStr(p, "name"), (p.props as Params) ?? {}, optNum(p, "index"));
+      const n = session.instanceScene(str(p, "parent"), str(p, "scene"), optStr(p, "name"), (p.props as Params) ?? {}, optNum(p, "index"), p.groups as string[] | undefined);
       return { text: `Instanced ${str(p, "scene")} at ${n.getPath()}.` };
     },
     attach_script: (p) => {
