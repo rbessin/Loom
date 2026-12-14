@@ -34,6 +34,7 @@ export {
   randiRange,
   walk,
   type SceneTreeOptions,
+  type SceneSource,
   type TreeChangeEvent,
 } from "./core/SceneTree";
 
@@ -74,6 +75,7 @@ export {
   type InstantiateResult,
 } from "./scene/sceneIO";
 export { loadScriptModule } from "./scene/scripts";
+export { PackedScene, load } from "./scene/PackedScene";
 
 export * from "./project/ProjectConfig";
 export {

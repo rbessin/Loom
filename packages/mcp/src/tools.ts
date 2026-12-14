@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { didYouMean, LoomError } from "@loom/runtime";
 import type { Bridge } from "./bridge";
 import { SFX_PRESETS } from "./procedural";
 
@@ -16,6 +17,8 @@ Key facts:
 - Moving platforms: AnimatableBody2D, moved by setting position in its physicsProcess; characters standing on it ride along. Conveyors: StaticBody2D.constantLinearVelocity.
 - Bouncy walls: StaticBody2D and RigidBody2D have bounce (0..1, larger of the two wins) and friction (smaller wins).
 - Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
+- Groups tag nodes: pass groups: ["enemies"] to add_node (also on each children entry) or instance_scene. Tools reject arguments they don't take, and the error lists the valid ones.
+- Spawning: build the prefab as its own saved scene, then in a script: const Bullet = load("res://scenes/Bullet.scene.json") (top level is fine); const b = Bullet.instantiate<Area2D>(); b.position = ...; this.addChild(b). Restart: this.getTree().reloadCurrentScene(). Switch: this.getTree().changeSceneToFile(path). Scene changes happen at the end of the frame.
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
 - Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Find free art with search_assets (look at the numbered thumbnails, keep one style), copy it in with import_asset (it packs animation frames into a .frames.json). Turn other sprite sheets into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3". Nothing in the library fits? create_pixel_sprite (palette-constrained pixel art), create_image_from_svg (vector shapes) and create_sound (retro sfx presets) make assets.
 - Sound: AudioStreamPlayer (stream "res://assets/jump.ogg", play(), volumeDb, loop, finished). Headless runs are silent; step lists "Sounds played:" so you can check a sound fires.
@@ -42,6 +45,16 @@ Script format (one exported class per file, extending a node type; file scripts/
   }
 Lifecycle: enterTree (top-down), ready (bottom-up, children first), physicsProcess(delta) at 60 Hz, process(delta) per frame, exitTree. queueFree() deletes at end of frame. print(...) writes to get_logs. Use list_node_types for every type's props and signals.`;
 
+/** Rejects arguments a tool doesn't take, instead of silently dropping them (rule 6: say what exists). */
+export function checkArgs(tool: string, shape: z.ZodRawShape, args: Record<string, unknown>): void {
+  const known = Object.keys(shape);
+  const unknown = Object.keys(args).filter((k) => !known.includes(k));
+  if (!unknown.length) return;
+  const k = unknown[0]!;
+  const valid = known.length ? `${tool} takes: ${known.join(", ")}.` : `${tool} takes no arguments.`;
+  throw new LoomError(`${tool} has no argument "${k}".${didYouMean(k, known)} ${valid}`);
+}
+
 type Handler = (args: Record<string, unknown>) => Promise<string | { text: string; image?: string }>;
 
 const pathArg = z.string().describe('Node path: "/Level/Player", "Player" (relative to the scene root) or "."');
@@ -53,9 +66,11 @@ export function createMcpServer(bridge: Bridge): McpServer {
   const tool = (name: string, description: string, shape: z.ZodRawShape, handler: Handler, readOnly = false) => {
     server.registerTool(
       name,
-      { description, inputSchema: shape, annotations: { readOnlyHint: readOnly } },
+      // passthrough keeps keys the schema doesn't know, so they can be rejected with a useful message below.
+      { description, inputSchema: z.object(shape).passthrough(), annotations: { readOnlyHint: readOnly } },
       async (args: Record<string, unknown>) => {
         try {
+          checkArgs(name, shape, args);
           const r = await handler(args);
           const res = typeof r === "string" ? { text: r } : r;
           const notices = bridge.takeNotices();
@@ -249,11 +264,12 @@ export function createMcpServer(bridge: Bridge): McpServer {
       name: z.string().optional(),
       props: z.record(z.any()).optional().describe('e.g. {"position": [100, 200]}'),
       script: z.string().optional().describe('e.g. "res://scripts/Player.ts" (must extend the same type)'),
+      groups: z.array(z.string()).optional().describe('Groups to put it in, e.g. ["enemies"]'),
       index: z.number().int().optional().describe("Position among siblings (default: last)"),
       children: z
         .array(z.any())
         .optional()
-        .describe('Nodes to create under it, each {type, name?, props?, script?, children?}. e.g. [{"type":"CollisionShape2D","props":{"size":[40,400]}},{"type":"ColorRect","props":{"size":[40,400]}}]'),
+        .describe('Nodes to create under it, each {type, name?, props?, script?, groups?, children?}. e.g. [{"type":"CollisionShape2D","props":{"size":[40,400]}},{"type":"ColorRect","props":{"size":[40,400]}}]'),
     },
     (a) => call("add_node", strip(a), true),
   );
@@ -274,7 +290,7 @@ export function createMcpServer(bridge: Bridge): McpServer {
   tool(
     "instance_scene",
     "Adds an instance of another scene file (like a prefab). props override the instance root's props; use set_prop on instance children for further overrides.",
-    { parent: pathArg, scene: z.string().describe('e.g. "res://scenes/Enemy.scene.json"'), name: z.string().optional(), props: z.record(z.any()).optional(), index: z.number().int().optional() },
+    { parent: pathArg, scene: z.string().describe('e.g. "res://scenes/Enemy.scene.json"'), name: z.string().optional(), props: z.record(z.any()).optional(), groups: z.array(z.string()).optional().describe('Groups for the instance on top of the scene\'s own, e.g. ["coins"]'), index: z.number().int().optional() },
     (a) => call("instance_scene", strip(a), true),
   );
   tool(

@@ -58,7 +58,8 @@ Everything a script uses is imported from `"@loom/runtime"`.
 | `AtlasTexture` | `texture: "res://x.frames.json#frame"` on a `Sprite2D` | |
 | `AudioStreamPlayer` | same | `stream` is a file path; `loop` is a prop of the player, not the stream. No buses yet. |
 | `AudioStreamPlayer2D`, `AnimationPlayer`, `Tween`, `TileMap`, particles | not yet | |
-| `PackedScene`, `preload("x.tscn").instantiate()` | not yet | Instance scenes in the editor/MCP; at runtime build nodes in code. |
+| `PackedScene`, `load()` / `preload("x.tscn")`, `instantiate()` | `load("res://x.scene.json").instantiate()` | One `load`; it is safe at module top level, so it covers `preload` too. |
+| `get_tree().change_scene_to_file()`, `change_scene_to_packed()`, `reload_current_scene()` | `getTree().changeSceneToFile()`, `changeSceneToPacked()`, `reloadCurrentScene()` | Deferred to the end of the frame, like Godot 4. |
 
 ## Deliberate differences
 
