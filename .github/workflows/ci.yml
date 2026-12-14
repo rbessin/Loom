@@ -35,6 +35,16 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm lint
 
+  docs:
+    name: Docs site
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      # Fails on a dead link or a page that doesn't compile. Deployed by docs.yml on main.
+      - run: pnpm docs:build
+
   unit:
     name: Unit (${{ matrix.slice }})
     runs-on: ubuntu-latest

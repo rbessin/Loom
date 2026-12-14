@@ -15,11 +15,13 @@ Key facts for writing Loom code:
 
 ## Guides
 
+- [Tutorial: your first game](tutorial/first-game.md): a small platformer built step by step in the editor, with the equivalent MCP calls
 - [Getting started](guide/getting-started.md): install, connect Claude Code, start a project, the editor
 - [Concepts](guide/concepts.md): project layout, nodes, scenes, props, scripts and lifecycle, signals, groups, physics, input, determinism, play mode
 - [Building games as an agent](guide/agent-workflow.md): the MCP workflow, testing mechanics with step and watch, common mistakes
 - [Godot to Loom](guide/godot-to-loom.md): GDScript-to-TypeScript name mapping, node type mapping, deliberate differences
 - [Art and assets](guide/assets.md): images, sprite sheets as SpriteFrames files, AnimatedSprite2D, previewing assets, sound
+- [Glossary](guide/glossary.md): every Loom term in plain words
 
 ## Recipes
 
@@ -38,5 +40,7 @@ Key facts for writing Loom code:
 
 ## Optional
 
+- [How Loom works](project/how-loom-works.md): the pieces (runtime, editor, bridge), the frame loop, how an edit flows (for contributors)
+- [Working on Loom](project/working-on-loom.md): building from source, tests, CI, PR workflow (for contributors)
 - [Engine model](engine-model.md): architecture and design decisions (for engine contributors)
 - [Everything in one file](llms-full.txt): this index, the guides, the recipes and the full reference
