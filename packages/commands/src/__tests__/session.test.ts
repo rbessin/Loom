@@ -267,6 +267,59 @@ export class Main extends Node2D {
     expect(await call("get_tree", { source: "game" })).toMatch(/Spawned \(Node2D\) script=res:\/\/scripts\/Enemy.ts/);
   });
 
+  test("editing an imported script reloads the scripts that import it", async () => {
+    const enemy = (hp: number) => compile(`import { Node2D } from "@loom/runtime";\nexport class Enemy extends Node2D { hp = ${hp}; }`);
+    await call("new_scene", { rootType: "Node2D", name: "Main" });
+    await call("load_script", { path: "res://scripts/Enemy.ts", code: enemy(1) });
+    await call("load_script", {
+      path: "res://scripts/Boss.ts",
+      code: compile(`import { Enemy } from "./Enemy";\nexport class Boss extends Enemy { armor = 2; }`),
+    });
+    await call("load_script", {
+      path: "res://scripts/Main.ts",
+      code: compile(`import { Node2D } from "@loom/runtime";
+import { Boss } from "./Boss";
+export class Main extends Node2D {
+  ready() { const b = new Boss(); b.name = "Spawned"; this.addChild(b); }
+}`),
+    });
+    await call("attach_script", { path: ".", script: "res://scripts/Main.ts" });
+    const out = await call("load_script", { path: "res://scripts/Enemy.ts", code: enemy(5) });
+    expect(out).toContain("Also reloaded the scripts that import it: res://scripts/Boss.ts, res://scripts/Main.ts.");
+    await call("play");
+    expect(await call("step", { frames: 1, watch: ["/Main/Spawned.hp"] })).toContain("/Main/Spawned.hp = 5");
+    await call("stop");
+    // An edit that breaks an importer is reported, not silent.
+    const broken = await call("load_script", { path: "res://scripts/Enemy.ts", code: compile(`import { Node2D } from "@loom/runtime";\nexport class Foe extends Node2D {}`) });
+    expect(broken).toMatch(/Scripts that import it failed to reload[^]*res:\/\/scripts\/Boss.ts: /);
+  });
+
+  test("importers reload after every script they import, whatever the load order", async () => {
+    const enemy = (hp: number) => compile(`import { Node2D } from "@loom/runtime";\nexport class Enemy extends Node2D { hp = ${hp}; }`);
+    const boss = compile(`import { Enemy } from "./Enemy";\nexport class Boss extends Enemy { armor = 2; }`);
+    await call("new_scene", { rootType: "Node2D", name: "Main" });
+    await call("load_script", { path: "res://scripts/Enemy.ts", code: enemy(1) });
+    await call("load_script", { path: "res://scripts/Boss.ts", code: boss });
+    await call("load_script", {
+      path: "res://scripts/Main.ts",
+      code: compile(`import { Node2D } from "@loom/runtime";
+import { Enemy } from "./Enemy";
+import { Boss } from "./Boss";
+export class Main extends Node2D {
+  ready() { const b = new Boss(); b.name = "Spawned"; this.addChild(b); if (!(b instanceof Enemy)) throw new Error("stale Enemy"); }
+}`),
+    });
+    // Boss is now loaded after Main, so plain load order would reload Main before Boss.
+    session.unloadScript("res://scripts/Boss.ts");
+    await call("load_script", { path: "res://scripts/Boss.ts", code: boss });
+    await call("attach_script", { path: ".", script: "res://scripts/Main.ts" });
+    const out = await call("load_script", { path: "res://scripts/Enemy.ts", code: enemy(7) });
+    expect(out).toContain("Also reloaded the scripts that import it: res://scripts/Boss.ts, res://scripts/Main.ts.");
+    await call("play");
+    expect(await call("step", { frames: 1, watch: ["/Main/Spawned.hp"] })).toContain("/Main/Spawned.hp = 7");
+    await call("stop");
+  });
+
   test("play, send_input, step with watch, stop leaves the scene untouched", async () => {
     await call("new_scene", { rootType: "Node2D", name: "Level" });
     await call("load_script", { path: "res://scripts/Player.ts", code: compile(PLAYER) });
