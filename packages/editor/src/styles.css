@@ -1,6 +1,7 @@
 /*
  * Loom editor styles. Everything visual comes from the tokens below; components never use raw
- * colors. Themes override the tokens on <html data-theme="…">.
+ * colors. :root is the default theme (Thread); others override tokens on <html data-theme="…">
+ * and are listed in theme.ts.
  */
 
 /* ── Tokens ─────────────────────────────────────────────────────────────── */
@@ -32,53 +33,16 @@
   --panel-head-h: 30px;
 
   /* radius */
-  --r-sm: 4px;
-  --r-md: 6px;
-  --r-lg: 10px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 14px;
   --r-pill: 999px;
 
   /* motion */
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --t-fast: 90ms;
 
-  /* Graphite (default) */
-  --bg-0: #0b0c0e;
-  --bg-1: #141518;
-  --bg-2: #1a1b1f;
-  --bg-3: #232429;
-  --bg-input: #0f1012;
-  --bg-overlay: #1c1d22;
-  --border: #25262b;
-  --border-strong: #34353c;
-  --text: #e8e9ec;
-  --text-2: #a3a5ad;
-  --text-3: #6d7079;
-  --accent: #8b9bff;
-  --accent-hover: #a3b0ff;
-  --accent-ink: #0c0f24;
-  --accent-soft: rgb(139 155 255 / 0.14);
-  --accent-line: rgb(139 155 255 / 0.55);
-  --ok: #4ad295;
-  --warn: #f2c14e;
-  --danger: #ff6b6b;
-  --danger-soft: rgb(255 107 107 / 0.12);
-  --play: #3ccf86;
-  --play-ink: #04190e;
-  --axis-x: #ff6b6b;
-  --axis-y: #6ee08b;
-  --node-logic: #c3c7d1;
-  --node-spatial: #8b9bff;
-  --node-visual: #5fd0ff;
-  --node-physics: #6ee08b;
-  --node-view: #c792ff;
-  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
-  --shadow-2: 0 12px 40px rgb(0 0 0 / 0.55), 0 0 0 1px var(--border-strong);
-  --viewport-bg: #0e0f12;
-  color-scheme: dark;
-}
-
-/* Direction B: Thread. Warm plum surfaces, coral accent, rounder and friendlier. */
-[data-theme="thread"] {
+  /* Thread (default): warm plum surfaces, coral accent. */
   --bg-0: #0f0d14;
   --bg-1: #17141e;
   --bg-2: #1e1a27;
@@ -95,20 +59,57 @@
   --accent-ink: #250c04;
   --accent-soft: rgb(255 122 89 / 0.15);
   --accent-line: rgb(255 122 89 / 0.6);
+  --ok: #4ad295;
+  --warn: #f2c14e;
+  --danger: #ff6b6b;
+  --danger-soft: rgb(255 107 107 / 0.12);
   --play: #ffb547;
   --play-ink: #2a1600;
+  --axis-x: #ff6b6b;
+  --axis-y: #6ee08b;
   --node-logic: #cfc6dc;
   --node-spatial: #ff9d7e;
   --node-visual: #ffd36e;
   --node-physics: #7fe3b0;
   --node-view: #c9a0ff;
-  --r-sm: 6px;
-  --r-md: 8px;
-  --r-lg: 14px;
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-2: 0 12px 40px rgb(0 0 0 / 0.55), 0 0 0 1px var(--border-strong);
   --viewport-bg: #0c0a10;
+  color-scheme: dark;
 }
 
-/* Direction C: Blueprint. Deep slate-blue, teal accent, mono labels, square corners. */
+/* Graphite: neutral near-black, periwinkle accent, tighter corners. */
+[data-theme="graphite"] {
+  --bg-0: #0b0c0e;
+  --bg-1: #141518;
+  --bg-2: #1a1b1f;
+  --bg-3: #232429;
+  --bg-input: #0f1012;
+  --bg-overlay: #1c1d22;
+  --border: #25262b;
+  --border-strong: #34353c;
+  --text: #e8e9ec;
+  --text-2: #a3a5ad;
+  --text-3: #6d7079;
+  --accent: #8b9bff;
+  --accent-hover: #a3b0ff;
+  --accent-ink: #0c0f24;
+  --accent-soft: rgb(139 155 255 / 0.14);
+  --accent-line: rgb(139 155 255 / 0.55);
+  --play: #3ccf86;
+  --play-ink: #04190e;
+  --node-logic: #c3c7d1;
+  --node-spatial: #8b9bff;
+  --node-visual: #5fd0ff;
+  --node-physics: #6ee08b;
+  --node-view: #c792ff;
+  --viewport-bg: #0e0f12;
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 10px;
+}
+
+/* Blueprint: deep slate-blue, teal accent, mono labels, square corners. */
 [data-theme="blueprint"] {
   --font-label: var(--font-mono);
   --label-case: uppercase;

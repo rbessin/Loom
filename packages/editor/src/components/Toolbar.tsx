@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { useApp } from "../hooks";
+import { THEMES, currentTheme, setTheme, type ThemeId } from "../theme";
 import { sceneName, type Tool } from "../engine";
 import { Icon, LoomMark, type IconName } from "./icons";
 
@@ -32,6 +34,7 @@ export function Toolbar() {
   const s = app.session;
   const st = s.stack;
   const playing = s.isPlaying;
+  const [theme, setThemeState] = useState(currentTheme);
   return (
     <header className="toolbar">
       <div className="tb-group brand-group">
@@ -94,6 +97,24 @@ export function Toolbar() {
           <span className="dot" />
           {CONNECTION_LABEL[app.connection]}
         </span>
+        <select
+          className="compact theme-select"
+          value={theme}
+          onChange={(e) => {
+            const id = e.target.value as ThemeId;
+            setTheme(id);
+            setThemeState(id);
+          }}
+          title="Editor theme"
+          aria-label="Editor theme"
+          data-testid="theme"
+        >
+          {THEMES.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.label}
+            </option>
+          ))}
+        </select>
         <button
           className={`icon-btn toggle${app.showShapesInGame ? " active" : ""}`}
           onClick={() => ((app.showShapesInGame = !app.showShapesInGame), app.bump())}

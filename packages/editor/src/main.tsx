@@ -5,10 +5,10 @@ import { App } from "./components/App";
 import { EditorApp } from "./engine";
 import { AppContext } from "./hooks";
 import "./styles.css";
+import { initTheme } from "./theme";
 
 const params = new URLSearchParams(location.search);
-// Visual direction under review (?theme=graphite|thread|blueprint).
-document.documentElement.dataset.theme = params.get("theme") ?? localStorage.getItem("loom-theme") ?? "graphite";
+initTheme(params);
 
 /** Served by a Loom bridge (or pointed at one with ?ws=)? Otherwise the editor opens local folders. */
 async function findBridge(): Promise<{ ws: string; res: string } | null> {
