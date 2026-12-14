@@ -7,9 +7,10 @@ import { build } from "esbuild";
 const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
 execFileSync(process.execPath, [tsc, "-p", "../runtime/tsconfig.json", "--declaration", "--emitDeclarationOnly", "--sourceMap", "false", "--outDir", "dist/types/runtime"], { stdio: "inherit" });
 
+// cli.js runs the MCP server; index.js is the library (the desktop app embeds the Bridge).
 await build({
-  entryPoints: ["src/cli.ts"],
-  outfile: "dist/cli.js",
+  entryPoints: { cli: "src/cli.ts", index: "src/index.ts" },
+  outdir: "dist",
   bundle: true,
   platform: "node",
   format: "esm",
