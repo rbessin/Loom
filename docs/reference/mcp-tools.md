@@ -4,7 +4,7 @@
 
 The `loom` MCP server (`loom-mcp`, started by `.mcp.json` or `node packages/mcp/dist/cli.js --project <dir>`) exposes these tools. Node arguments are paths (`/Level/Player`, or `Player` relative to the scene root). Errors say what exists instead and what to do next.
 
-[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [get_script_api](#get_script_api) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [delete_file](#delete_file) · [search_assets](#search_assets) · [import_asset](#import_asset) · [create_image_from_svg](#create_image_from_svg) · [create_pixel_sprite](#create_pixel_sprite) · [create_sound](#create_sound) · [create_sprite_frames](#create_sprite_frames) · [preview_asset](#preview_asset) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
+[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [get_script_api](#get_script_api) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [delete_file](#delete_file) · [search_assets](#search_assets) · [import_asset](#import_asset) · [create_image_from_svg](#create_image_from_svg) · [create_pixel_sprite](#create_pixel_sprite) · [create_sound](#create_sound) · [create_sprite_frames](#create_sprite_frames) · [preview_asset](#preview_asset) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [user_data](#user_data) · [screenshot](#screenshot)
 
 ## get_status
 
@@ -49,7 +49,7 @@ _Read-only._
 
 ## get_script_api
 
-The script API beyond node types: Vector2, Rect2, Transform2D, Color, Signal, SceneTree, PackedScene, Tween, PropertyTweener, InputEvent, RandomNumberGenerator, KinematicCollision2D, Input, and the free functions ("globals": print, randf, clamp, ...). SceneTree is getTree(), RandomNumberGenerator is tree.rng. Without name: the list. With name: every constructor, method and property with its signature. Node types are in list_node_types.
+The script API beyond node types: Vector2, Rect2, Transform2D, Color, Signal, SceneTree, PackedScene, Tween, PropertyTweener, InputEvent, RandomNumberGenerator, KinematicCollision2D, UserStorage, Input, and the free functions ("globals": print, randf, clamp, ...). SceneTree is getTree(), RandomNumberGenerator is tree.rng. Without name: the list. With name: every constructor, method and property with its signature. Node types are in list_node_types.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -414,6 +414,16 @@ Log entries (print output, warnings, script errors with node paths). Each entry 
 
 _Read-only._
 
+## user_data
+
+The game's saved user:// files (what scripts write with saveData). action "list" (default), "read" or "delete" a path, "write" content to a path (stage a save to test loading), or "clear" everything to test a first run. Kept across play/stop; stored in the project's .loom/user folder.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `action` | "list" \| "read" \| "write" \| "delete" \| "clear" |  |  |
+| `path` | string |  | e.g. "user://save.json" |
+| `content` | string |  | For write: the file's text (JSON for saveData files) |
+
 ## screenshot
 
 PNG of the running game, or of the edited scene as the game camera sees it. Needs a browser tab (the editor or the player) to be open. collisions: true outlines collision shapes.
@@ -449,6 +459,7 @@ Key facts:
 - Mouse: Button nodes (under a CanvasLayer for menus) emit pressed on click. Scripts read getGlobalMousePosition()/getLocalMousePosition(), Input.isMouseButtonPressed(0), or mouse events in input(event). Test with send_input {"pointer": "click", "at": "Hud/Start"} then step 2 frames.
 - Spawning: build the prefab as its own saved scene, then in a script: const Bullet = load("res://scenes/Bullet.scene.json") (top level is fine); const b = Bullet.instantiate<Area2D>(); b.position = ...; this.addChild(b). Restart: this.getTree().reloadCurrentScene(). Switch: this.getTree().changeSceneToFile(path). Scene changes happen at the end of the frame.
 - Tweens: const t = this.createTween(); t.tweenProperty(this, "position", new Vector2(300, 100), 0.4).setTrans("sine").setEase("out"); t.tweenCallback(() => ...). Sequential by default, t.parallel() runs the next one alongside, t.setLoops() repeats forever, "modulate:a" tweens one component.
+- Saving: saveData("user://save.json", plainData) / loadData<T>(path) (null if none), imported from "@loom/runtime". Plain JSON only (store a Vector2 as [x, y]). Saves survive stop/play; inspect or stage them with user_data.
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
 - Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Find free art with search_assets (look at the numbered thumbnails, keep one style), copy it in with import_asset (it packs animation frames into a .frames.json). Turn other sprite sheets into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3". Nothing in the library fits? create_pixel_sprite (palette-constrained pixel art), create_image_from_svg (vector shapes) and create_sound (retro sfx presets) make assets.
 - Sound: AudioStreamPlayer (stream "res://assets/jump.ogg", play(), volumeDb, loop, finished). Headless runs are silent; step lists "Sounds played:" so you can check a sound fires.

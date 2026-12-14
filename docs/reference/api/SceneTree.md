@@ -16,6 +16,7 @@ Owns the node hierarchy and runs the frame loop.
 - `renderer: Renderer | null`
 - `logger: Logger` (read-only)
 - `rng: RandomNumberGenerator` (read-only)
+- `storage: UserStorage` (read-only) — The game's user:// files. Scripts use saveData/loadData; this is the raw text store.
 - `viewportSize: Vector2` (read-only)
 - `resources: ResourceLibrary` (read-only) — Resource files (SpriteFrames) nodes can read synchronously.
 - `audio: AudioBackend` (read-only) — Sound output (Web Audio in the browser, NullAudioBackend headless).
