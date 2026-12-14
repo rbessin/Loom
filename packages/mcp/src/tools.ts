@@ -16,6 +16,7 @@ Key facts:
 - Bouncy walls: StaticBody2D and RigidBody2D have bounce (0..1, larger of the two wins) and friction (smaller wins).
 - Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
+- Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Turn a sprite sheet into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3".
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
 - Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").
 - The human may have the Loom editor open (get_status says so): your edits show up live there, and they can edit too. When they say "this" or "the selected node", get_status shows the editor selection. Their unsaved edits are part of the scene you see.
@@ -118,6 +119,37 @@ export function createMcpServer(bridge: Bridge): McpServer {
     "Writes any project file. .ts files are compiled and loaded like write_script; .scene.json files are validated; loom.project.json is applied (e.g. to add input actions).",
     { path: z.string(), content: z.string() },
     (a) => bridge.writeFile(a.path as string, a.content as string),
+  );
+  tool(
+    "create_sprite_frames",
+    "Makes a SpriteFrames file (.frames.json) from a PNG: cut it into frames with grid (uniform cells), atlas (a Starling/Kenney XML or TexturePacker JSON file next to the sheet) or frames (named [x, y, w, h]), and define animations. AnimatedSprite2D plays it (spriteFrames prop); Sprite2D can show one frame (texture \"res://x.frames.json#name\"). Check the result with preview_asset.",
+    {
+      path: z.string().describe('File to write, e.g. "res://assets/hero.frames.json"'),
+      image: z.string().describe('The PNG, e.g. "res://assets/hero.png"'),
+      grid: z
+        .object({ frameSize: z.tuple([z.number().int().min(1), z.number().int().min(1)]), margin: z.tuple([z.number(), z.number()]).optional(), spacing: z.tuple([z.number(), z.number()]).optional() })
+        .optional()
+        .describe('Uniform cells, e.g. {"frameSize": [16, 16]} (Kenney "packed" sheets) or {"frameSize": [16, 16], "spacing": [1, 1]}. Cells are named "0", "1", ... row by row.'),
+      atlas: z.string().optional().describe('Atlas description, e.g. "res://assets/sheet.xml". Frame names come from it, without ".png".'),
+      frames: z.record(z.tuple([z.number(), z.number(), z.number(), z.number()])).optional().describe('Named rectangles, e.g. {"idle": [0, 0, 32, 32]}'),
+      animations: z
+        .record(z.object({ frames: z.array(z.union([z.string(), z.number()])).optional(), prefix: z.string().optional(), fps: z.number().positive().optional(), loop: z.boolean().optional() }))
+        .optional()
+        .describe('e.g. {"run": {"frames": [4, 5, 6, 7], "fps": 10}, "walk": {"prefix": "character_walk"}, "die": {"frames": [8, 9], "loop": false}}. fps defaults to 8, loop to true.'),
+    },
+    (a) => bridge.createSpriteFrames(strip(a) as Parameters<Bridge["createSpriteFrames"]>[0]),
+  );
+  tool(
+    "preview_asset",
+    "Shows an image file so you can see what an asset looks like before using it: a PNG (scaled up for pixel art), a SpriteFrames file (the sheet with every frame outlined, plus its frame names and animations), one frame, or one animation as a strip. No browser needed.",
+    {
+      path: z.string().describe('A .png or .frames.json file, e.g. "res://assets/hero.frames.json"'),
+      frame: z.string().optional().describe("SpriteFrames only: one frame by name or grid index"),
+      animation: z.string().optional().describe("SpriteFrames only: an animation's frames left to right"),
+      maxSize: z.number().int().optional().describe("Target size of the longest side in px (default 256)"),
+    },
+    async (a) => bridge.previewAsset(strip(a) as Parameters<Bridge["previewAsset"]>[0]),
+    true,
   );
   tool(
     "new_scene",
