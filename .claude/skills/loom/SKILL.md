@@ -71,6 +71,7 @@ Names are Godot 4's in camelCase. Everything comes from `"@loom/runtime"`. Lifec
 - Every physics body and `Area2D` needs a `CollisionShape2D` child (`shape`: `"rectangle"` with `size`, `"circle"` with `radius`, `"capsule"` with `radius` + `height`).
 - `CharacterBody2D` has no gravity of its own. `velocity` is pixels/second; don't multiply it by `delta` before `moveAndSlide()`.
 - Stomps: `moveAndSlide` zeroes `velocity.y` on landing before `Area2D` signals fire. Check `getSlideCollision(i)` right after `moveAndSlide()`: collider in `"enemies"` and `getNormal().y < -0.7` means a stomp.
+- Bouncing balls and ricochets: a `CharacterBody2D` with `const c = this.moveAndCollide(this.velocity.mul(delta))`, then `if (c) this.velocity = this.velocity.bounce(c.getNormal())`. To know what hit a `RigidBody2D`, set `contactMonitor: true` and connect `bodyEntered`.
 - Moving platforms are `AnimatableBody2D` with `position` set in `physicsProcess`; characters ride them. Conveyors: `StaticBody2D.constantLinearVelocity`.
 - HUD and menus go under a `CanvasLayer` (screen space, 0,0 = top-left, ignores the camera). `uniqueName: true` + `$("%Score")` finds a node anywhere in the scene.
 - Signal handlers connected in code are arrow-function fields, so `this` is bound.

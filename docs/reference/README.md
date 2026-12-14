@@ -35,6 +35,6 @@ Generated from the engine: prop schemas and signals come from the node registry 
 - [SceneTree](api/SceneTree.md) — Owns the node hierarchy and runs the frame loop.
 - [InputEvent](api/InputEvent.md) — An input event delivered to `input()` / `unhandledInput()` hooks.
 - [RandomNumberGenerator](api/RandomNumberGenerator.md) — Seeded PRNG (sfc32).
-- [KinematicCollision2D](api/KinematicCollision2D.md) — One collision from the last moveAndSlide(): what was hit, where, and the contact normal.
+- [KinematicCollision2D](api/KinematicCollision2D.md) — One collision: what was hit, where, and the contact normal.
 - [Input](api/Input.md) — Global input singleton: actions, axes, mouse position.
 - [Global functions](api/globals.md) — `prop`, `signal`, `print`, random numbers, math helpers.
