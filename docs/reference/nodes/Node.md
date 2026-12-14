@@ -2,7 +2,7 @@
 
 # Node
 
-**Inherited by:** [CanvasItem](CanvasItem.md), [CanvasLayer](CanvasLayer.md), [Timer](Timer.md)
+**Inherited by:** [CanvasItem](CanvasItem.md), [CanvasLayer](CanvasLayer.md), [AudioStreamPlayer](AudioStreamPlayer.md), [Timer](Timer.md)
 
 Base node. No transform; use for grouping and pure logic.
 

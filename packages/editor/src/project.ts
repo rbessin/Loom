@@ -1,4 +1,4 @@
-import { parseSceneFile, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
+import { audioLength, isAudioPath, isSpriteFramesPath, parseSceneFile, parseSpriteFrames, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
 import { compileScriptWith, isExportedAsset, ScriptCompileError, type EditorSession, type GameManifest, type TransformFn } from "@loom/commands";
 import type { BridgeConnection, ProjectFile } from "./backend";
 
@@ -143,6 +143,14 @@ export class FolderProject implements ProjectBackend {
       throw new Error(`This folder has no ${PROJECT_FILE}, so it isn't a Loom project. Pick the folder that contains it.`);
     }
     this.session.setProject(JSON.parse(await this.read(`res://${PROJECT_FILE}`)));
+    for (const p of this.paths().filter(isAudioPath)) await this.registerSound(p);
+    for (const p of this.paths().filter(isSpriteFramesPath)) {
+      try {
+        this.session.resources.setSpriteFrames(p, await this.read(p));
+      } catch (e) {
+        problems.push(`${p}: ${(e as Error).message}`);
+      }
+    }
     for (const p of this.paths().filter((p) => p.endsWith(".scene.json"))) {
       try {
         this.session.scenes.set(p, parseSceneFile(await this.read(p), p));
@@ -225,6 +233,8 @@ export class FolderProject implements ProjectBackend {
       try {
         if (p === `res://${PROJECT_FILE}`) this.session.setProject(JSON.parse(await this.read(p)));
         else if (isScript(p)) await this.reloadScript(p, await this.read(p));
+        else if (isSpriteFramesPath(p)) this.session.resources.setSpriteFrames(p, await this.read(p));
+        else if (isAudioPath(p)) await this.registerSound(p);
         else if (p.endsWith(".scene.json")) {
           const file = parseSceneFile(await this.read(p), p);
           this.session.scenes.set(p, file);
@@ -237,6 +247,7 @@ export class FolderProject implements ProjectBackend {
     for (const p of removed) {
       if (isScript(p)) this.session.unloadScript(p);
       else if (p.endsWith(".scene.json")) this.session.markSceneFileDeleted(p);
+      else if (isSpriteFramesPath(p) || isAudioPath(p)) this.session.resources.delete(p);
       this.dropUrl(p);
     }
     this.onChange?.([...changed, ...removed]);
@@ -276,6 +287,12 @@ export class FolderProject implements ProjectBackend {
     return (await this.entry(path).handle.getFile()).text();
   }
 
+  /** Reads a sound's length from its headers so AudioStreamPlayer can emit finished. */
+  private async registerSound(path: string): Promise<void> {
+    const bytes = new Uint8Array(await (await this.entry(path).handle.getFile()).arrayBuffer());
+    this.session.resources.setAudioLength(path, audioLength(bytes));
+  }
+
   private async fileHandle(path: string): Promise<FileSystemFileHandle> {
     const parts = path.slice("res://".length).split("/");
     let dir = this.root;
@@ -307,6 +324,7 @@ export class FolderProject implements ProjectBackend {
       }
     }
     if (path.endsWith(".scene.json")) this.session.scenes.set(path, parseSceneFile(content, path));
+    if (isSpriteFramesPath(path)) this.session.resources.setSpriteFrames(path, content);
     if (path === `res://${PROJECT_FILE}`) this.session.setProject(JSON.parse(content));
     return { message: `Saved ${path}.` };
   }
@@ -314,6 +332,7 @@ export class FolderProject implements ProjectBackend {
   async writeBinary(path: string, bytes: Uint8Array): Promise<string> {
     await this.writeRaw(path, bytes);
     this.dropUrl(path);
+    if (isAudioPath(path)) await this.registerSound(path);
     return `Imported ${path}.`;
   }
 
@@ -356,9 +375,11 @@ export class FolderProject implements ProjectBackend {
     if (!this.entries.has(main)) throw new Error(`The main scene ${main} doesn't exist.`);
     const scenes: Record<string, unknown> = {};
     const scripts: Record<string, string> = {};
+    const resources: Record<string, unknown> = {};
     const errors: string[] = [];
     for (const p of this.paths()) {
       if (p.endsWith(".scene.json")) scenes[p] = parseSceneFile(await this.read(p), p);
+      else if (isSpriteFramesPath(p)) resources[p] = parseSpriteFrames(await this.read(p), p).file;
       else if (isScript(p)) {
         try {
           scripts[p] = await compileInBrowser(p, await this.read(p));
@@ -397,7 +418,9 @@ export class FolderProject implements ProjectBackend {
       await put(`res/${rel}`, await this.entry(p).handle.getFile());
       assets++;
     }
-    const manifest: GameManifest = { format: "loom.game", version: 1, project: raw, scenes, scripts };
+    const audio: Record<string, number | null> = {};
+    for (const p of this.paths().filter(isAudioPath)) audio[p] = this.session.resources.getAudioLength(p);
+    const manifest: GameManifest = { format: "loom.game", version: 1, project: raw, scenes, scripts, resources, audio };
     await put("game.json", JSON.stringify(manifest));
     const lines = [
       `Exported to export/web/ in the project folder (${Object.keys(scenes).length} scenes, ${Object.keys(scripts).length} scripts, ${assets} asset files).`,
