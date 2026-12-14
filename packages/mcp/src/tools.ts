@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import type { HostMethod } from "@loom/commands";
 import type { Bridge } from "./bridge";
 
 export const SERVER_INSTRUCTIONS = `Loom is a 2D game engine. Games are trees of nodes (Godot-style) saved as .scene.json files, with behavior in TypeScript scripts.
@@ -67,7 +68,7 @@ export function createMcpServer(bridge: Bridge): McpServer {
       },
     );
   };
-  const call = async (method: string, params: Record<string, unknown>, mutates = false) => (await bridge.call(method, params, mutates)).text;
+  const call = async (method: HostMethod, params: Record<string, unknown>) => (await bridge.call(method, params)).text;
   const strip = (args: Record<string, unknown>) => Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
 
   // ---------------------------------------------------------------- inspect
@@ -158,33 +159,33 @@ export function createMcpServer(bridge: Bridge): McpServer {
         .optional()
         .describe('Nodes to create under it, each {type, name?, props?, script?, children?}. e.g. [{"type":"CollisionShape2D","props":{"size":[40,400]}},{"type":"ColorRect","props":{"size":[40,400]}}]'),
     },
-    (a) => call("add_node", strip(a), true),
+    (a) => call("add_node", strip(a)),
   );
   tool(
     "set_prop",
     'Sets one prop (prop + value) or several at once (props). On nodes inside an instance this stores an override. With source "game" it changes the running game instead (no undo, not saved): props, script fields like coins, globalPosition or linearVelocity. Use that to set up test situations (e.g. put the player above an enemy) without editing the scene.',
     { path: pathArg, prop: z.string().optional(), value: z.any().optional(), props: z.record(z.any()).optional(), source: sourceArg },
-    (a) => call("set_prop", strip(a), a.source !== "game"),
+    (a) => call("set_prop", strip(a)),
   );
-  tool("delete_node", "Deletes a node and its children (and connections involving them).", { path: pathArg }, (a) => call("delete_node", a, true));
-  tool("rename_node", "Renames a node.", { path: pathArg, name: z.string() }, (a) => call("rename_node", a, true));
+  tool("delete_node", "Deletes a node and its children (and connections involving them).", { path: pathArg }, (a) => call("delete_node", a));
+  tool("rename_node", "Renames a node.", { path: pathArg, name: z.string() }, (a) => call("rename_node", a));
   tool(
     "reparent_node",
     "Moves a node under a new parent, keeping its on-screen position by default.",
     { path: pathArg, newParent: pathArg, index: z.number().int().optional(), keepGlobalTransform: z.boolean().optional() },
-    (a) => call("reparent_node", strip(a), true),
+    (a) => call("reparent_node", strip(a)),
   );
   tool(
     "instance_scene",
     "Adds an instance of another scene file (like a prefab). props override the instance root's props; use set_prop on instance children for further overrides.",
     { parent: pathArg, scene: z.string().describe('e.g. "res://scenes/Enemy.scene.json"'), name: z.string().optional(), props: z.record(z.any()).optional(), index: z.number().int().optional() },
-    (a) => call("instance_scene", strip(a), true),
+    (a) => call("instance_scene", strip(a)),
   );
   tool(
     "attach_script",
     "Attaches a loaded script to a node (script's base type must match the node type). Pass script: null to detach.",
     { path: pathArg, script: z.string().nullable() },
-    (a) => call("attach_script", a, true),
+    (a) => call("attach_script", a),
   );
   tool(
     "connect_signal",
@@ -192,14 +193,14 @@ export function createMcpServer(bridge: Bridge): McpServer {
     { from: pathArg, signal: z.string(), to: pathArg, method: z.string(), oneShot: z.boolean().optional(), deferred: z.boolean().optional() },
     (a) => {
       const flags = a.oneShot || a.deferred ? { ...(a.oneShot ? { oneShot: true } : {}), ...(a.deferred ? { deferred: true } : {}) } : undefined;
-      return call("connect_signal", { from: a.from, signal: a.signal, to: a.to, method: a.method, ...(flags ? { flags } : {}) }, true);
+      return call("connect_signal", { from: a.from, signal: a.signal, to: a.to, method: a.method, ...(flags ? { flags } : {}) });
     },
   );
-  tool("disconnect_signal", "Removes a signal connection.", { from: pathArg, signal: z.string(), to: pathArg, method: z.string() }, (a) => call("disconnect_signal", a, true));
-  tool("add_to_group", "Adds a node to a group (groups are saved; use them to tag enemies, pickups, ...).", { path: pathArg, group: z.string() }, (a) => call("add_to_group", a, true));
-  tool("remove_from_group", "Removes a node from a group.", { path: pathArg, group: z.string() }, (a) => call("remove_from_group", a, true));
-  tool("undo", "Undoes the last edit.", {}, () => call("undo", {}, true));
-  tool("redo", "Redoes the last undone edit.", {}, () => call("redo", {}, true));
+  tool("disconnect_signal", "Removes a signal connection.", { from: pathArg, signal: z.string(), to: pathArg, method: z.string() }, (a) => call("disconnect_signal", a));
+  tool("add_to_group", "Adds a node to a group (groups are saved; use them to tag enemies, pickups, ...).", { path: pathArg, group: z.string() }, (a) => call("add_to_group", a));
+  tool("remove_from_group", "Removes a node from a group.", { path: pathArg, group: z.string() }, (a) => call("remove_from_group", a));
+  tool("undo", "Undoes the last edit.", {}, () => call("undo", {}));
+  tool("redo", "Redoes the last undone edit.", {}, () => call("redo", {}));
 
   // ---------------------------------------------------------------- run
   tool(

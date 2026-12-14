@@ -3,14 +3,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
-import type { RpcResponse, RpcResult } from "@loom/commands";
+import type { HostMethod, RpcResponse, RpcResult } from "@loom/commands";
 import type { WebSocket } from "ws";
 
 /** Something that runs an EditorSession and answers RPC calls: a worker thread (headless) or a browser tab. */
 export interface Host {
   readonly kind: "headless" | "browser";
   readonly label: string;
-  call(method: string, params?: Record<string, unknown>): Promise<RpcResult>;
+  call(method: HostMethod, params?: Record<string, unknown>): Promise<RpcResult>;
   close(): void;
 }
 
@@ -105,7 +105,7 @@ export class HeadlessHost implements Host {
     this.pending.clear();
   }
 
-  async call(method: string, params: Record<string, unknown> = {}): Promise<RpcResult> {
+  async call(method: HostMethod, params: Record<string, unknown> = {}): Promise<RpcResult> {
     if (this.closed) throw new HostCallError("The headless engine is shut down.");
     const worker = await this.worker;
     const id = this.nextId++;
@@ -182,7 +182,7 @@ export class BrowserHost implements Host {
     });
   }
 
-  call(method: string, params: Record<string, unknown> = {}, timeoutMs = 30000): Promise<RpcResult> {
+  call(method: HostMethod, params: Record<string, unknown> = {}, timeoutMs = 30000): Promise<RpcResult> {
     if (this.closed) return Promise.reject(new HostCallError("The browser tab is disconnected."));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
