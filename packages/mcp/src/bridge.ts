@@ -77,6 +77,8 @@ export class Bridge {
   constructor(private readonly options: BridgeOptions) {
     this.project = new Project(options.projectDir);
     this.project.onWrite = (p) => this.notifyFilesChanged(p);
+    // The headless engine's saves go straight to the project's .loom/user folder.
+    this.headless.session.userStorage.onChange((p, t) => this.persistUserFile(p, t));
     this.ready = this.init();
   }
 
@@ -127,6 +129,7 @@ export class Bridge {
   private async syncHost(host: Host): Promise<string[]> {
     const problems: string[] = [];
     await host.call("set_project", { config: this.project.config });
+    await host.call("set_user_files", { files: this.project.readUserFiles() });
     for (const s of this.project.scenes()) {
       try {
         await host.call("set_scene_file", { path: s, file: JSON.parse(this.project.read(s)) });
@@ -633,10 +636,21 @@ export class Bridge {
         return this.openScene(str("path"), params.discardChanges === true);
       case "new_scene":
         return this.newScene(str("path"), str("rootType"), str("rootName"), params.discardChanges === true, false);
+      case "write_user_file":
+        this.project.writeUserFile(str("path"), typeof params.text === "string" ? params.text : null);
+        return "ok";
       case "export_web":
         return this.exportWeb(typeof params.outDir === "string" ? params.outDir : undefined);
       default:
         throw new ProjectError(`Unknown editor request "${method}".`);
+    }
+  }
+
+  private persistUserFile(userPath: string, text: string | null): void {
+    try {
+      this.project.writeUserFile(userPath, text);
+    } catch (e) {
+      this.log(`Couldn't save ${userPath}: ${(e as Error).message}`);
     }
   }
 
