@@ -9,6 +9,8 @@ import { defaultProjectConfig, normalizeProjectConfig, PROJECT_FILE, stableStrin
 export class ProjectError extends Error {}
 
 const IGNORED_DIRS = new Set(["node_modules", ".git", "dist", ".loom"]);
+/** Top-level folder that export_web writes to; not part of the project. */
+export const EXPORT_DIR = "export";
 
 /** A Loom project folder on disk. All paths in and out are res:// paths. */
 export class Project {
@@ -98,7 +100,7 @@ export class Project {
         if (ent.name.startsWith(".") && ent.name !== ".gitignore") continue;
         const full = path.join(d, ent.name);
         if (ent.isDirectory()) {
-          if (IGNORED_DIRS.has(ent.name)) continue;
+          if (IGNORED_DIRS.has(ent.name) || (d === this.root && ent.name === EXPORT_DIR)) continue;
           if (recursive) visit(full);
           else out.push({ path: this.fromFs(full) + "/", size: 0 });
         } else out.push({ path: this.fromFs(full), size: statSync(full).size });
@@ -122,7 +124,8 @@ export class Project {
       this.watcher = watch(this.root, { recursive: true }, (_event, file) => {
         if (!file) return;
         const fsPath = path.join(this.root, file.toString());
-        if (file.toString().split(/[\\/]/).some((seg) => IGNORED_DIRS.has(seg) || seg.startsWith("."))) return;
+        const segs = file.toString().split(/[\\/]/);
+        if (segs[0] === EXPORT_DIR || segs.some((seg) => IGNORED_DIRS.has(seg) || seg.startsWith("."))) return;
         clearTimeout(pending.get(fsPath));
         pending.set(
           fsPath,

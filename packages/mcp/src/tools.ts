@@ -131,6 +131,12 @@ export function createMcpServer(bridge: Bridge): McpServer {
     },
     (a) => bridge.newScene(a.path as string, (a.rootType as string) ?? "Node2D", a.rootName as string, a.discardChanges === true, a.main as boolean | undefined),
   );
+  tool(
+    "export_web",
+    "Exports the game as a static website: the player, saved scenes, precompiled scripts and assets, starting at the main scene. Default folder is export/web in the project. Save the open scene first; unsaved edits aren't exported.",
+    { outDir: z.string().optional().describe("Absolute folder to write to (default <project>/export/web). It is replaced.") },
+    (a) => bridge.exportWeb(a.outDir as string | undefined),
+  );
   tool("open_scene", "Opens a scene file for editing (refuses if the open scene has unsaved changes unless discardChanges is true).", { path: z.string(), discardChanges: z.boolean().optional() }, (a) =>
     bridge.openScene(a.path as string, a.discardChanges === true),
   );

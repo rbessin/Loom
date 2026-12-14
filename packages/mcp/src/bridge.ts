@@ -7,6 +7,7 @@ import { parseSceneFile, PROJECT_FILE, stableStringify, type SceneFile } from "@
 import type { RpcResult } from "@loom/commands";
 import { WebSocketServer } from "ws";
 import { BrowserHost, HeadlessHost, type Host } from "./hosts";
+import { exportWeb } from "./export";
 import { compileScript, Project, ProjectError } from "./project";
 
 export interface BridgeOptions {
@@ -586,6 +587,19 @@ export class Bridge {
     return `Saved ${target} (${file.nodes.length} node entries, where an instance counts as one; ${file.connections.length} connections).`;
   }
 
+  /** Exports the saved project as a static web game (see exportWeb). */
+  async exportWeb(outDir?: string): Promise<string> {
+    await this.ready;
+    const st = (await this.call("status")).data as { scenePath: string | null; dirty: boolean };
+    const r = await exportWeb(this.project, path.join(this.options.playerDir ?? defaultAppDir("player"), "game"), outDir);
+    const lines = [
+      `Exported to ${r.outDir} (${r.scenes} scenes, ${r.scripts} scripts, ${r.assets} asset files, ${(r.bytes / 1024).toFixed(0)} KB plus the player).`,
+      "It's a static site: upload the folder to any static host (itch.io, GitHub Pages, Netlify), or run `npx serve` in it to try it locally. Opening index.html straight from disk won't work.",
+    ];
+    if (st.dirty) lines.push(`Note: the open scene ${st.scenePath ?? "(unsaved)"} has unsaved changes, which aren't in the export. Save and export again to include them.`);
+    return lines.join("\n");
+  }
+
   // ------------------------------------------------------------------ editor tab requests
 
   /** Requests from the editor UI: file access and saving go through the bridge, which owns the folder. */
@@ -618,6 +632,8 @@ export class Bridge {
         return this.openScene(str("path"), params.discardChanges === true);
       case "new_scene":
         return this.newScene(str("path"), str("rootType"), str("rootName"), params.discardChanges === true, false);
+      case "export_web":
+        return this.exportWeb(typeof params.outDir === "string" ? params.outDir : undefined);
       default:
         throw new ProjectError(`Unknown editor request "${method}".`);
     }

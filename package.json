@@ -12,7 +12,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "dev": "pnpm --filter @loom/editor dev",
-    "mcp": "node packages/mcp/dist/cli.js --project examples/platformer"
+    "mcp": "node packages/mcp/dist/cli.js --project examples/platformer",
+    "export": "node packages/mcp/dist/cli.js export --project examples/platformer"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.0",

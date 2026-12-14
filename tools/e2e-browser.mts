@@ -3,7 +3,8 @@
  * headless Chrome, builds a small level through MCP tools, plays it and saves screenshots.
  * Usage: pnpm test:browser [chromePath]  (or set CHROME_PATH; common install paths are tried)
  */
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -91,6 +92,42 @@ writeFileSync("/tmp/loom-play.png", Buffer.from(shot2.image!, "base64"));
 await tool("stop");
 await page.screenshot({ path: "/tmp/loom-page.png" });
 console.log("console errors:", consoleErrors.length ? consoleErrors : "none");
+
+// Static web export: a plain file server, no bridge, and the game runs from game.json.
+mkdirSync(path.join(dir, "assets"), { recursive: true });
+writeFileSync(path.join(dir, "assets", "dot.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
+await tool("add_node", { parent: ".", type: "Sprite2D", name: "Dot", props: { texture: "res://assets/dot.png", position: [600, 200] } });
+await tool("save_scene");
+const outDir = mkdtempSync(path.join(tmpdir(), "loom-export-"));
+console.log((await tool("export_web", { outDir })).text);
+const types: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".png": "image/png", ".wasm": "application/wasm" };
+const server = createServer((req, res) => {
+  const rel = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname).slice(1) || "index.html";
+  const file = path.join(outDir, rel);
+  if (!file.startsWith(outDir) || !existsSync(file)) return void res.writeHead(404).end();
+  res.writeHead(200, { "Content-Type": types[path.extname(file)] ?? "application/octet-stream" }).end(readFileSync(file));
+});
+await new Promise<void>((r) => server.listen(port + 1, "127.0.0.1", r));
+const gpage = await browser.newPage({ viewport: { width: 900, height: 600 } });
+const gameErrors: string[] = [];
+gpage.on("console", (m) => m.type() === "error" && gameErrors.push(m.text()));
+gpage.on("pageerror", (e) => gameErrors.push(String(e)));
+await gpage.goto(`http://127.0.0.1:${port + 1}/`);
+await gpage.waitForFunction(() => (window as unknown as { loomGame?: unknown }).loomGame, null, { timeout: 15000 });
+await gpage.keyboard.down("ArrowRight");
+await gpage.waitForTimeout(1200);
+await gpage.keyboard.up("ArrowRight");
+const game = await gpage.evaluate(() => {
+  const s = (window as unknown as { loomGame: { session: { gameTree: { currentScene: { getNode(p: string): { position: { x: number; y: number }; isOnFloor(): boolean } } } | null } } }).loomGame.session;
+  const p = s.gameTree!.currentScene.getNode("Player");
+  return { x: p.position.x, y: p.position.y, floor: p.isOnFloor(), title: document.title };
+});
+console.log("exported game:", game);
+await gpage.screenshot({ path: "/tmp/loom-export.png" });
+if (!existsSync(path.join(outDir, "res/assets/dot.png"))) throw new Error("asset missing from export");
+if (!(game.x > 260 && game.floor)) throw new Error(`exported game didn't run as expected: ${JSON.stringify(game)}`);
+if (gameErrors.length) throw new Error(`exported game console errors:\n${gameErrors.join("\n")}`);
+server.close();
 await browser.close();
 await client.close();
 console.log("OK");
