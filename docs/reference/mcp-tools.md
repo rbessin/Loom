@@ -4,7 +4,7 @@
 
 The `loom` MCP server (`loom-mcp`, started by `.mcp.json` or `node packages/mcp/dist/cli.js --project <dir>`) exposes these tools. Node arguments are paths (`/Level/Player`, or `Player` relative to the scene root). Errors say what exists instead and what to do next.
 
-[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [get_script_api](#get_script_api) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [search_assets](#search_assets) · [import_asset](#import_asset) · [create_image_from_svg](#create_image_from_svg) · [create_pixel_sprite](#create_pixel_sprite) · [create_sound](#create_sound) · [create_sprite_frames](#create_sprite_frames) · [preview_asset](#preview_asset) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
+[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [get_script_api](#get_script_api) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [delete_file](#delete_file) · [search_assets](#search_assets) · [import_asset](#import_asset) · [create_image_from_svg](#create_image_from_svg) · [create_pixel_sprite](#create_pixel_sprite) · [create_sound](#create_sound) · [create_sprite_frames](#create_sprite_frames) · [preview_asset](#preview_asset) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
 
 ## get_status
 
@@ -49,7 +49,7 @@ _Read-only._
 
 ## get_script_api
 
-The script API beyond node types: Vector2, Rect2, Transform2D, Color, Signal, SceneTree (getTree()), Input, RandomNumberGenerator (tree.rng), KinematicCollision2D and the free functions ("globals": print, randf, clamp, ...). Without name: the list. With name: every constructor, method and property with its signature. Node types are in list_node_types.
+The script API beyond node types: Vector2, Rect2, Transform2D, Color, Signal, SceneTree, PackedScene, Tween, PropertyTweener, InputEvent, RandomNumberGenerator, KinematicCollision2D, Input, and the free functions ("globals": print, randf, clamp, ...). SceneTree is getTree(), RandomNumberGenerator is tree.rng. Without name: the list. With name: every constructor, method and property with its signature. Node types are in list_node_types.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -103,6 +103,14 @@ Writes any project file. .ts files are compiled and loaded like write_script; .s
 | --- | --- | --- | --- |
 | `path` | string | yes |  |
 | `content` | string | yes |  |
+
+## delete_file
+
+Deletes a project file (a probe script, an unused scene or asset). Scripts are unloaded; nodes still using one are listed. Can't delete loom.project.json or the main scene.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | e.g. "res://scripts/Probe.ts" |
 
 ## search_assets
 
@@ -242,7 +250,7 @@ Adds a node. props are JSON values validated against the type (see list_node_typ
 
 ## set_prop
 
-Sets one prop (prop + value) or several at once (props). On nodes inside an instance this stores an override. With source "game" it changes the running game instead (no undo, not saved): props, script fields like coins, globalPosition or linearVelocity. Use that to set up test situations (e.g. put the player above an enemy) without editing the scene.
+Sets one prop (prop + value) or several at once (props). On nodes inside an instance this stores an override. With source "game" it changes the running game instead (no undo, not saved): props, script fields like coins (JSON arrays/objects for array/object fields, e.g. a deck), globalPosition or linearVelocity. Use that to set up test situations (e.g. put the player above an enemy) without editing the scene.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -382,12 +390,18 @@ Advances the running game by N physics frames (60 per second). Returns new log l
 
 ## send_input
 
-Presses (pressed: true, default) or releases an input action in the running game. It stays held until released. Takes effect on the next step.
+Input for the running game, applied on the next step. Actions: {"action": "jump"} presses (held until {"action": "jump", "pressed": false}). Pointer (mouse): {"pointer": "click", "at": "Hud/Start"} clicks a node's center; "at" can also be [x, y] in world coordinates (or screen pixels with space "screen"). pointer is click (press, release next frame), press, release, move or drag (with "to" and frames). The reply says how many frames to step.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
-| `action` | string | yes | e.g. "jump", "move_right" |
-| `pressed` | boolean |  |  |
+| `action` | string |  | e.g. "jump", "move_right" |
+| `pressed` | boolean |  | For action: true (default) presses, false releases |
+| `pointer` | "click" \| "press" \| "release" \| "move" \| "drag" |  |  |
+| `at` | string \| any[] |  | Node path (its center) or [x, y] |
+| `to` | string \| any[] |  | Where a drag ends |
+| `space` | "world" \| "screen" |  | How to read [x, y]: "world" (default, through the camera) or "screen" (viewport pixels, e.g. for CanvasLayer UI) |
+| `button` | "left" \| "middle" \| "right" |  | Default "left" |
+| `frames` | integer 1.. |  | Frames a drag takes (default 10) |
 
 ## get_logs
 
@@ -420,23 +434,28 @@ Loom is a 2D game engine. Games are trees of nodes (Godot-style) saved as .scene
 Workflow: get_status -> new_scene/open_scene -> add_node/set_prop/write_script/attach_script/connect_signal -> save_scene -> play -> send_input/step(frames, watch) -> get_tree(source:"game") / screenshot -> stop -> fix -> repeat.
 
 Key facts:
-- Paths: "/Level/Player" (absolute, starts with the scene root's name) or "Player" (relative to the scene root). "." is the root.
+- Paths: "/Level/Player" (absolute, starts with the scene root's name) or "Player" (relative to the scene root). "." or the root's name ("Level") is the root.
 - Y points down, units are pixels, rotation is radians. Gravity defaults to (0, 980).
 - Props are a node's saved configuration. JSON values: numbers, strings, booleans, vectors as [x, y], colors as "#rrggbb".
 - Physics bodies need CollisionShape2D children (shape "rectangle" | "circle" | "capsule", size/radius/height).
+- collisionLayer/collisionMask differ from Godot: two objects collide only if EACH one's layer is in the other's mask. Leave both at 1 unless you need filtering.
 - CharacterBody2D: set velocity, call this.moveAndSlide() in physicsProcess; isOnFloor(), getFloorCollider(), getPlatformVelocity(), getRealVelocity(), getSlideCollision(i).
-- Moving platforms: AnimatableBody2D, moved by setting position in its physicsProcess; characters standing on it ride along. Conveyors: StaticBody2D.constantLinearVelocity.
 - Bouncy walls: StaticBody2D and RigidBody2D have bounce (0..1, larger of the two wins) and friction (smaller wins).
-- Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
 - Groups tag nodes: pass groups: ["enemies"] to add_node (also on each children entry) or instance_scene. Tools reject arguments they don't take, and the error lists the valid ones.
+- Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
+- Bouncing balls/bullets: CharacterBody2D, const c = this.moveAndCollide(this.velocity.mul(delta)); if (c) this.velocity = this.velocity.bounce(c.getNormal()). c.getCollider(), c.getRemainder(). Takes a motion in pixels, not a velocity. What hit a RigidBody2D: set its contactMonitor prop true, then bodyEntered/bodyExited(body) signals and getCollidingBodies().
+- Moving platforms: AnimatableBody2D, moved by setting position in its physicsProcess; characters standing on it ride along. Conveyors: StaticBody2D.constantLinearVelocity.
+- HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
+- Mouse: Button nodes (under a CanvasLayer for menus) emit pressed on click. Scripts read getGlobalMousePosition()/getLocalMousePosition(), Input.isMouseButtonPressed(0), or mouse events in input(event). Test with send_input {"pointer": "click", "at": "Hud/Start"} then step 2 frames.
 - Spawning: build the prefab as its own saved scene, then in a script: const Bullet = load("res://scenes/Bullet.scene.json") (top level is fine); const b = Bullet.instantiate<Area2D>(); b.position = ...; this.addChild(b). Restart: this.getTree().reloadCurrentScene(). Switch: this.getTree().changeSceneToFile(path). Scene changes happen at the end of the frame.
+- Tweens: const t = this.createTween(); t.tweenProperty(this, "position", new Vector2(300, 100), 0.4).setTrans("sine").setEase("out"); t.tweenCallback(() => ...). Sequential by default, t.parallel() runs the next one alongside, t.setLoops() repeats forever, "modulate:a" tweens one component.
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
 - Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Find free art with search_assets (look at the numbered thumbnails, keep one style), copy it in with import_asset (it packs animation frames into a .frames.json). Turn other sprite sheets into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3". Nothing in the library fits? create_pixel_sprite (palette-constrained pixel art), create_image_from_svg (vector shapes) and create_sound (retro sfx presets) make assets.
 - Sound: AudioStreamPlayer (stream "res://assets/jump.ogg", play(), volumeDb, loop, finished). Headless runs are silent; step lists "Sounds played:" so you can check a sound fires.
-- HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
-- Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").
+- Without a Camera2D the view's top-left is world (0,0); the display is 1152x648 by default. Later siblings draw on top; set zIndex (higher on top) to put the player above spawned enemies.
+- Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition, or a script field holding an array/object like a deck) instead of editing the scene. delete_file removes probe scripts afterwards. step's watch takes "Path.member" too ("Hud/Score.text", "Main.deck.length", ".score" for the root).
 - The human may have the Loom editor open (get_status says so): your edits show up live there, and they can edit too. When they say "this" or "the selected node", get_status shows the editor selection. Their unsaved edits are part of the scene you see.
-- The game only advances when you call step (play defaults to manual stepping), so runs are deterministic.
+- The game only advances when you call step (play defaults to manual stepping), so runs are deterministic. Randomness: randf(), randfRange(a, b), randiRange(a, b) (import them) or this.getTree().rng; never Math.random.
 - Input actions come from loom.project.json: move_left, move_right, move_up, move_down, jump, ui_accept, ...
 
 Script format (one exported class per file, extending a node type; file scripts/Player.ts -> class Player):
@@ -454,5 +473,5 @@ Script format (one exported class per file, extending a node type; file scripts/
     }
     onHit = (body: Node2D) => { if (body.isInGroup("enemies")) this.died.emit("enemy"); };
   }
-Lifecycle: enterTree (top-down), ready (bottom-up, children first), physicsProcess(delta) at 60 Hz, process(delta) per frame, exitTree. queueFree() deletes at end of frame. print(...) writes to get_logs. Use list_node_types for every node type's props and signals, and get_script_api for Vector2, Color, SceneTree, Input, tree.rng and the free functions: look a signature up there instead of guessing.
+Lifecycle: enterTree (top-down), ready (bottom-up, children first), physicsProcess(delta) at 60 Hz, process(delta) per frame (both parents before children, in tree order), exitTree. queueFree() deletes at end of frame. print(...) writes to get_logs; import it from "@loom/runtime" like every other API. Use list_node_types for every node type's props and signals, and get_script_api for Vector2, Color, SceneTree, Input, tree.rng and the free functions: look a signature up there instead of guessing.
 ```

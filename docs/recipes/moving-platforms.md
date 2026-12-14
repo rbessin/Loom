@@ -1,4 +1,7 @@
 # Moving platforms and conveyors
+<!-- summary: `AnimatableBody2D` platforms characters ride; conveyor belts. -->
+<!-- agent: Moving platforms: AnimatableBody2D, moved by setting position in its physicsProcess; characters standing on it ride along. Conveyors: StaticBody2D.constantLinearVelocity. -->
+<!-- order: 30 -->
 
 Use `AnimatableBody2D` for anything you move from code that characters stand on: platforms, elevators, doors. Set its `position` in `physicsProcess`; a `CharacterBody2D` standing on it rides along, and keeps the platform's velocity when it jumps off (like Godot).
 

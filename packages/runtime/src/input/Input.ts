@@ -28,7 +28,10 @@ export class InputState {
   map: InputMap;
   private actions = new Map<string, ActionState>();
   private keys = new Set<string>();
-  private queue: RawEvent[] = [];
+  private mouseButtons = new Set<number>();
+  /** Raw events by the frame they apply on: [0] is the next frame, [1] the one after, ... */
+  private queue: RawEvent[][] = [[]];
+  /** Pointer position in viewport (screen) pixels. */
   mousePosition = new Vector2();
   /** @internal set by the tree */
   _physicsFrame = 0;
@@ -41,26 +44,40 @@ export class InputState {
     this.map = map;
   }
 
+  private push(e: RawEvent, framesFromNow = 0): void {
+    while (this.queue.length <= framesFromNow) this.queue.push([]);
+    this.queue[framesFromNow]!.push(e);
+  }
+
   pushKey(code: string, pressed: boolean, echo = false): void {
-    this.queue.push({ kind: "key", code, pressed, echo });
+    this.push({ kind: "key", code, pressed, echo });
   }
-  pushMouseButton(button: number, pressed: boolean, x: number, y: number): void {
-    this.queue.push({ kind: "mouseButton", button, pressed, x, y });
+  /** Mouse button (0 = left, 1 = middle, 2 = right) at viewport pixels; `framesFromNow` delays it. */
+  pushMouseButton(button: number, pressed: boolean, x: number, y: number, framesFromNow = 0): void {
+    this.push({ kind: "mouseButton", button, pressed, x, y }, framesFromNow);
   }
-  pushMouseMotion(x: number, y: number): void {
-    this.queue.push({ kind: "mouseMotion", x, y });
+  /** Pointer movement to viewport pixels; `framesFromNow` delays it. */
+  pushMouseMotion(x: number, y: number, framesFromNow = 0): void {
+    this.push({ kind: "mouseMotion", x, y }, framesFromNow);
   }
   /** Press or release an action directly (used by agents via MCP `send_input`). */
   pushAction(action: string, pressed: boolean): void {
     this.map.assertAction(action);
-    this.queue.push({ kind: "action", action, pressed });
+    this.push({ kind: "action", action, pressed });
   }
 
-  /** @internal Applies queued raw events; returns InputEvents for dispatch. */
+  /** Frames until every queued (and delayed) event has been applied. */
+  get pendingFrames(): number {
+    let n = this.queue.length;
+    while (n > 0 && this.queue[n - 1]!.length === 0) n--;
+    return n;
+  }
+
+  /** @internal Applies the next frame's raw events; returns InputEvents for dispatch. */
   _flush(): InputEvent[] {
     const out: InputEvent[] = [];
-    const q = this.queue;
-    this.queue = [];
+    const q = this.queue.shift() ?? [];
+    if (this.queue.length === 0) this.queue.push([]);
     for (const e of q) {
       switch (e.kind) {
         case "key": {
@@ -73,16 +90,21 @@ export class InputState {
           break;
         }
         case "mouseButton": {
+          if (e.pressed ? this.mouseButtons.has(e.button) : !this.mouseButtons.has(e.button)) continue;
+          if (e.pressed) this.mouseButtons.add(e.button);
+          else this.mouseButtons.delete(e.button);
           this.mousePosition.set(e.x, e.y);
           const acts = this.map.actionsForMouseButton(e.button);
           for (const a of acts) this.setAction(a, e.pressed);
           out.push(new InputEvent("mouseButton", e.pressed, acts, null, e.button, { x: e.x, y: e.y }));
           break;
         }
-        case "mouseMotion":
+        case "mouseMotion": {
+          const relative = { x: e.x - this.mousePosition.x, y: e.y - this.mousePosition.y };
           this.mousePosition.set(e.x, e.y);
-          out.push(new InputEvent("mouseMotion", false, [], null, null, { x: e.x, y: e.y }));
+          out.push(new InputEvent("mouseMotion", false, [], null, null, { x: e.x, y: e.y }, false, relative));
           break;
+        }
         case "action":
           this.setAction(e.action, e.pressed);
           out.push(new InputEvent("action", e.pressed, [e.action]));
@@ -121,9 +143,10 @@ export class InputState {
   /** Releases everything (e.g. when the window loses focus). */
   releaseAll(): void {
     for (const code of this.keys) this.pushKey(code, false);
+    for (const b of this.mouseButtons) this.pushMouseButton(b, false, this.mousePosition.x, this.mousePosition.y);
     for (const [a, s] of this.actions) if (s.pressed) {
       s.holders = 1;
-      this.queue.push({ kind: "action", action: a, pressed: false });
+      this.push({ kind: "action", action: a, pressed: false });
     }
   }
 
@@ -158,6 +181,10 @@ export class InputState {
   isKeyPressed(code: string): boolean {
     return this.keys.has(code);
   }
+  /** Whether a mouse button is held: 0 = left, 1 = middle, 2 = right. */
+  isMouseButtonPressed(button: number): boolean {
+    return this.mouseButtons.has(button);
+  }
   getPressedActions(): string[] {
     return [...this.actions].filter(([, s]) => s.pressed).map(([a]) => a);
   }
@@ -190,5 +217,8 @@ export const Input = {
   getAxis: (negative: string, positive: string) => current().getAxis(negative, positive),
   getVector: (negX: string, posX: string, negY: string, posY: string) => current().getVector(negX, posX, negY, posY),
   isKeyPressed: (code: string) => current().isKeyPressed(code),
+  /** Whether a mouse button is held: 0 = left, 1 = middle, 2 = right. */
+  isMouseButtonPressed: (button: number) => current().isMouseButtonPressed(button),
+  /** Pointer position in viewport (screen) pixels. For world coordinates use `node.getGlobalMousePosition()`. */
   getMousePosition: () => current().mousePosition.clone(),
 };
