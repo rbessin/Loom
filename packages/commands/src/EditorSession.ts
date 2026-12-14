@@ -30,10 +30,11 @@ import {
   type SceneNodeData,
   type LogLevel,
 } from "@loom/runtime";
-import { CommandStack, type Command } from "./Command";
+import { CommandStack, opFromEvent, type Command, type EditOp } from "./Command";
 import { GameRunner } from "./GameRunner";
 import { ScriptHost } from "./ScriptHost";
 import {
+  commandFromData,
   AddNodeCommand,
   BatchCommand,
   ConnectSignalCommand,
@@ -415,6 +416,16 @@ export class EditorSession {
   /** Runs a command on the edited scene (never the running game). */
   execute(cmd: Command): void {
     this.stack.execute(cmd);
+  }
+
+  /** Calls `fn` with an EditOp for every change to the undo history (executed, merged, undone, redone, cleared). */
+  onEditOp(fn: (op: EditOp) => void): () => void {
+    return this.stack.onChange((e) => fn(opFromEvent(e)));
+  }
+
+  /** Mirrors an edit made in another session that has the same scene open (see `onEditOp`). */
+  applyEditOp(op: EditOp): void {
+    this.stack.applyOp(op, commandFromData);
   }
 
   /** Adds a node. `props` are JSON values validated against the type's schema. */

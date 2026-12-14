@@ -217,13 +217,14 @@ my-game/
 ### Command layer (`@loom/commands`)
 
 - Every edit is a `Command` with `do()`, `undo()`, a label, and optional `merge()` (so dragging a gizmo is one undo step).
+- Commands are plain data underneath: `toData()` gives JSON (`CommandData`) and `commandFromData` rebuilds the command. A session reports every change to its undo history as an `EditOp` (`onEditOp`: executed and whether it merged into the previous step, undo, redo, clear), and `applyEditOp` replays one in another session that opened the same scene. That session ends up with the same scene, node ids and undo steps. Opening a scene is not an op; mirrors open the same scene file first. This is the base for keeping several views of one scene in sync.
 - Core commands: `AddNode`, `DeleteNode`, `RenameNode`, `ReparentNode`, `SetProp`, `AttachScript`, `DetachScript`, `ConnectSignal`, `DisconnectSignal`, `AddToGroup`, `RemoveFromGroup`, `InstanceScene`, `Batch`.
 - `CommandStack` emits change events. The editor UI, the browser player, the headless host and the MCP bridge all go through `EditorSession` (the edit API), which resolves paths, builds commands, validates input against the `NodeRegistry`, and returns agent-quality errors. It is composed of three parts with one job each:
   - `ScriptHost`: what the project has loaded. Settings, the `NodeRegistry` with script classes, scene files for instancing, script errors and the log.
   - `GameRunner`: one run of the game (Godot's game process). A fresh `SceneTree`, physics world and input built from a scene file, advanced by `step` or `tick`, with live hot-swap of reloaded scripts.
   - `EditorSession` itself: the edited scene document (edit tree, command stack, path-based edit API). Play/stop/step and input delegate to its `runner`; script loading goes through its `host`, then refreshes edited nodes and hot-swaps running ones.
 
-  The exported player uses only a `ScriptHost` and a `GameRunner`, so it ships no editing code paths. `rpc.ts` exposes it as JSON-RPC methods so any host speaks the same protocol.
+  The exported player uses only a `ScriptHost` and a `GameRunner`, so it ships no editing code paths. `rpc.ts` exposes it as JSON-RPC methods so any host speaks the same protocol. `HOST_METHODS` there lists every method once with its effect (`read`, `setup`, `open`, `edit` or `game`); the handler table is typed against it, and the bridge derives from it how to route each call (to the scene owner, the game, or every engine). An MCP tool that forwards to the engine names a `HostMethod`, so a tool can't call a method that doesn't exist.
 
 ### Play mode
 
@@ -233,7 +234,18 @@ Play serializes the edited scene, instantiates a fresh runtime tree from it and 
 
 The browser cannot host an MCP server, so `@loom/mcp` is a Node process: MCP over stdio (Claude Code) or Streamable HTTP to the agent, WebSocket to the host page (player or editor). In Electron, the main process hosts the same module. Started in the browser workflow with `npx loom-mcp` (or `pnpm mcp` in the repo).
 
-When no browser host is connected, the bridge runs a headless runtime in-process (null renderer), so agents can edit and step scenes without a browser; `screenshot` then returns an error that says a host is needed. The bridge forwards calls to the most recently connected browser host, and hands the current scene snapshot over when a host connects or disconnects. It also serves the editor at `http://localhost:7357/` (next free port), the bare player at `/play/` and project files at `/res/`, compiles scripts with esbuild, and watches the project folder so edits made on disk (e.g. by Claude Code) reload live. If a tab closes mid-call, the call is retried once on the engine that takes over.
+The bridge owns the edited scene. Its engine runs headless (null renderer) in a worker thread and holds the scene and its undo history for as long as the bridge runs. Every browser tab (editor or player, any number of them) mirrors that scene through `SceneMirror` (`@loom/commands`):
+
+- When a tab connects, it gets `scene_sync`: the file the scene was opened from, every edit op since, and the point where it was last saved. Replaying them gives the tab the same scene, node ids and undo history, so a reload keeps undo.
+- Agent edits run on the bridge's engine; the ops they make go to every tab as `scene_ops`.
+- UI edits apply in the tab at once (no round trip while dragging) and go to the bridge as `scene_ops`; the bridge applies them and sends them to every tab in the order it applied them, which is also the acknowledgement. If a tab gets someone else's edit while one of its own is still unconfirmed, the two orders can differ, so it asks for a fresh `scene_resync` instead of guessing. An edit that no longer applies (its node was deleted meanwhile) is dropped and that tab is resynced.
+- Opening or reloading a scene starts a new `epoch`; ops of an older epoch are ignored.
+
+Calls are routed by their effect (`HOST_METHODS`): scene reads and edits go to the bridge's engine; setup (project settings, scene files, scripts) goes to every engine; game calls, `get_logs`, `screenshot` and reads with `source: "game"` go to the engine that runs the game, which is the newest tab, or the bridge's engine when no tab is open (then `screenshot` returns an error that says a tab is needed). When that engine changes, a running game moves by replaying its calls since `play` (stepping is deterministic; a real-time game restarts, paused for stepping when it moves to the headless engine). If a tab closes mid-call, the call is retried once on the engine that takes over.
+
+User scripts run in the worker: a call that takes longer than 20 s (`engineTimeoutMs`) counts as a hung script, so the worker is terminated, a fresh one is loaded with the project, the scene and its history are replayed, and the agent gets an error that says so.
+
+The bridge also serves the editor at `http://localhost:7357/` (next free port), the bare player at `/play/` and project files at `/res/`, compiles scripts with esbuild, and watches the project folder so edits made on disk (e.g. by Claude Code) reload live.
 
 Tool surface (path-based, small):
 
@@ -274,12 +286,12 @@ Example error: `No node at "/Level/Plyer". Did you mean "/Level/Player"? Childre
 
 ### Editor (`@loom/editor`)
 
-The editor is a browser host like the player: it runs its own `EditorSession` and answers the same JSON-RPC, so an agent's edits land in the scene the human is looking at, with one undo history shared by both. React panels re-render from a version number bumped on `CommandStack`, tree and log events (`useSyncExternalStore`); the viewport is the Pixi canvas plus two 2D canvases (grid underneath, selection and gizmos on top).
+The editor is a browser host like the player: it runs its own `EditorSession`, mirrors the bridge's scene (see the bridge above) and answers the same JSON-RPC for game calls, so an agent's edits land in the scene the human is looking at, with one undo history shared by both. React panels re-render from a version number bumped on `CommandStack`, tree and log events (`useSyncExternalStore`); the viewport is the Pixi canvas plus two 2D canvases (grid underneath, selection and gizmos on top).
 
 - Panels: Scene (hierarchy with drag-to-reparent, rename, duplicate, delete, add-node search), FileSystem (from the bridge; drag scenes/images into the scene), Inspector (generated from the prop schema: number scrubbing, vectors, colors, enums, resources, groups, script), Output (the session log), toolbar (save, undo/redo, tools, snap, play/stop).
 - Viewport: an editor camera (pan with middle/right drag or Space+drag, wheel zoom, F frames the selection, Home the game) replaces Camera2D while editing. CanvasLayer content is drawn at the game viewport's place in the world, so HUDs are editable in place. Clicks select like grouped objects in drawing apps: the hit's ancestor at the selection's level (top-level nodes first), double-click goes one level deeper, Alt picks the exact node. Gizmo drags run inside a `CommandStack` merge group so a drag is one undo step.
 - Files and saving go through the bridge (`{type:"request"}` messages over the same WebSocket: `list_files`, `read_file`, `write_file`, `save_scene`, `open_scene`, `new_scene`); the bridge owns the folder. It pushes `files_changed` when the folder changes.
-- UI edits are not in the bridge's replay journal, so the editor sends `{type:"edited", snapshot}` (debounced, and on page hide). If the tab closes, the headless engine takes over from that snapshot (undo history is lost; the unsaved state is kept).
+- UI edits are sent to the bridge as edit ops right after they apply locally, so closing or reloading the tab loses nothing, undo history included.
 - `get_status` includes the editor's selection, so an agent can act on "this node".
 - While playing, the canvas switches to the game's resolution (letterboxed) and keyboard/mouse go to the game when the viewport has focus.
 - Script editor: scripts and text files open as tabs beside the Scene tab (CodeMirror). Saving writes through the project backend, which compiles and hot-reloads; a compile error marks its line.
@@ -306,7 +318,7 @@ An Electron main process that embeds the `Bridge` (from `@loom/mcp/dist`, the bu
 - Physics is behind `PhysicsServer2D`; a `PhysicsServer3D` can sit next to it.
 - `NodeRegistry` accepts registrations from outside `runtime`, which is what a plugin system will use.
 - Scene files are versioned with migrations, so the format can grow.
-- The MCP tool set is generated from `EditAPI` and the registry where possible, so new node types and commands show up for agents without extra work.
+- New node types and script classes reach agents without extra work: `list_node_types`, the inspector and the generated reference all read the registry. A new engine operation is one `HOST_METHODS` entry plus its handler, plus an MCP tool (schema and description) in `packages/mcp/src/tools.ts`.
 
 ## 13. Deliberate divergences from Godot
 

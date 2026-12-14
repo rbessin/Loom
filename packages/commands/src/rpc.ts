@@ -1,4 +1,5 @@
-import { LoomError, parseSceneFile, type LogLevel, type ProjectConfig } from "@loom/runtime";
+import { didYouMean, LoomError, parseSceneFile, type LogLevel, type ProjectConfig } from "@loom/runtime";
+import type { EditOp } from "./Command";
 import type { EditorSession, NodeSpec, Source } from "./EditorSession";
 import { formatTree } from "./format";
 
@@ -17,7 +18,8 @@ export interface RpcResult {
   image?: string;
 }
 
-export type RpcResponse = { id: number; ok: true; result: RpcResult } | { id: number; ok: false; error: string };
+/** `ops`: changes the call made to the undo history (even if it then failed), for mirrors of this session. */
+export type RpcResponse = { id: number; ok: true; result: RpcResult; ops?: EditOp[] } | { id: number; ok: false; error: string; ops?: EditOp[] };
 
 export interface HostExtras {
   /** Host kind shown in status ("browser" or "headless"). */
@@ -53,15 +55,76 @@ function source(p: Params): Source {
   return s;
 }
 
-/** Brief one-line descriptions, used by the bridge for MCP tool descriptions. */
-export const TOOL_DOCS: Record<string, string> = {};
+/**
+ * What a host method does to the session. The bridge derives everything else from this: which
+ * calls go into the replay journal used when the active engine changes ("edit", "game"), which
+ * start a new journal ("open"), and after which it refreshes its copy of the scene ("edit", "open").
+ *
+ * - read: answers questions, changes nothing.
+ * - setup: loads project data (settings, scene files, scripts) that the bridge resends itself.
+ * - open: replaces the edited scene.
+ * - edit: changes the edited scene through a command (undoable).
+ * - game: changes the running game or play state.
+ */
+export type MethodEffect = "read" | "setup" | "open" | "edit" | "game";
+
+/** Every host method and its effect. Adding a method here is what makes it callable. */
+export const HOST_METHODS = {
+  status: "read",
+  set_project: "setup",
+  set_scene_file: "setup",
+  remove_scene_file: "setup",
+  unload_script: "setup",
+  load_script: "setup",
+  script_error: "setup",
+  open_scene: "open",
+  new_scene: "open",
+  serialize_scene: "read",
+  mark_saved: "setup",
+  apply_ops: "edit",
+  get_tree: "read",
+  get_node: "read",
+  list_node_types: "read",
+  add_node: "edit",
+  set_prop: (p) => (p.source === "game" ? "game" : "edit"),
+  delete_node: "edit",
+  rename_node: "edit",
+  reparent_node: "edit",
+  instance_scene: "edit",
+  attach_script: "edit",
+  connect_signal: "edit",
+  disconnect_signal: "edit",
+  add_to_group: "edit",
+  remove_from_group: "edit",
+  undo: "edit",
+  redo: "edit",
+  play: "game",
+  stop: "game",
+  step: "game",
+  send_input: "game",
+  get_logs: "read",
+  set_debug: "game",
+  screenshot: "read",
+} satisfies Record<string, MethodEffect | ((params: Params) => MethodEffect)>;
+
+export type HostMethod = keyof typeof HOST_METHODS;
+
+export function isHostMethod(method: string): method is HostMethod {
+  return Object.hasOwn(HOST_METHODS, method);
+}
+
+/** The effect of one call (set_prop depends on its source). */
+export function methodEffect(method: HostMethod, params: Params = {}): MethodEffect {
+  const e: MethodEffect | ((params: Params) => MethodEffect) = HOST_METHODS[method];
+  return typeof e === "function" ? e(params) : e;
+}
 
 /**
  * Dispatches host RPC calls onto an EditorSession. Both the browser player and the headless
  * host use this, so agents see identical behavior either way.
  */
 export function createRpcHandler(session: EditorSession, extras: HostExtras) {
-  const handlers: Record<string, (p: Params) => Promise<RpcResult> | RpcResult> = {
+  const handlers: Record<HostMethod, (p: Params) => Promise<RpcResult> | RpcResult> = {
     status: () => {
       const lines = [
         `host: ${extras.kind}`,
@@ -114,6 +177,11 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       return { text: `New scene${session.scenePath ? ` ${session.scenePath}` : ""} with root ${session.sceneRoot.getPath()} (${str(p, "rootType")}). Save it with save_scene.` };
     },
     serialize_scene: () => ({ text: "ok", data: session.serialize() }),
+    apply_ops: (p) => {
+      if (!Array.isArray(p.ops)) throw new LoomError(`"ops" must be an array of edit ops, got ${JSON.stringify(p.ops)}.`);
+      for (const op of p.ops as EditOp[]) session.applyEditOp(op);
+      return { text: `Applied ${p.ops.length} edit(s).` };
+    },
     mark_saved: (p) => {
       const path = str(p, "path");
       session.markSaved(path, parseSceneFile(p.file, path));
@@ -286,12 +354,26 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
   };
 
   return async (req: RpcRequest): Promise<RpcResponse> => {
+    if (!isHostMethod(req.method)) {
+      return { id: req.id, ok: false, error: `Unknown host method "${req.method}".${didYouMean(req.method, Object.keys(HOST_METHODS))}` };
+    }
     const h = handlers[req.method];
-    if (!h) return { id: req.id, ok: false, error: `Unknown host method "${req.method}".` };
+    // Collect the ops this call makes (handlers that edit do so before their first await).
+    const ops: EditOp[] = [];
+    const off = session.onEditOp((op) => ops.push(op));
+    let pending: Promise<RpcResult> | RpcResult;
     try {
-      return { id: req.id, ok: true, result: await h(req.params ?? {}) };
+      pending = h(req.params ?? {});
     } catch (e) {
-      return { id: req.id, ok: false, error: e instanceof Error ? e.message : String(e) };
+      pending = Promise.reject(e);
+    } finally {
+      off();
+    }
+    try {
+      const result = await pending;
+      return { id: req.id, ok: true, result, ...(ops.length ? { ops } : {}) };
+    } catch (e) {
+      return { id: req.id, ok: false, error: e instanceof Error ? e.message : String(e), ...(ops.length ? { ops } : {}) };
     }
   };
 }

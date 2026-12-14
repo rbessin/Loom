@@ -9,7 +9,7 @@ import {
   type Node,
   type SceneFile,
 } from "@loom/runtime";
-import type { Command } from "./Command";
+import type { Command, CommandData } from "./Command";
 import type { EditorSession } from "./EditorSession";
 
 /** Adds a subtree (described as a scene file whose ids are kept) under a parent. */
@@ -22,6 +22,9 @@ export class AddNodeCommand implements Command {
     label?: string,
   ) {
     this.label = label ?? `Add ${snapshot.nodes[0]!.name}`;
+  }
+  toData(): CommandData {
+    return { kind: "addNode", parentId: this.parentId, snapshot: structuredClone(this.snapshot), ...(this.index === undefined ? {} : { index: this.index }), label: this.label };
   }
   get nodeId(): string {
     return this.snapshot.nodes[0]!.id;
@@ -48,8 +51,14 @@ export class DeleteNodeCommand implements Command {
   private parentId = "";
   private index = 0;
   private removedConnections: ConnectionData[] = [];
-  constructor(private readonly nodeId: string, name: string) {
+  constructor(
+    private readonly nodeId: string,
+    private readonly name: string,
+  ) {
     this.label = `Delete ${name}`;
+  }
+  toData(): CommandData {
+    return { kind: "deleteNode", nodeId: this.nodeId, name: this.name };
   }
   do(s: EditorSession): void {
     const node = s.nodeById(this.nodeId);
@@ -81,6 +90,9 @@ export class SetPropCommand implements Command {
   ) {
     this.label = `Set ${prop}`;
   }
+  toData(): CommandData {
+    return { kind: "setProp", nodeId: this.nodeId, prop: this.prop, old: structuredClone(this.oldJson), value: structuredClone(this.newJson) };
+  }
   private apply(s: EditorSession, json: unknown): void {
     const node = s.nodeById(this.nodeId);
     const def = s.registry.getPropDef(node, this.prop);
@@ -109,6 +121,9 @@ export class RenameNodeCommand implements Command {
   ) {
     this.label = `Rename ${oldName} to ${newName}`;
   }
+  toData(): CommandData {
+    return { kind: "renameNode", nodeId: this.nodeId, oldName: this.oldName, newName: this.newName };
+  }
   do(s: EditorSession): void {
     const n = s.nodeById(this.nodeId);
     n.name = this.newName;
@@ -133,6 +148,9 @@ export class ReparentNodeCommand implements Command {
     private readonly keepGlobalTransform: boolean,
   ) {
     this.label = `Move node`;
+  }
+  toData(): CommandData {
+    return { kind: "reparentNode", nodeId: this.nodeId, newParentId: this.newParentId, ...(this.newIndex === undefined ? {} : { index: this.newIndex }), keepGlobalTransform: this.keepGlobalTransform };
   }
   do(s: EditorSession): void {
     const node = s.nodeById(this.nodeId);
@@ -165,6 +183,9 @@ export class SetScriptCommand implements Command {
   ) {
     this.label = newScript ? `Attach ${newScript}` : `Detach script`;
   }
+  toData(): CommandData {
+    return { kind: "setScript", nodeId: this.nodeId, old: this.oldScript, script: this.newScript };
+  }
   private apply(s: EditorSession, script: string | null): void {
     const node = s.nodeById(this.nodeId);
     const fresh = script ? s.registry.createScripted(script) : s.registry.create(node.nativeTypeName);
@@ -187,6 +208,9 @@ export class ConnectSignalCommand implements Command {
     private readonly connect: boolean,
   ) {
     this.label = `${connect ? "Connect" : "Disconnect"} ${conn.signal} -> ${conn.method}`;
+  }
+  toData(): CommandData {
+    return { kind: "connectSignal", conn: structuredClone(this.conn), connect: this.connect };
   }
   private add(s: EditorSession): void {
     s.connections.push({ ...this.conn });
@@ -213,6 +237,9 @@ export class GroupCommand implements Command {
   ) {
     this.label = `${add ? "Add to" : "Remove from"} group ${group}`;
   }
+  toData(): CommandData {
+    return { kind: "group", nodeId: this.nodeId, group: this.group, add: this.add };
+  }
   private set(s: EditorSession, on: boolean): void {
     const n = s.nodeById(this.nodeId);
     if (on) n.addToGroup(this.group);
@@ -233,6 +260,9 @@ export class BatchCommand implements Command {
     readonly label: string,
     private readonly commands: Command[],
   ) {}
+  toData(): CommandData {
+    return { kind: "batch", label: this.label, commands: this.commands.map((c) => c.toData()) };
+  }
   do(s: EditorSession): void {
     const done: Command[] = [];
     try {
@@ -247,6 +277,30 @@ export class BatchCommand implements Command {
   }
   undo(s: EditorSession): void {
     for (const c of [...this.commands].reverse()) c.undo(s);
+  }
+}
+
+/** Rebuilds a command from its data (see Command.toData), e.g. one received from another session. */
+export function commandFromData(d: CommandData): Command {
+  switch (d.kind) {
+    case "addNode":
+      return new AddNodeCommand(d.parentId, structuredClone(d.snapshot), d.index, d.label);
+    case "deleteNode":
+      return new DeleteNodeCommand(d.nodeId, d.name);
+    case "setProp":
+      return new SetPropCommand(d.nodeId, d.prop, structuredClone(d.old), structuredClone(d.value));
+    case "renameNode":
+      return new RenameNodeCommand(d.nodeId, d.oldName, d.newName);
+    case "reparentNode":
+      return new ReparentNodeCommand(d.nodeId, d.newParentId, d.index, d.keepGlobalTransform);
+    case "setScript":
+      return new SetScriptCommand(d.nodeId, d.old, d.script);
+    case "connectSignal":
+      return new ConnectSignalCommand(structuredClone(d.conn), d.connect);
+    case "group":
+      return new GroupCommand(d.nodeId, d.group, d.add);
+    case "batch":
+      return new BatchCommand(d.label, d.commands.map(commandFromData));
   }
 }
 
