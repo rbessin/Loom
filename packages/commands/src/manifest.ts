@@ -13,6 +13,8 @@ export interface GameManifest {
   scenes: Record<string, unknown>;
   /** res:// path to compiled CommonJS (see compileScriptWith). */
   scripts: Record<string, string>;
+  /** res:// path to resource file JSON (SpriteFrames). Optional: older exports have none. */
+  resources?: Record<string, unknown>;
 }
 
 export function isGameManifest(v: unknown): v is GameManifest {
@@ -31,6 +33,13 @@ export function loadGameManifest(session: EditorSession, manifest: GameManifest)
   for (const [p, file] of Object.entries(manifest.scenes)) {
     try {
       session.scenes.set(p, parseSceneFile(file, p));
+    } catch (e) {
+      problems.push(`${p}: ${(e as Error).message}`);
+    }
+  }
+  for (const [p, file] of Object.entries(manifest.resources ?? {})) {
+    try {
+      session.resources.setSpriteFrames(p, file);
     } catch (e) {
       problems.push(`${p}: ${(e as Error).message}`);
     }
@@ -58,8 +67,8 @@ export function loadGameManifest(session: EditorSession, manifest: GameManifest)
   return problems;
 }
 
-/** Project files that aren't game content (scripts ship compiled in game.json, scenes too). */
-const NOT_ASSETS = [/\.ts$/, /\.md$/, /(^|\/)tsconfig\.json$/, /(^|\/)package\.json$/, /\.scene\.json$/, /^loom\.project\.json$/];
+/** Project files that aren't game content (scripts ship compiled in game.json, scenes and SpriteFrames too). */
+const NOT_ASSETS = [/\.ts$/, /\.md$/, /(^|\/)tsconfig\.json$/, /(^|\/)package\.json$/, /\.scene\.json$/, /\.frames\.json$/, /^loom\.project\.json$/];
 
 /** Whether a project file (path relative to res://) is copied into an export's res/ folder. */
 export function isExportedAsset(relPath: string): boolean {

@@ -3,11 +3,12 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseSceneFile, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
+import { isSpriteFramesPath, listOrNone, parseSceneFile, parseSpriteFrames, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
 import type { RpcResult } from "@loom/commands";
 import { WebSocketServer } from "ws";
 import { BrowserHost, HeadlessHost, type Host } from "./hosts";
 import { exportWeb } from "./export";
+import { buildSpriteFrames, decodePng, parseAtlas, pngSize, previewImage, previewSpriteFrames, type AnimationSpec } from "./assets";
 import { compileScript, Project, ProjectError } from "./project";
 
 export interface BridgeOptions {
@@ -127,6 +128,13 @@ export class Bridge {
   private async syncHost(host: Host): Promise<string[]> {
     const problems: string[] = [];
     await host.call("set_project", { config: this.project.config });
+    for (const r of this.project.resourceFiles()) {
+      try {
+        await host.call("set_resource_file", { path: r, file: JSON.parse(this.project.read(r)) });
+      } catch (e) {
+        problems.push(`${r}: ${(e as Error).message}`);
+      }
+    }
     for (const s of this.project.scenes()) {
       try {
         await host.call("set_scene_file", { path: s, file: JSON.parse(this.project.read(s)) });
@@ -306,6 +314,8 @@ export class Bridge {
         const r = await this.host.call("unload_script", { path: resPath });
         this.notices.push(`${resPath} was deleted on disk. ${r.text}`);
         this.log(r.text);
+      } else if (isSpriteFramesPath(resPath)) {
+        this.log((await this.host.call("remove_resource_file", { path: resPath })).text);
       } else if (resPath.endsWith(".scene.json")) {
         const r = await this.host.call("remove_scene_file", { path: resPath });
         if ((r.data as { wasOpen?: boolean }).wasOpen) {
@@ -328,6 +338,9 @@ export class Bridge {
       } else if (resPath.endsWith(".ts") && !resPath.endsWith(".d.ts")) {
         await this.reloadScript(resPath, this.project.read(resPath));
         this.log(`Reloaded ${resPath}.${this.typeCheckReport(resPath)}`);
+      } else if (isSpriteFramesPath(resPath)) {
+        const file = parseSpriteFrames(this.project.read(resPath), resPath).file;
+        this.log((await this.host.call("set_resource_file", { path: resPath, file })).text);
       } else if (resPath.endsWith(".scene.json")) {
         const file = parseSceneFile(this.project.read(resPath), resPath);
         await this.host.call("set_scene_file", { path: resPath, file });
@@ -529,6 +542,12 @@ export class Bridge {
       await this.call("set_scene_file", { path: resPath, file });
       return `Saved ${resPath} (${file.nodes.length} node entries; an instance counts as one). It's available for instance_scene and open_scene.`;
     }
+    if (isSpriteFramesPath(resPath)) {
+      const sf = parseSpriteFrames(content, resPath);
+      this.project.write(resPath, stableStringify(sf.file));
+      const r = await this.call("set_resource_file", { path: resPath, file: sf.file });
+      return `Saved ${resPath}. ${r.text}`;
+    }
     if (resPath === `res://${PROJECT_FILE}`) {
       JSON.parse(content);
       this.project.write(resPath, content);
@@ -586,6 +605,62 @@ export class Bridge {
     await this.call("mark_saved", { path: target, file }, true);
     await this.call("set_scene_file", { path: target, file });
     return `Saved ${target} (${file.nodes.length} node entries, where an instance counts as one; ${file.connections.length} connections).`;
+  }
+
+  /** Writes a SpriteFrames file for an image (grid, atlas file or named frames, plus animations). */
+  async createSpriteFrames(args: {
+    path: string;
+    image: string;
+    grid?: { frameSize: [number, number]; margin?: [number, number]; spacing?: [number, number] };
+    atlas?: string;
+    frames?: Record<string, [number, number, number, number]>;
+    animations?: Record<string, AnimationSpec>;
+  }): Promise<string> {
+    const resPath = this.project.toRes(args.path);
+    if (!isSpriteFramesPath(resPath)) throw new ProjectError(`SpriteFrames files end in .frames.json (got ${resPath}). Try ${resPath.replace(/(\.[a-z]+)?$/i, ".frames.json")}.`);
+    const image = this.project.toRes(args.image);
+    const size = pngSize(this.project.readBytes(image));
+    if (!size) throw new ProjectError(`${image} isn't a PNG. Sprite sheets must be PNG images.`);
+    const atlasFrames = args.atlas ? parseAtlas(this.project.read(args.atlas), this.project.toRes(args.atlas)) : undefined;
+    const sf = buildSpriteFrames(
+      {
+        image,
+        ...(args.grid ? { grid: args.grid } : {}),
+        ...(atlasFrames ? { atlasFrames } : {}),
+        ...(args.frames ? { frames: args.frames } : {}),
+        ...(args.animations ? { animations: args.animations } : {}),
+      },
+      size,
+      resPath,
+    );
+    const r = await this.writeFile(resPath, stableStringify(sf.file));
+    const grid = sf.file.grid;
+    const anims = sf.getAnimationNames();
+    return [
+      r,
+      grid ? `Grid: ${grid.columns}x${grid.rows} cells of ${grid.frameSize[0]}x${grid.frameSize[1]} px, named "0".."${grid.columns * grid.rows - 1}" row by row.` : "",
+      sf.file.frames ? `Named frames: ${listOrNone(Object.keys(sf.file.frames), 40)}.` : "",
+      anims.length ? `Animations: ${anims.map((a) => `${a} [${sf.getAnimation(a).frames.join(", ")}]`).join("; ")}.` : "",
+      `Use it: add_node AnimatedSprite2D with props {"spriteFrames": "${resPath}"${anims.length ? `, "animation": "${anims[0]}", "autoplay": "${anims[0]}"` : ""}}, or a Sprite2D with texture "${resPath}#${sf.frameNames[0]}". Check it with preview_asset.`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  /** Image preview of a PNG or SpriteFrames file (sheet with frames outlined, one frame, or an animation strip). */
+  previewAsset(args: { path: string; frame?: string; animation?: string; maxSize?: number }): { text: string; image: string } {
+    const resPath = this.project.toRes(args.path);
+    const maxSize = Math.min(1024, Math.max(64, args.maxSize ?? 256));
+    if (isSpriteFramesPath(resPath)) {
+      const sf = parseSpriteFrames(this.project.read(resPath), resPath);
+      const bmp = decodePng(this.project.readBytes(sf.image), sf.image);
+      const p = previewSpriteFrames(sf, bmp, { maxSize, ...(args.frame !== undefined ? { frame: args.frame } : {}), ...(args.animation !== undefined ? { animation: args.animation } : {}) });
+      return { text: p.text, image: p.png.toString("base64") };
+    }
+    if (args.frame !== undefined || args.animation !== undefined) throw new ProjectError(`frame and animation only apply to SpriteFrames files (.frames.json); ${resPath} is a plain file.`);
+    if (!/\.png$/i.test(resPath)) throw new ProjectError(`preview_asset shows PNG images and .frames.json files (got ${resPath}).`);
+    const p = previewImage(decodePng(this.project.readBytes(resPath), resPath), resPath, maxSize);
+    return { text: p.text, image: p.png.toString("base64") };
   }
 
   /** Exports the saved project as a static web game (see exportWeb). */

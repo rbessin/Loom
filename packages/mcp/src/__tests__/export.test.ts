@@ -14,6 +14,7 @@ const SCENE = {
   nodes: [
     { id: "a", name: "Main", type: "Node2D" },
     { id: "b", name: "Spin", type: "Node2D", parent: "a", script: "res://scripts/Spin.ts" },
+    { id: "c", name: "Coin", type: "AnimatedSprite2D", parent: "a", props: { spriteFrames: "res://assets/coin.frames.json", animation: "spin", autoplay: "spin" } },
   ],
   connections: [],
 };
@@ -40,6 +41,10 @@ function makeProject(): Project {
   p.write("res://scenes/Main.scene.json", stableStringify(SCENE));
   p.write("res://scripts/Spin.ts", SPIN);
   p.write("res://assets/dot.png", new Uint8Array([1, 2, 3]));
+  p.write(
+    "res://assets/coin.frames.json",
+    stableStringify({ format: "loom.spriteframes", version: 1, image: "res://assets/dot.png", grid: { frameSize: [1, 1], columns: 3, rows: 1 }, animations: { spin: { frames: [0, 1, 2], fps: 4, loop: true } } }),
+  );
   p.write("res://README.md", "notes");
   const cfg = JSON.parse(p.read("res://loom.project.json"));
   cfg.mainScene = "res://scenes/Main.scene.json";
@@ -58,6 +63,8 @@ describe("exportWeb", () => {
     expect(existsSync(path.join(r.outDir, "res", "scripts", "Spin.ts"))).toBe(false);
     const manifest = JSON.parse(readFileSync(path.join(r.outDir, "game.json"), "utf8")) as GameManifest;
     expect(Object.keys(manifest.scripts)).toEqual(["res://scripts/Spin.ts"]);
+    expect(Object.keys(manifest.resources ?? {})).toEqual(["res://assets/coin.frames.json"]);
+    expect(existsSync(path.join(r.outDir, "res", "assets", "coin.frames.json"))).toBe(false);
 
     const session = new EditorSession({ modules: { "@loom/runtime": Loom }, createPhysics: (g) => RapierPhysicsServer2D.create(g) });
     expect(loadGameManifest(session, manifest)).toEqual([]);
@@ -65,6 +72,7 @@ describe("exportWeb", () => {
     tree.step(30);
     const spin = tree.currentScene!.getNode("Spin") as Loom.Node2D;
     expect(spin.rotation).toBeGreaterThan(0.5);
+    expect((tree.currentScene!.getNode("Coin") as Loom.AnimatedSprite2D).frame).toBe(2);
   });
 
   test("the export folder isn't part of the project", () => {

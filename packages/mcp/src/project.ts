@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, watch, writ
 import path from "node:path";
 import { transform } from "esbuild";
 import { compileScriptWith, ScriptCompileError, type TransformFn } from "@loom/commands";
-import { defaultProjectConfig, normalizeProjectConfig, PROJECT_FILE, stableStringify, type ProjectConfig } from "@loom/runtime";
+import { defaultProjectConfig, isSpriteFramesPath, normalizeProjectConfig, PROJECT_FILE, stableStringify, type ProjectConfig } from "@loom/runtime";
 
 /** Thrown for bad paths and file problems; messages are shown to agents as-is. */
 export class ProjectError extends Error {}
@@ -68,6 +68,15 @@ export class Project {
   }
 
   read(resPath: string): string {
+    return readFileSync(this.existingFile(resPath), "utf8");
+  }
+
+  /** Reads a file as bytes (images, sounds). Same errors as read(). */
+  readBytes(resPath: string): Uint8Array {
+    return readFileSync(this.existingFile(resPath));
+  }
+
+  private existingFile(resPath: string): string {
     const fsPath = this.toFs(resPath);
     if (!existsSync(fsPath)) {
       const res = this.toRes(resPath);
@@ -76,7 +85,7 @@ export class Project {
       throw new ProjectError(`File ${res} doesn't exist. Files in res://${dir === "." ? "" : dir + "/"}: ${siblings.join(", ") || "(none)"}.`);
     }
     if (statSync(fsPath).isDirectory()) throw new ProjectError(`${this.toRes(resPath)} is a folder. Use list_files to see what's in it.`);
-    return readFileSync(fsPath, "utf8");
+    return fsPath;
   }
 
   write(resPath: string, content: string | Uint8Array): void {
@@ -115,6 +124,10 @@ export class Project {
   }
   scenes(): string[] {
     return this.list().map((f) => f.path).filter((p) => p.endsWith(".scene.json"));
+  }
+  /** Resource files nodes read at runtime (SpriteFrames, `*.frames.json`). */
+  resourceFiles(): string[] {
+    return this.list().map((f) => f.path).filter((p) => isSpriteFramesPath(p));
   }
 
   /** Watches the project folder; ignores changes made through write(). */
