@@ -11,8 +11,9 @@ Short, complete solutions to common game mechanics. Each one has the scripts, th
 | [Mouse input and buttons](mouse-and-buttons.md) | A clickable `Button`, dragging a node with the mouse, and driving both over MCP with `send_input` pointer input. |
 | [Scene instancing and spawning](scene-instancing.md) | Reusable scenes, per-instance overrides, spawning scenes from scripts, restarting and switching scenes. |
 | [Art from the asset library](library-art.md) | `search_assets` and `import_asset`: an animated player and enemy, tiles, a coin and a background from Kenney's CC0 packs. |
+| [Tweens](tweens.md) | Grid moves with an ease-out, looping pulses and fades: `createTween`, sequences, `parallel`, loops. |
 | [Exporting for the web](export.md) | `export_web`, testing locally, publishing to itch.io and static hosts. |
 
 Animated sprites, sprite sheets and sound are covered in the [Art and assets](../guide/assets.md) guide.
 
-Not yet possible, so no recipe: saving and loading game state, tweens, tilemaps. They're on the engine roadmap.
+Not yet possible, so no recipe: saving and loading game state, tilemaps. They're on the engine roadmap.

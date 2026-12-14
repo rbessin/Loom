@@ -11,6 +11,7 @@ import { LoomError } from "./errors";
 import { formatValue, Logger } from "./Logger";
 import { Node } from "./Node";
 import { signalContext } from "./Signal";
+import { Tween } from "../animation/Tween";
 import type { NodeRegistry } from "./NodeRegistry";
 import type { SceneFile } from "../scene/SceneFile";
 import type { SceneContext } from "../scene/sceneIO";
@@ -97,6 +98,7 @@ export class SceneTree {
   /** Paths of nodes removed with queueFree, and the physics frame it happened (for agent-facing errors). */
   readonly freedLog = new Map<string, number>();
   private groups = new Map<string, Set<Node>>();
+  private tweens: Tween[] = [];
   private byId = new Map<string, Node>();
   private listeners = new Set<(e: TreeChangeEvent) => void>();
 
@@ -331,6 +333,7 @@ export class SceneTree {
         if (n._internalPhysicsProcess) this._invoke(n, "_internalPhysicsProcess", dt);
         if (n.physicsProcess) this._invoke(n, "physicsProcess", dt);
       }
+      this.processTweens(dt, "physics");
       if (this.physics) {
         try {
           this.physics.step(dt);
@@ -352,6 +355,7 @@ export class SceneTree {
       if (n._internalProcess) this._invoke(n, "_internalProcess", dt);
       if (n.process) this._invoke(n, "process", dt);
     }
+    this.processTweens(dt, "idle");
     this.flushDeferred();
   }
 
@@ -445,6 +449,61 @@ export class SceneTree {
   /** Stops the current input event from reaching other nodes. */
   setInputAsHandled(event: InputEvent): void {
     event._handled = true;
+  }
+
+  // ------------------------------------------------------------ tweens
+
+  /**
+   * Creates a tween that isn't bound to a node (it runs until it finishes, and stops while the tree
+   * is paused). Usually you want `node.createTween()` instead. It starts on the next frame.
+   */
+  createTween(): Tween {
+    if (this.editMode) throw new LoomError("Tweens only run in a playing game, not in the edited scene.");
+    const t = new Tween(this, null);
+    this.tweens.push(t);
+    return t;
+  }
+
+  /** Tweens that are still valid (running or paused). */
+  getProcessedTweens(): Tween[] {
+    return this.tweens.filter((t) => t.isValid());
+  }
+
+  private processTweens(dt: number, mode: "idle" | "physics"): void {
+    if (this.tweens.length === 0) return;
+    let removed = false;
+    // Index loop: tweens created by callbacks this frame are appended and start next frame.
+    const count = this.tweens.length;
+    for (let i = 0; i < count; i++) {
+      const t = this.tweens[i]!;
+      if (!t.isValid()) {
+        removed = true;
+        continue;
+      }
+      const bound = t._bound;
+      if (bound?._freed) {
+        t.kill();
+        removed = true;
+        continue;
+      }
+      if (t._processMode !== mode || !t.isRunning()) continue;
+      // Like Godot: a bound node that's out of the tree (removed, not freed) pauses its tweens.
+      if (bound && !bound.isInsideTree()) continue;
+      if (bound ? !this.canProcess(bound) : this.paused) continue;
+      try {
+        if (!t.customStep(dt)) removed = true;
+      } catch (e) {
+        t.kill();
+        removed = true;
+        this.logger.error((e as Error).message, bound ? `${bound.getPath()} tween` : "tween");
+      }
+    }
+    if (removed) this.tweens = this.tweens.filter((t) => t.isValid());
+  }
+
+  /** @internal Runs a tween callback with error isolation, attributed to the bound node. */
+  _runTweenCallback(node: Node | null, fn: () => void): void {
+    this.runGuarded(node ?? this.root, "tween callback", fn);
   }
 
   // ------------------------------------------------------------ deferred work

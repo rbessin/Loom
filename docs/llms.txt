@@ -32,6 +32,7 @@ Key facts for writing Loom code:
 - [Stomping enemies](recipes/stomp.md): stomp detection with slide collisions, hurtbox, respawn via a signal
 - [Moving platforms and conveyors](recipes/moving-platforms.md): AnimatableBody2D platforms, constantLinearVelocity conveyors
 - [HUD](recipes/hud.md): CanvasLayer, Label, unique names, coins and score
+- [Tweens](recipes/tweens.md): createTween, tweenProperty with easing, sequences, parallel, loops, grid movement
 - [Mouse input and buttons](recipes/mouse-and-buttons.md): Button node, dragging with the mouse, send_input pointer clicks and drags
 - [Scene instancing and spawning](recipes/scene-instancing.md): reusable scenes, overrides, spawning scenes from scripts, restarting and switching scenes
 - [Art from the asset library](recipes/library-art.md): search_assets / import_asset, animated player and enemy from CC0 packs

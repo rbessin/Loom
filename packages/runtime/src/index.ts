@@ -48,6 +48,8 @@ export { Label } from "./nodes/Label";
 export { Button } from "./nodes/Button";
 export { Timer } from "./nodes/Timer";
 export { AudioStreamPlayer } from "./nodes/AudioStreamPlayer";
+export { Tween, Tweener, PropertyTweener, IntervalTweener, CallbackTweener, MethodTweener, type TweenValue } from "./animation/Tween";
+export { ease, TRANSITIONS, EASES, type TransitionType, type EaseType } from "./animation/easing";
 export { Camera2D, screenToWorld, worldToScreen } from "./nodes/Camera2D";
 
 export { CollisionObject2D } from "./physics/CollisionObject2D";
