@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { didYouMean, LoomError } from "@loom/runtime";
 import type { Bridge } from "./bridge";
+import { SFX_PRESETS } from "./procedural";
 
 export const SERVER_INSTRUCTIONS = `Loom is a 2D game engine. Games are trees of nodes (Godot-style) saved as .scene.json files, with behavior in TypeScript scripts.
 
@@ -19,7 +20,7 @@ Key facts:
 - Groups tag nodes: pass groups: ["enemies"] to add_node (also on each children entry) or instance_scene. Tools reject arguments they don't take, and the error lists the valid ones.
 - Spawning: build the prefab as its own saved scene, then in a script: const Bullet = load("res://scenes/Bullet.scene.json") (top level is fine); const b = Bullet.instantiate<Area2D>(); b.position = ...; this.addChild(b). Restart: this.getTree().reloadCurrentScene(). Switch: this.getTree().changeSceneToFile(path). Scene changes happen at the end of the frame.
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
-- Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Turn a sprite sheet into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3".
+- Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Find free art with search_assets (look at the numbered thumbnails, keep one style), copy it in with import_asset (it packs animation frames into a .frames.json). Turn other sprite sheets into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3". Nothing in the library fits? create_pixel_sprite (palette-constrained pixel art), create_image_from_svg (vector shapes) and create_sound (retro sfx presets) make assets.
 - Sound: AudioStreamPlayer (stream "res://assets/jump.ogg", play(), volumeDb, loop, finished). Headless runs are silent; step lists "Sounds played:" so you can check a sound fires.
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
 - Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").
@@ -135,6 +136,69 @@ export function createMcpServer(bridge: Bridge): McpServer {
     "Writes any project file. .ts files are compiled and loaded like write_script; .scene.json files are validated; loom.project.json is applied (e.g. to add input actions).",
     { path: z.string(), content: z.string() },
     (a) => bridge.writeFile(a.path as string, a.content as string),
+  );
+  tool(
+    "search_assets",
+    "Finds free (CC0) game art in the built-in Kenney library: platformer, top-down, space, puzzle, characters, effects, UI and icons, in pixel or vector style. No arguments: the packs. With query and/or pack: matching files, best first, plus an image with numbered thumbnails so you can pick by look. Animation sequences (walk_a, walk_b) come back as one result with all frames. Grid-tile packs (tile_0042) have no meaningful names: search by pack and look at the image.",
+    {
+      query: z.string().optional().describe('Words, e.g. "player walk", "coin", "grass platform", "spaceship", "explosion", "button"'),
+      pack: z.string().optional().describe('Limit to one pack, e.g. "pixel-platformer"'),
+      style: z.enum(["pixel", "vector", "sketch"]).optional().describe("Keep a game's art consistent: pick one style"),
+      limit: z.number().int().min(1).max(200).optional().describe("Default 24 (the image shows them all)"),
+      preview: z.boolean().optional().describe("Image of the results (default true)"),
+    },
+    (a) => bridge.searchAssets(strip(a) as Parameters<Bridge["searchAssets"]>[0]),
+    true,
+  );
+  tool(
+    "import_asset",
+    "Copies library assets (ids from search_assets) into the project under res://assets/<pack>/ and credits the pack in CREDITS.md. Give name + animations to pack animation frames into one sheet with a SpriteFrames file, ready for AnimatedSprite2D.",
+    {
+      ids: z.array(z.string()).optional().describe('Files to copy, e.g. ["new-platformer-pack:Sprites/Tiles/terrain_grass_block.png"]'),
+      name: z.string().optional().describe('Sheet name for animations, e.g. "player" -> res://assets/<pack>/player.png + player.frames.json'),
+      animations: z
+        .record(z.union([z.array(z.string()), z.object({ frames: z.array(z.string()), fps: z.number().positive().optional(), loop: z.boolean().optional() })]))
+        .optional()
+        .describe('e.g. {"walk": {"frames": ["pack:a_walk_a.png", "pack:a_walk_b.png"], "fps": 8}, "idle": ["pack:a_idle.png"]}'),
+      dir: z.string().optional().describe("Destination folder (default res://assets/<pack>)"),
+    },
+    (a) => bridge.importAsset(strip(a) as Parameters<Bridge["importAsset"]>[0]),
+  );
+  tool(
+    "create_image_from_svg",
+    "Draws an image from SVG markup and saves it as a PNG (returned as an image so you can check it). Good for clean vector shapes: UI, icons, simple characters, backgrounds, gradients. Give the <svg> a width and height (or a viewBox plus width).",
+    {
+      path: z.string().describe('PNG to write, e.g. "res://assets/ship.png"'),
+      svg: z.string().describe('Full SVG, e.g. <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="28" fill="#ffcd75"/></svg>'),
+      width: z.number().int().min(1).max(4096).optional().describe("Render width in px (height follows the aspect ratio)"),
+    },
+    (a) => bridge.createImageFromSvg(strip(a) as Parameters<Bridge["createImageFromSvg"]>[0]),
+  );
+  tool(
+    "create_pixel_sprite",
+    "Makes pixel art from text grids: each row is a string, each character one pixel, \".\" transparent. Colors come only from the palette: a built-in one (pico8, sweetie16, endesga32, gameboy; characters 0-9 then a-v pick colors by index) or your own map {\"k\": \"#1a1c2c\", ...}. Several frames make a strip plus a .frames.json (with animations if given) for AnimatedSprite2D. Returns the image.",
+    {
+      path: z.string().describe('PNG to write, e.g. "res://assets/slime.png"'),
+      frames: z.array(z.array(z.string())).min(1).describe('Frames, each a list of equal-length rows, e.g. [["..00..", ".0220.", "022220", ".0000."]]'),
+      palette: z.union([z.string(), z.record(z.string())]).describe('"pico8" | "sweetie16" | "endesga32" | "gameboy", or {"char": "#rrggbb"}'),
+      scale: z.number().int().min(1).max(16).optional().describe("Upscale factor (default 1; prefer display.pixelArt and node scale)"),
+      animations: z
+        .record(z.object({ frames: z.array(z.union([z.string(), z.number()])).optional(), fps: z.number().positive().optional(), loop: z.boolean().optional() }))
+        .optional()
+        .describe('By frame index, e.g. {"walk": {"frames": [0, 1], "fps": 6}}'),
+    },
+    (a) => bridge.createPixelSprite(strip(a) as Parameters<Bridge["createPixelSprite"]>[0]),
+  );
+  tool(
+    "create_sound",
+    "Makes a retro sound effect (sfxr-style synth) and saves it as a WAV: preset pickup, laser, explosion, powerup, hit, jump, blip or click; seed picks a variation (same seed, same sound); params tweak it (frequency, slide, attack, sustain, decay, punch, waveType, volume, ...). Play it with an AudioStreamPlayer.",
+    {
+      path: z.string().describe('WAV to write, e.g. "res://assets/sfx/coin.wav"'),
+      preset: z.enum(SFX_PRESETS).optional(),
+      seed: z.number().int().optional().describe("Variation (default 1)"),
+      params: z.record(z.union([z.number(), z.string()])).optional().describe('sfxr params to override, e.g. {"frequency": 0.5, "sustain": 0.1, "volume": 0.4}. Ranges 0..1 (slides -1..1); waveType "square" | "sawtooth" | "sine" | "noise".'),
+    },
+    (a) => bridge.createSound(strip(a) as Parameters<Bridge["createSound"]>[0]),
   );
   tool(
     "create_sprite_frames",

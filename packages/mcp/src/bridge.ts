@@ -3,12 +3,14 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { audioLength, isAudioPath, isSpriteFramesPath, listOrNone, parseSceneFile, parseSpriteFrames, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
+import { audioLength, didYouMean, isAudioPath, isSpriteFramesPath, listOrNone, parseSceneFile, parseSpriteFrames, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
 import type { RpcResult } from "@loom/commands";
 import { WebSocketServer } from "ws";
 import { BrowserHost, HeadlessHost, type Host } from "./hosts";
 import { exportWeb } from "./export";
-import { buildSpriteFrames, decodePng, parseAtlas, pngSize, previewImage, previewSpriteFrames, type AnimationSpec } from "./assets";
+import { AssetLibrary, packStrip, type AssetFetcher } from "./library";
+import { peak, pixelSprite, renderSfx, SFX_DEFAULTS, SFX_PRESETS, sfxPreset, svgToPng, wavFile, type SfxParams, type SfxPreset } from "./procedural";
+import { buildSpriteFrames, decodePng, encodePng, parseAtlas, pngSize, previewImage, previewSpriteFrames, type AnimationSpec } from "./assets";
 import { compileScript, Project, ProjectError } from "./project";
 
 export interface BridgeOptions {
@@ -21,6 +23,8 @@ export interface BridgeOptions {
   /** Serve HTTP/WebSocket for browser players (off in some tests). */
   serve?: boolean;
   watch?: boolean;
+  /** Downloads asset library files (tests pass a local one). */
+  assetFetcher?: AssetFetcher;
 }
 
 const MIME: Record<string, string> = {
@@ -62,6 +66,7 @@ export class Bridge {
   private ready: Promise<void>;
   private portWarnings: string[] = [];
   /** Host calls since the scene was opened, replayed when the active host changes (keeps undo + running game). */
+  readonly library: AssetLibrary;
   private journal: { method: string; params: Record<string, unknown> }[] = [];
   private notices: string[] = [];
   /** The editor UI changed the scene itself, so replaying the journal wouldn't reproduce it. */
@@ -77,6 +82,7 @@ export class Bridge {
 
   constructor(private readonly options: BridgeOptions) {
     this.project = new Project(options.projectDir);
+    this.library = new AssetLibrary(options.assetFetcher);
     this.project.onWrite = (p) => this.notifyFilesChanged(p);
     this.ready = this.init();
   }
@@ -669,6 +675,137 @@ export class Bridge {
     if (!/\.png$/i.test(resPath)) throw new ProjectError(`preview_asset shows PNG images and .frames.json files (got ${resPath}).`);
     const p = previewImage(decodePng(this.project.readBytes(resPath), resPath), resPath, maxSize);
     return { text: p.text, image: p.png.toString("base64") };
+  }
+
+  /** search_assets: packs (no query), or ranked matches with an optional numbered contact sheet. */
+  async searchAssets(args: { query?: string; pack?: string; style?: string; limit?: number; preview?: boolean }): Promise<{ text: string; image?: string }> {
+    const src = this.library.index.source;
+    if (!args.query && !args.pack) {
+      const packs = this.library.packs.filter((p) => !args.style || p.style === args.style);
+      return {
+        text: [
+          `${packs.length} asset packs from ${src.name}, ${src.license}: free to use in any game, no credit required. search_assets with query and/or pack finds files; import_asset copies them into the project.`,
+          ...packs.map((p) => `- ${p.id} (${p.style}, ${p.files.length} files): ${p.description} Tags: ${p.tags}.`),
+        ].join("\n"),
+      };
+    }
+    const hits = this.library.search({ ...args, limit: args.limit ?? 24 });
+    if (!hits.length) {
+      return { text: `Nothing matches "${args.query ?? ""}"${args.pack ? ` in ${args.pack}` : ""}. Try fewer or more general words, another style, or search_assets with no query to see the packs.` };
+    }
+    const lines = hits.map((h, i) => {
+      const anim = h.frames.length > 1 ? ` + ${h.frames.length - 1} more in its series (animation frames or variants): ${h.frames.map((f) => f.split("/").pop()!.replace(/\.png$/, "")).join(", ")}` : "";
+      return `${i + 1}. ${h.id} (${h.width}x${h.height}, ${h.pack.style})${anim}`;
+    });
+    const text = [
+      `${hits.length} result(s)${args.preview !== false ? ", numbered in the image" : ""}:`,
+      ...lines,
+      `Import with import_asset {"ids": [...]}; animation frames with import_asset {"name": "...", "animations": {"walk": [frame ids]}}.`,
+    ].join("\n");
+    if (args.preview === false) return { text };
+    const image = await this.library.contactSheet(hits.map((h) => h.id));
+    return { text, image: image.toString("base64") };
+  }
+
+  /**
+   * import_asset: copies library files into the project, or packs animation frames into one sheet
+   * with a SpriteFrames file. Records the pack in res://CREDITS.md.
+   */
+  async importAsset(args: { ids?: string[]; name?: string; animations?: Record<string, { frames: string[]; fps?: number; loop?: boolean } | string[]>; dir?: string }): Promise<string> {
+    const ids = args.ids ?? [];
+    const anims = Object.entries(args.animations ?? {}).map(([n, a]) => [n, Array.isArray(a) ? { frames: a } : a] as const);
+    if (!ids.length && !anims.length) throw new ProjectError(`Give ids (files to copy) and/or name + animations (frames to pack into a sheet). Find ids with search_assets.`);
+    const lines: string[] = [];
+    const packs = new Set<string>();
+    const dirFor = (packId: string) => this.project.toRes(args.dir ?? `res://assets/${packId}`).replace(/\/$/, "");
+    for (const id of ids) {
+      const { pack, rel, width, height } = this.library.resolve(id);
+      const target = `${dirFor(pack.id)}/${rel.split("/").pop()!.replace(/ /g, "_")}`;
+      this.project.write(target, await this.library.fetch(id));
+      packs.add(pack.id);
+      lines.push(`${target} (${width}x${height}): Sprite2D texture "${target}"`);
+    }
+    if (anims.length) {
+      if (!args.name || !/^[A-Za-z0-9_-]+$/.test(args.name)) throw new ProjectError(`Animations are packed into one sheet: give name (letters, digits, _ or -), e.g. "player".`);
+      const frameIds: string[] = [];
+      for (const [, a] of anims) for (const f of a.frames) if (!frameIds.includes(f)) frameIds.push(f);
+      const resolved = frameIds.map((f) => this.library.resolve(f));
+      const images = await Promise.all(frameIds.map(async (f) => decodePng(await this.library.fetch(f), f)));
+      const { sheet, cell } = packStrip(images);
+      const dir = dirFor(resolved[0]!.pack.id);
+      const image = `${dir}/${args.name}.png`;
+      this.project.write(image, encodePng(sheet));
+      const frameName = (id: string) => id.split("/").pop()!.replace(/\.png$/i, "").replace(/ /g, "_");
+      const frames: Record<string, [number, number, number, number]> = {};
+      frameIds.forEach((f, i) => (frames[frameName(f)] = [i * cell[0], 0, cell[0], cell[1]]));
+      const animations: Record<string, AnimationSpec> = {};
+      for (const [n, a] of anims) animations[n] = { frames: a.frames.map(frameName), ...(a.fps ? { fps: a.fps } : {}), ...(a.loop !== undefined ? { loop: a.loop } : {}) };
+      for (const r of resolved) packs.add(r.pack.id);
+      lines.push(await this.createSpriteFrames({ path: `${dir}/${args.name}.frames.json`, image, frames, animations }));
+    }
+    this.addCredits([...packs]);
+    return [`Imported from ${this.library.index.source.name} (${this.library.index.source.license}):`, ...lines].join("\n");
+  }
+
+  private addCredits(packIds: string[]): void {
+    const file = "res://CREDITS.md";
+    let text = this.project.exists(file) ? this.project.read(file) : "# Credits\n\n";
+    let changed = false;
+    for (const id of packIds) {
+      const p = this.library.getPack(id);
+      const line = `- ${p.name} by Kenney (www.kenney.nl), CC0 1.0`;
+      if (!text.includes(line)) {
+        text += `${line}\n`;
+        changed = true;
+      }
+    }
+    if (changed) this.project.write(file, text);
+  }
+
+  /** create_image_from_svg: rasterizes SVG markup to a PNG in the project. */
+  async createImageFromSvg(args: { path: string; svg: string; width?: number }): Promise<{ text: string; image: string }> {
+    const resPath = this.project.toRes(args.path);
+    if (!/\.png$/i.test(resPath)) throw new ProjectError(`The image is written as PNG: use a path ending in .png (got ${resPath}).`);
+    const r = await svgToPng(args.svg, args.width);
+    this.project.write(resPath, r.png);
+    const p = previewImage(decodePng(r.png, resPath), resPath, 256);
+    return { text: `Saved ${resPath} (${r.width}x${r.height} px). Use it as a Sprite2D texture. The image shows it.`, image: p.png.toString("base64") };
+  }
+
+  /** create_pixel_sprite: palette-constrained pixel art from character grids, optionally animated. */
+  async createPixelSprite(args: { path: string; frames: string[][]; palette: string | Record<string, string>; scale?: number; animations?: Record<string, AnimationSpec> }): Promise<{ text: string; image: string }> {
+    const resPath = this.project.toRes(args.path);
+    if (!/\.png$/i.test(resPath)) throw new ProjectError(`Pixel sprites are written as PNG: use a path ending in .png (got ${resPath}).`);
+    const r = pixelSprite({ frames: args.frames, palette: args.palette, ...(args.scale ? { scale: args.scale } : {}) });
+    this.project.write(resPath, r.png);
+    const lines = [`Saved ${resPath}: ${args.frames.length} frame(s) of ${r.frameSize[0]}x${r.frameSize[1]} px, ${r.colors} color(s).`];
+    if (args.frames.length > 1 || args.animations) {
+      const framesPath = resPath.replace(/\.png$/i, ".frames.json");
+      lines.push(await this.createSpriteFrames({ path: framesPath, image: resPath, grid: { frameSize: r.frameSize }, ...(args.animations ? { animations: args.animations } : {}) }));
+    } else lines.push(`Use it as a Sprite2D texture. Set "pixelArt": true under display in loom.project.json so it scales without blurring.`);
+    const p = previewImage(decodePng(r.png, resPath), resPath, 256);
+    return { text: lines.join("\n"), image: p.png.toString("base64") };
+  }
+
+  /** create_sound: an sfxr-style sound effect as a WAV file. */
+  async createSound(args: { path: string; preset?: SfxPreset; seed?: number; params?: Partial<SfxParams> }): Promise<string> {
+    const resPath = this.project.toRes(args.path);
+    if (!/\.wav$/i.test(resPath)) throw new ProjectError(`Sounds are written as WAV: use a path ending in .wav (got ${resPath}).`);
+    if (!args.preset && !args.params) throw new ProjectError(`Give a preset (${SFX_PRESETS.join(", ")}) and/or params.`);
+    const seed = args.seed ?? 1;
+    const base = args.preset ? sfxPreset(args.preset, seed) : { ...SFX_DEFAULTS };
+    for (const k of Object.keys(args.params ?? {})) {
+      if (!(k in SFX_DEFAULTS)) throw new ProjectError(`Unknown sound param "${k}".${didYouMean(k, Object.keys(SFX_DEFAULTS))} Params: ${Object.keys(SFX_DEFAULTS).join(", ")}.`);
+    }
+    const params = { ...base, ...args.params } as SfxParams;
+    const samples = renderSfx(params, seed);
+    const level = peak(samples);
+    this.project.write(resPath, wavFile(samples));
+    await this.registerSound(resPath);
+    return [
+      `Saved ${resPath}: ${(samples.length / 44100).toFixed(2)} s, peak ${(level * 100).toFixed(0)}%${level < 0.05 ? " (nearly silent: raise volume or sustain)" : ""}.`,
+      `Play it with an AudioStreamPlayer (stream "${resPath}"). Other seeds give variations of the same preset; params used: ${JSON.stringify(params)}`,
+    ].join("\n");
   }
 
   /** Exports the saved project as a static web game (see exportWeb). */

@@ -8,6 +8,8 @@ Key facts for writing Loom code:
 - Names follow Godot 4 in camelCase: `ready()`, `physicsProcess(delta)`, `moveAndSlide()`, `isOnFloor()`, `queueFree()`, `globalPosition`, `bodyEntered`, `Input.isActionJustPressed("jump")`.
 - `@prop speed = 200;` declares a prop: saved, per-instance overridable, editable (Godot's `@export`; Loom only calls it "prop"). Signals are typed fields: `died = signal<[cause: string]>();`.
 - `this.$<Area2D>("Hitbox")` gets a node by path. Groups (`addToGroup`, `getTree().getNodesInGroup`) replace a global event bus.
+- Free art: `search_assets` finds CC0 Kenney images (with numbered thumbnails), `import_asset` copies them in or packs animation frames into a `.frames.json`.
+- Make your own: `create_pixel_sprite` (text grids + palette), `create_image_from_svg` (SVG to PNG), `create_sound` (sfxr presets to WAV).
 - Art: `Sprite2D` (`texture`) and `AnimatedSprite2D` (`spriteFrames`, `play("run")`). Sprite sheets become `.frames.json` files with the `create_sprite_frames` tool; `preview_asset` shows any image or sheet. Sound: `AudioStreamPlayer` (`stream`, `play()`); `step` lists sounds played.
 - Y points down, units are pixels, angles are radians. Bodies and areas need a `CollisionShape2D` child. `CharacterBody2D` has no built-in gravity. Moving platforms are `AnimatableBody2D`. HUDs go under a `CanvasLayer`.
 - Random numbers: `randf()`, `randfRange()`, `randiRange()` (seeded, deterministic).
@@ -31,6 +33,7 @@ Key facts for writing Loom code:
 - [Moving platforms and conveyors](recipes/moving-platforms.md): AnimatableBody2D platforms, constantLinearVelocity conveyors
 - [HUD](recipes/hud.md): CanvasLayer, Label, unique names, coins and score
 - [Scene instancing and spawning](recipes/scene-instancing.md): reusable scenes, overrides, spawning scenes from scripts, restarting and switching scenes
+- [Art from the asset library](recipes/library-art.md): search_assets / import_asset, animated player and enemy from CC0 packs
 - [Exporting for the web](recipes/export.md): export_web and publishing
 
 ## Reference
@@ -755,6 +758,52 @@ Everything a script uses is imported from `"@loom/runtime"`.
 
 How images and sounds get into a Loom game, and how agents can check them. Assets are plain files in the project (`res://assets/...`). Nodes reference them by `res://` path.
 
+## The asset library
+
+Loom indexes about 35 free Kenney packs (8,500 images: platformer, top-down, space, puzzle, characters, effects, UI, icons), all CC0: usable in any game, credit optional. Nothing is downloaded until you import it.
+
+```mcp
+search_assets {}
+search_assets {"query": "player walk", "style": "vector"}
+search_assets {"pack": "tiny-dungeon", "limit": 132}
+```
+
+No arguments lists the packs with their style and what they're for. A query returns the best matches with an image of numbered thumbnails, so you can choose by looking. Results that are a series (`walk_a`, `walk_b`, or `ship1`, `ship2`) come back as one entry listing every frame. Some pixel packs name their tiles by number (`tile_0042`): browse those by `pack` and pick from the image.
+
+`import_asset` copies files into `res://assets/<pack>/` and credits the pack in `CREDITS.md`. With `name` and `animations` it packs frames into one sheet with a SpriteFrames file (frames are aligned bottom-center so feet don't jump):
+
+```mcp
+import_asset {"ids": ["new-platformer-pack:Sprites/Tiles/coin_gold.png"]}
+import_asset {"name": "player", "animations": {"walk": {"frames": ["new-platformer-pack:Sprites/Characters/character_beige_walk_a.png", "new-platformer-pack:Sprites/Characters/character_beige_walk_b.png"], "fps": 8}, "idle": ["new-platformer-pack:Sprites/Characters/character_beige_idle.png"]}}
+```
+
+Keep a game consistent: one style, and ideally one pack (or packs made to match, like Pixel Platformer and its expansions). The [library art recipe](../recipes/library-art.md) builds a whole screen this way.
+
+Downloads come from a mirror of Kenney's packs on GitHub, pinned to one commit, and are cached in `~/.cache/loom/assets` (`LOOM_ASSET_CACHE` changes it, `LOOM_ASSET_BASE_URL` points at another copy of the mirror). The first import of each file needs internet access; imported files are ordinary project files.
+
+## Making your own art and sound
+
+When the library has nothing that fits, three tools make assets from text. Each writes an ordinary project file and returns what it made (an image, or the sound's length and peak), so look at the result before using it.
+
+`create_pixel_sprite` draws pixel art from text grids: one string per row, one character per pixel, `.` transparent. Colors come only from a palette, which keeps sprites consistent: a built-in one (`pico8`, `sweetie16`, `endesga32`, `gameboy`; `0`-`9` then `a`-`v` pick a color by index) or your own map such as `{"k": "#1a1c2c", "g": "#38b764"}`. Several frames make a strip and a `.frames.json` beside it, with `animations` if given; `scale` enlarges each pixel.
+
+```mcp
+create_pixel_sprite {"path": "res://assets/slime.png", "palette": "sweetie16", "frames": [["..5555..", ".566665.", "56166165", "56666665", ".555555."], ["........", "..5555..", ".561165.", "56666665", "55555555"]], "animations": {"idle": {"frames": [0, 1], "fps": 3}}}
+```
+
+`create_image_from_svg` rasterizes SVG markup to a PNG: good for clean shapes, icons, UI panels, gradients and simple characters. Give the `<svg>` a `width` and `height` (or a `viewBox`); `width` on the tool scales it.
+
+```mcp
+create_image_from_svg {"path": "res://assets/sun.png", "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"><circle cx=\"32\" cy=\"32\" r=\"26\" fill=\"#ffcd75\"/></svg>"}
+```
+
+`create_sound` synthesizes retro sound effects (an sfxr port) into a WAV that `AudioStreamPlayer` plays. Pick a `preset` (`pickup`, `laser`, `explosion`, `powerup`, `hit`, `jump`, `blip`, `click`); `seed` picks a variation and the same seed always gives the same sound; `params` override the synth settings (`frequency`, `slide`, `attack`, `sustain`, `decay`, `punch`, `waveType`, `volume` and more, listed in the tool's error message if you misspell one).
+
+```mcp
+create_sound {"path": "res://assets/sfx/coin.wav", "preset": "pickup", "seed": 3}
+create_sound {"path": "res://assets/sfx/jump.wav", "preset": "jump", "params": {"sustain": 0.2}}
+```
+
 ## Images
 
 A `Sprite2D` draws an image:
@@ -967,6 +1016,7 @@ Short, complete solutions to common game mechanics. Each one has the scripts, th
 | [Moving platforms and conveyors](moving-platforms.md) | `AnimatableBody2D` platforms characters ride; conveyor belts. |
 | [HUD](hud.md) | Score display with `CanvasLayer` and `Label`; signals, groups and unique names. |
 | [Scene instancing and spawning](scene-instancing.md) | Reusable scenes, per-instance overrides, spawning scenes from scripts, restarting and switching scenes. |
+| [Art from the asset library](library-art.md) | `search_assets` and `import_asset`: an animated player and enemy, tiles, a coin and a background from Kenney's CC0 packs. |
 | [Exporting for the web](export.md) | `export_web`, testing locally, publishing to itch.io and static hosts. |
 
 Animated sprites, sprite sheets and sound are covered in the [Art and assets](../guide/assets.md) guide.
@@ -1554,6 +1604,106 @@ save_scene {}
 
 ---
 
+<!-- docs/recipes/library-art.md -->
+
+# Art from the asset library
+
+Loom ships an index of free Kenney packs (CC0: use them in any game, no credit required). An agent can find art with `search_assets`, look at numbered thumbnails, and copy what it picks into the project with `import_asset`. This recipe builds a small platformer screen with an animated player, an animated enemy, tiles, a coin and a background, all from the library.
+
+## Find the art
+
+```mcp
+search_assets {}
+search_assets {"query": "character walk", "pack": "new-platformer-pack"}
+search_assets {"query": "grass horizontal", "pack": "new-platformer-pack"}
+```
+
+The first call lists the packs with their style (`pixel` or `vector`). Pick one style for the whole game. The others return the matching files, best first, with an image of numbered thumbnails. A result like `character_beige_walk_a.png + 1 more in its series` is an animation: its frames are listed.
+
+## Import it
+
+Animation frames are packed into one sheet with a SpriteFrames file (`.frames.json`), ready for `AnimatedSprite2D`. Single images are copied as they are. Everything lands in `res://assets/<pack>/`, and the pack is credited in `CREDITS.md`.
+
+```mcp
+import_asset {"name": "player", "animations": {"idle": ["new-platformer-pack:Sprites/Characters/character_beige_idle.png"], "walk": {"frames": ["new-platformer-pack:Sprites/Characters/character_beige_walk_a.png", "new-platformer-pack:Sprites/Characters/character_beige_walk_b.png"], "fps": 8}, "jump": ["new-platformer-pack:Sprites/Characters/character_beige_jump.png"]}}
+import_asset {"name": "slime", "animations": {"walk": {"frames": ["new-platformer-pack:Sprites/Enemies/slime_normal_walk_a.png", "new-platformer-pack:Sprites/Enemies/slime_normal_walk_b.png"], "fps": 4}}}
+import_asset {"ids": ["new-platformer-pack:Sprites/Tiles/terrain_grass_horizontal_left.png", "new-platformer-pack:Sprites/Tiles/terrain_grass_horizontal_middle.png", "new-platformer-pack:Sprites/Tiles/terrain_grass_horizontal_right.png", "new-platformer-pack:Sprites/Tiles/coin_gold.png", "new-platformer-pack:Sprites/Backgrounds/background_color_hills.png"]}
+preview_asset {"path": "res://assets/new-platformer-pack/player.frames.json", "animation": "walk"}
+```
+
+Check the preview before building with it: it shows the frames in play order.
+
+## The player script
+
+The player picks its animation from its movement and faces where it walks:
+
+```ts
+// res://scripts/Player.ts
+import { AnimatedSprite2D, CharacterBody2D, Input, prop } from "@loom/runtime";
+
+export class Player extends CharacterBody2D {
+  @prop speed = 300;
+  @prop jumpVelocity = 750;
+  @prop gravity = 1800;
+
+  physicsProcess(delta: number) {
+    if (!this.isOnFloor()) this.velocity.y += this.gravity * delta;
+    if (Input.isActionJustPressed("jump") && this.isOnFloor()) this.velocity.y = -this.jumpVelocity;
+    this.velocity.x = Input.getAxis("move_left", "move_right") * this.speed;
+    this.moveAndSlide();
+
+    const sprite = this.$<AnimatedSprite2D>("Sprite");
+    if (this.velocity.x !== 0) sprite.flipH = this.velocity.x < 0;
+    sprite.play(!this.isOnFloor() ? "jump" : this.velocity.x !== 0 ? "walk" : "idle");
+  }
+}
+```
+
+`play()` with the animation that's already playing keeps it going, so calling it every frame is fine.
+
+## The scene
+
+The ground is a static body with one collision shape and a row of 64x64 tiles drawn at 2x. The character art is 128x128 with empty space around the figure, so its collision shape is smaller than the image and the sprite is nudged up to stand on it.
+
+```mcp
+new_scene {"path": "res://scenes/Main.scene.json", "rootName": "Level", "main": true}
+add_node {"parent": ".", "type": "Sprite2D", "name": "Background", "props": {"texture": "res://assets/new-platformer-pack/background_color_hills.png", "position": [576, 324], "scale": [4.5, 4.5], "zIndex": -10}}
+add_node {"parent": ".", "type": "StaticBody2D", "name": "Ground", "props": {"position": [576, 584]}, "children": [
+  {"type": "CollisionShape2D", "props": {"size": [1152, 128]}},
+  {"type": "Sprite2D", "name": "T0", "props": {"texture": "res://assets/new-platformer-pack/terrain_grass_horizontal_left.png", "position": [-512, 0], "scale": [2, 2]}},
+  {"type": "Sprite2D", "name": "T1", "props": {"texture": "res://assets/new-platformer-pack/terrain_grass_horizontal_middle.png", "position": [-384, 0], "scale": [2, 2]}},
+  {"type": "Sprite2D", "name": "T2", "props": {"texture": "res://assets/new-platformer-pack/terrain_grass_horizontal_middle.png", "position": [-256, 0], "scale": [2, 2]}},
+  {"type": "Sprite2D", "name": "T3", "props": {"texture": "res://assets/new-platformer-pack/terrain_grass_horizontal_middle.png", "position": [-128, 0], "scale": [2, 2]}},
+  {"type": "Sprite2D", "name": "T4", "props": {"texture": "res://assets/new-platformer-pack/terrain_grass_horizontal_middle.png", "position": [0, 0], "scale": [2, 2]}},
+  {"type": "Sprite2D", "name": "T5", "props": {"texture": "res://assets/new-platformer-pack/terrain_grass_horizontal_middle.png", "position": [128, 0], "scale": [2, 2]}},
+  {"type": "Sprite2D", "name": "T6", "props": {"texture": "res://assets/new-platformer-pack/terrain_grass_horizontal_middle.png", "position": [256, 0], "scale": [2, 2]}},
+  {"type": "Sprite2D", "name": "T7", "props": {"texture": "res://assets/new-platformer-pack/terrain_grass_horizontal_middle.png", "position": [384, 0], "scale": [2, 2]}},
+  {"type": "Sprite2D", "name": "T8", "props": {"texture": "res://assets/new-platformer-pack/terrain_grass_horizontal_right.png", "position": [512, 0], "scale": [2, 2]}}
+]}
+add_node {"parent": ".", "type": "CharacterBody2D", "name": "Player", "script": "res://scripts/Player.ts", "props": {"position": [200, 400]}, "children": [
+  {"type": "CollisionShape2D", "props": {"size": [56, 84]}},
+  {"type": "AnimatedSprite2D", "name": "Sprite", "props": {"spriteFrames": "res://assets/new-platformer-pack/player.frames.json", "animation": "idle", "offset": [0, -16]}}
+]}
+add_node {"parent": ".", "type": "AnimatedSprite2D", "name": "Slime", "props": {"spriteFrames": "res://assets/new-platformer-pack/slime.frames.json", "animation": "walk", "autoplay": "walk", "position": [800, 488]}}
+add_node {"parent": ".", "type": "Sprite2D", "name": "Coin", "props": {"texture": "res://assets/new-platformer-pack/coin_gold.png", "position": [600, 380]}}
+save_scene {}
+```
+
+## Test it
+
+```mcp
+play {}
+step {"frames": 30, "watch": ["Player.isOnFloor", "Player/Sprite.animation"]}
+send_input {"action": "move_left"}
+step {"frames": 10, "watch": ["Player/Sprite.animation", "Player/Sprite.flipH", "Slime.frame"]}
+```
+
+The player lands and idles, then walks left with its sprite flipped while the slime animates on its own. `screenshot` (with the editor or player open) shows the art in place.
+
+To keep art consistent, take the player, enemies, tiles and items from one pack, or packs of the same style and size. Most Kenney vector packs are drawn for 64x64 tiles; pixel packs come in 8, 16 and 18 px tiles, so set `"pixelArt": true` under `display` in `loom.project.json` and scale them up by a whole number.
+
+---
+
 <!-- docs/recipes/export.md -->
 
 # Exporting a game for the web
@@ -1606,7 +1756,7 @@ Scripts, scenes, `.md` files, `tsconfig.json` and `package.json` aren't copied u
 
 The `loom` MCP server (`loom-mcp`, started by `.mcp.json` or `node packages/mcp/dist/cli.js --project <dir>`) exposes these tools. Node arguments are paths (`/Level/Player`, or `Player` relative to the scene root). Errors say what exists instead and what to do next.
 
-[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [create_sprite_frames](#create_sprite_frames) · [preview_asset](#preview_asset) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
+[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [search_assets](#search_assets) · [import_asset](#import_asset) · [create_image_from_svg](#create_image_from_svg) · [create_pixel_sprite](#create_pixel_sprite) · [create_sound](#create_sound) · [create_sprite_frames](#create_sprite_frames) · [preview_asset](#preview_asset) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
 
 ## get_status
 
@@ -1695,6 +1845,64 @@ Writes any project file. .ts files are compiled and loaded like write_script; .s
 | --- | --- | --- | --- |
 | `path` | string | yes |  |
 | `content` | string | yes |  |
+
+## search_assets
+
+Finds free (CC0) game art in the built-in Kenney library: platformer, top-down, space, puzzle, characters, effects, UI and icons, in pixel or vector style. No arguments: the packs. With query and/or pack: matching files, best first, plus an image with numbered thumbnails so you can pick by look. Animation sequences (walk_a, walk_b) come back as one result with all frames. Grid-tile packs (tile_0042) have no meaningful names: search by pack and look at the image.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `query` | string |  | Words, e.g. "player walk", "coin", "grass platform", "spaceship", "explosion", "button" |
+| `pack` | string |  | Limit to one pack, e.g. "pixel-platformer" |
+| `style` | "pixel" \| "vector" \| "sketch" |  | Keep a game's art consistent: pick one style |
+| `limit` | integer 1..200 |  | Default 24 (the image shows them all) |
+| `preview` | boolean |  | Image of the results (default true) |
+
+_Read-only._
+
+## import_asset
+
+Copies library assets (ids from search_assets) into the project under res://assets/&lt;pack>/ and credits the pack in CREDITS.md. Give name + animations to pack animation frames into one sheet with a SpriteFrames file, ready for AnimatedSprite2D.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ids` | string[] |  | Files to copy, e.g. ["new-platformer-pack:Sprites/Tiles/terrain_grass_block.png"] |
+| `name` | string |  | Sheet name for animations, e.g. "player" -> res://assets/&lt;pack>/player.png + player.frames.json |
+| `animations` | object |  | e.g. {"walk": {"frames": ["pack:a_walk_a.png", "pack:a_walk_b.png"], "fps": 8}, "idle": ["pack:a_idle.png"]} |
+| `dir` | string |  | Destination folder (default res://assets/&lt;pack>) |
+
+## create_image_from_svg
+
+Draws an image from SVG markup and saves it as a PNG (returned as an image so you can check it). Good for clean vector shapes: UI, icons, simple characters, backgrounds, gradients. Give the &lt;svg> a width and height (or a viewBox plus width).
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | PNG to write, e.g. "res://assets/ship.png" |
+| `svg` | string | yes | Full SVG, e.g. &lt;svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">&lt;circle cx="32" cy="32" r="28" fill="#ffcd75"/>&lt;/svg> |
+| `width` | integer 1..4096 |  | Render width in px (height follows the aspect ratio) |
+
+## create_pixel_sprite
+
+Makes pixel art from text grids: each row is a string, each character one pixel, "." transparent. Colors come only from the palette: a built-in one (pico8, sweetie16, endesga32, gameboy; characters 0-9 then a-v pick colors by index) or your own map {"k": "#1a1c2c", ...}. Several frames make a strip plus a .frames.json (with animations if given) for AnimatedSprite2D. Returns the image.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | PNG to write, e.g. "res://assets/slime.png" |
+| `frames` | string[][] | yes | Frames, each a list of equal-length rows, e.g. [["..00..", ".0220.", "022220", ".0000."]] |
+| `palette` | string \| object | yes | "pico8" \| "sweetie16" \| "endesga32" \| "gameboy", or {"char": "#rrggbb"} |
+| `scale` | integer 1..16 |  | Upscale factor (default 1; prefer display.pixelArt and node scale) |
+| `animations` | object |  | By frame index, e.g. {"walk": {"frames": [0, 1], "fps": 6}} |
+
+## create_sound
+
+Makes a retro sound effect (sfxr-style synth) and saves it as a WAV: preset pickup, laser, explosion, powerup, hit, jump, blip or click; seed picks a variation (same seed, same sound); params tweak it (frequency, slide, attack, sustain, decay, punch, waveType, volume, ...). Play it with an AudioStreamPlayer.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | WAV to write, e.g. "res://assets/sfx/coin.wav" |
+| `preset` | "pickup" \| "laser" \| "explosion" \| "powerup" \| "hit" \| "jump" \| "blip" \| "click" |  |  |
+| `seed` | integer |  | Variation (default 1) |
+| `params` | object |  | sfxr params to override, e.g. {"frequency": 0.5, "sustain": 0.1, "volume": 0.4}. Ranges 0..1 (slides -1..1); waveType "square" \| "sawtooth" \| "sine" \| "noise". |
 
 ## create_sprite_frames
 
@@ -1965,7 +2173,7 @@ Key facts:
 - Groups tag nodes: pass groups: ["enemies"] to add_node (also on each children entry) or instance_scene. Tools reject arguments they don't take, and the error lists the valid ones.
 - Spawning: build the prefab as its own saved scene, then in a script: const Bullet = load("res://scenes/Bullet.scene.json") (top level is fine); const b = Bullet.instantiate<Area2D>(); b.position = ...; this.addChild(b). Restart: this.getTree().reloadCurrentScene(). Switch: this.getTree().changeSceneToFile(path). Scene changes happen at the end of the frame.
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
-- Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Turn a sprite sheet into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3".
+- Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Find free art with search_assets (look at the numbered thumbnails, keep one style), copy it in with import_asset (it packs animation frames into a .frames.json). Turn other sprite sheets into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3". Nothing in the library fits? create_pixel_sprite (palette-constrained pixel art), create_image_from_svg (vector shapes) and create_sound (retro sfx presets) make assets.
 - Sound: AudioStreamPlayer (stream "res://assets/jump.ogg", play(), volumeDb, loop, finished). Headless runs are silent; step lists "Sounds played:" so you can check a sound fires.
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
 - Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").
