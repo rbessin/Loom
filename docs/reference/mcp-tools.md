@@ -142,8 +142,9 @@ Adds a node. props are JSON values validated against the type (see list_node_typ
 | `name` | string |  |  |
 | `props` | object |  | e.g. {"position": [100, 200]} |
 | `script` | string |  | e.g. "res://scripts/Player.ts" (must extend the same type) |
+| `groups` | string[] |  | Groups to put it in, e.g. ["enemies"] |
 | `index` | integer |  | Position among siblings (default: last) |
-| `children` | any[] |  | Nodes to create under it, each {type, name?, props?, script?, children?}. e.g. [{"type":"CollisionShape2D","props":{"size":[40,400]}},{"type":"ColorRect","props":{"size":[40,400]}}] |
+| `children` | any[] |  | Nodes to create under it, each {type, name?, props?, script?, groups?, children?}. e.g. [{"type":"CollisionShape2D","props":{"size":[40,400]}},{"type":"ColorRect","props":{"size":[40,400]}}] |
 
 ## set_prop
 
@@ -195,6 +196,7 @@ Adds an instance of another scene file (like a prefab). props override the insta
 | `scene` | string | yes | e.g. "res://scenes/Enemy.scene.json" |
 | `name` | string |  |  |
 | `props` | object |  |  |
+| `groups` | string[] |  | Groups for the instance on top of the scene's own, e.g. ["coins"] |
 | `index` | integer |  |  |
 
 ## attach_script
@@ -343,6 +345,7 @@ Key facts:
 - Bouncy walls: StaticBody2D and RigidBody2D have bounce (0..1, larger of the two wins) and friction (smaller wins).
 - Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
 - Saving: saveData("user://save.json", plainData) / loadData<T>(path) (null if none), imported from "@loom/runtime". Plain JSON only (store a Vector2 as [x, y]). Saves survive stop/play; inspect or stage them with user_data.
+- Groups tag nodes: pass groups: ["enemies"] to add_node (also on each children entry) or instance_scene. Tools reject arguments they don't take, and the error lists the valid ones.
 - Spawning: build the prefab as its own saved scene, then in a script: const Bullet = load("res://scenes/Bullet.scene.json") (top level is fine); const b = Bullet.instantiate<Area2D>(); b.position = ...; this.addChild(b). Restart: this.getTree().reloadCurrentScene(). Switch: this.getTree().changeSceneToFile(path). Scene changes happen at the end of the frame.
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
