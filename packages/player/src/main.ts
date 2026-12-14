@@ -2,6 +2,7 @@ import * as Loom from "@loom/runtime";
 import { initRapier, RapierPhysicsServer2D } from "@loom/runtime";
 import { createRpcHandler, EditorSession, type RpcRequest } from "@loom/commands";
 import { PixiRenderer } from "@loom/render-pixi";
+import { attachInput } from "./input";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $("status");
@@ -107,32 +108,7 @@ function connect(): void {
 connect();
 
 // ------------------------------------------------------------ input
-const GAME_KEYS = new Set(["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
-function forwardKey(e: KeyboardEvent, pressed: boolean): void {
-  const tree = session.gameTree;
-  if (!tree || session.isManual) return;
-  if (GAME_KEYS.has(e.code)) e.preventDefault();
-  tree.input.pushKey(e.code, pressed, e.repeat);
-}
-window.addEventListener("keydown", (e) => forwardKey(e, true));
-window.addEventListener("keyup", (e) => forwardKey(e, false));
-window.addEventListener("blur", () => session.gameTree?.input.releaseAll());
-function pointer(e: PointerEvent): { x: number; y: number } {
-  const r = canvas.getBoundingClientRect();
-  return { x: ((e.clientX - r.left) / r.width) * canvas.width, y: ((e.clientY - r.top) / r.height) * canvas.height };
-}
-canvas.addEventListener("pointermove", (e) => {
-  const p = pointer(e);
-  session.gameTree?.input.pushMouseMotion(p.x, p.y);
-});
-canvas.addEventListener("pointerdown", (e) => {
-  const p = pointer(e);
-  session.gameTree?.input.pushMouseButton(e.button, true, p.x, p.y);
-});
-canvas.addEventListener("pointerup", (e) => {
-  const p = pointer(e);
-  session.gameTree?.input.pushMouseButton(e.button, false, p.x, p.y);
-});
+attachInput(canvas, session);
 
 // ------------------------------------------------------------ toolbar
 playBtn.onclick = async () => {
