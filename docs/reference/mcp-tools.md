@@ -332,6 +332,7 @@ Key facts:
 - Moving platforms: AnimatableBody2D, moved by setting position in its physicsProcess; characters standing on it ride along. Conveyors: StaticBody2D.constantLinearVelocity.
 - Bouncy walls: StaticBody2D and RigidBody2D have bounce (0..1, larger of the two wins) and friction (smaller wins).
 - Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
+- Tweens: const t = this.createTween(); t.tweenProperty(this, "position", new Vector2(300, 100), 0.4).setTrans("sine").setEase("out"); t.tweenCallback(() => ...). Sequential by default, t.parallel() runs the next one alongside, t.setLoops() repeats forever, "modulate:a" tweens one component.
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
 - Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").

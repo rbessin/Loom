@@ -4,6 +4,7 @@ import { prop } from "./props";
 import { Signal, signal } from "./Signal";
 import type { SceneTree } from "./SceneTree";
 import type { InputEvent } from "../input/InputEvent";
+import type { Tween } from "../animation/Tween";
 
 export type ProcessMode = "inherit" | "pausable" | "whenPaused" | "always" | "disabled";
 
@@ -424,6 +425,16 @@ export class Node {
   /** Makes ready() run again the next time this node enters the tree. */
   requestReady(): void {
     this._readyRequested = true;
+  }
+
+  /**
+   * Creates a Tween bound to this node: it starts on the next frame, pauses when this node can't
+   * process, and stops when this node is freed. Add tweeners right away, e.g.
+   * `this.createTween().tweenProperty(this, "position", new Vector2(300, 100), 0.5)`.
+   */
+  createTween(): Tween {
+    if (!this._tree) throw new LoomError(`Can't create a tween on ${this.name}: it isn't in the scene tree yet. Create it in ready() or later.`);
+    return this._tree.createTween().bindNode(this);
   }
 
   /** Frees this node at the end of the current frame. Safe to call during iteration and signal handlers. */

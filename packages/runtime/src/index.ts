@@ -44,6 +44,8 @@ export { Sprite2D } from "./nodes/Sprite2D";
 export { ColorRect } from "./nodes/ColorRect";
 export { Label } from "./nodes/Label";
 export { Timer } from "./nodes/Timer";
+export { Tween, Tweener, PropertyTweener, IntervalTweener, CallbackTweener, MethodTweener, type TweenValue } from "./animation/Tween";
+export { ease, TRANSITIONS, EASES, type TransitionType, type EaseType } from "./animation/easing";
 export { Camera2D, screenToWorld } from "./nodes/Camera2D";
 
 export { CollisionObject2D } from "./physics/CollisionObject2D";

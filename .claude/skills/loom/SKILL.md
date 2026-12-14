@@ -75,6 +75,7 @@ Names are Godot 4's in camelCase. Everything comes from `"@loom/runtime"`. Lifec
 - HUD and menus go under a `CanvasLayer` (screen space, 0,0 = top-left, ignores the camera). `uniqueName: true` + `$("%Score")` finds a node anywhere in the scene.
 - Signal handlers connected in code are arrow-function fields, so `this` is bound.
 - Reuse with scenes: build a coin or enemy as its own scene, `instance_scene` it, override props per instance. Scripts can't load scene files at runtime yet: spawn by creating nodes in code (`new RigidBody2D()`, `addChild`).
+- Animation without `process` code: `this.createTween().tweenProperty(this, "position", target, 0.3).setTrans("quad").setEase("out")`; chain more tweeners, `parallel()`, `setLoops()`, `tweenCallback(fn)`. Grid games move pieces this way.
 - Placeholder art: `ColorRect` (centered, `cornerRadius` for circles). Y points down; angles are radians; default display 1152×648.
 - Randomness: `randf()`, `randfRange()`, `randiRange()` (seeded). Avoid `Math.random()` so tests reproduce.
 - Scene edits don't change a running game: `stop` and `play` again. Script changes do hot-reload into it.
@@ -82,8 +83,8 @@ Names are Godot 4's in camelCase. Everything comes from `"@loom/runtime"`. Lifec
 
 ## Not available yet
 
-Saving/loading game state, audio, tweens, `AnimatedSprite2D`, tilemaps, `Control` layout, runtime scene loading. Say so and propose a workaround rather than inventing an API.
+Saving/loading game state, audio, `AnimatedSprite2D`, tilemaps, `Control` layout, runtime scene loading. Say so and propose a workaround rather than inventing an API.
 
 ## Recipes
 
-Tested, complete examples (scripts + tool calls) in `docs/recipes/`: character movement (coyote time, jump buffer, top-down), stomping enemies, moving platforms and conveyors, HUD with CanvasLayer, scene instancing and spawning, web export.
+Tested, complete examples (scripts + tool calls) in `docs/recipes/`: character movement (coyote time, jump buffer, top-down), stomping enemies, moving platforms and conveyors, HUD with CanvasLayer, scene instancing and spawning, tweens, web export.

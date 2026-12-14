@@ -52,7 +52,9 @@ Built-in node types for the MVP (Godot names):
 | `AnimatableBody2D`                                         | Static body moved from code (moving platforms, doors). Characters standing on it ride along.                                            |
 | `Timer`                                                    | `waitTime`, `oneShot`, `autostart`, `timeout` signal.                                                                                   |
 
-Planned but not in M1: `AnimatedSprite2D`, `AudioStreamPlayer`, tweens.
+Planned but not in M1: `AnimatedSprite2D`, `AudioStreamPlayer`.
+
+**Tweens** (`node.createTween()`, Godot's `Tween`) are not nodes. The tree keeps a list and advances each one after `process` (or after `physicsProcess` with `setProcessMode("physics")`) by the same fixed delta, so stepping stays deterministic. A tween bound to a node pauses when the node can't process and dies with it. Tweeners interpolate numbers, `Vector2` and `Color` (plain fields in place, without allocating per frame), and transitions and eases are string names (`"sine"`, `"inOut"`).
 
 Each node has **at most one script**. A script is a TypeScript class that extends the node's type (§6). Composition means children, not multiple components.
 
@@ -316,3 +318,4 @@ An Electron main process that embeds the `Bridge` (from `@loom/mcp/dist`, the bu
 - A `CharacterBody2D` uses only its first `CollisionShape2D` for `moveAndSlide`.
 - A script's base class must be exactly the node's type (a `CharacterBody2D` script on a `CharacterBody2D`), so props and methods always exist. Godot allows a less derived base.
 - Play is manually stepped by default for agents (§11).
+- Tween transitions and eases are string unions (`setTrans("sine").setEase("out")`) instead of `Tween.TRANS_SINE` / `Tween.EASE_OUT` constants. A tweener counts as finished within 1e-9 s of its end, so whole-frame durations end on the expected frame despite float sums.

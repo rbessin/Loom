@@ -81,7 +81,7 @@ Saving a script compiles and type-checks it, and nodes using it hot-reload with 
 | `input(event)`, `unhandledInput(event)` | Input events. Most games poll `Input` in `physicsProcess` instead. |
 | `exitTree()` | The node is being removed. |
 
-Useful calls on any node: `this.$<T>("Path")` (or `getNode`) finds a node and throws an error naming the closest match if it's missing; `getNodeOrNull` returns `null` instead. `queueFree()` deletes a node at the end of the frame. `getTree()` gives the `SceneTree` (groups, `rng`, `paused`, time). `print(...)` writes to the log that `get_logs` and the editor's Output panel show.
+Useful calls on any node: `this.$<T>("Path")` (or `getNode`) finds a node and throws an error naming the closest match if it's missing; `getNodeOrNull` returns `null` instead. `queueFree()` deletes a node at the end of the frame. `getTree()` gives the `SceneTree` (groups, `rng`, `paused`, time). `print(...)` writes to the log that `get_logs` and the editor's Output panel show. `createTween()` animates props over time (see [tweens](../recipes/tweens.md)).
 
 ## Signals
 

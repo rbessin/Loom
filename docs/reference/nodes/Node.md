@@ -60,6 +60,7 @@ Base of every node. Dimension-agnostic: no transform, no rendering.
 - `getSignal(name: string): Signal<unknown[]>`
 - `hasSignal(name: string): boolean`
 - `requestReady(): void` — Makes ready() run again the next time this node enters the tree.
+- `createTween(): Tween` — Creates a Tween bound to this node: it starts on the next frame, pauses when this node can't process, and stops when this node is freed. Add tweeners right away, e.g. `this.createTween().tweenProperty(this, "position", new Vector2(300, 100), 0.5)`.
 - `queueFree(): void` — Frees this node at the end of the current frame. Safe to call during iteration and signal handlers.
 - `isQueuedForDeletion(): boolean`
 - `free(): void` — Frees this node and its children immediately. Prefer queueFree() inside game logic.

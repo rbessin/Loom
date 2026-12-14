@@ -54,7 +54,8 @@ Everything a script uses is imported from `"@loom/runtime"`.
 | `CollisionShape2D` + `RectangleShape2D` / `CircleShape2D` / `CapsuleShape2D` | `CollisionShape2D` with `shape: "rectangle" \| "circle" \| "capsule"` and `size` / `radius` / `height` | No separate shape resource. |
 | `ColorRect` (a `Control`) | `ColorRect` (a `Node2D`, centered by default, `cornerRadius`) | Placeholder art: rectangles, circles, pills. |
 | `Control`, containers, anchors | not yet | Use a `CanvasLayer` with positioned `Label`s and `ColorRect`s. |
-| `AnimatedSprite2D`, `AnimationPlayer`, `Tween`, `AudioStreamPlayer`, `TileMap`, particles | not yet | `Sprite2D` has `hframes`/`vframes`/`frame` for sprite sheets. |
+| `create_tween()`, `tween_property(obj, "position:x", v, t).set_trans(Tween.TRANS_SINE)` | `createTween()`, `tweenProperty(obj, "position:x", v, t).setTrans("sine")` | Transitions and eases are strings (`"sine"`, `"inOut"`). Numbers, `Vector2` and `Color`. |
+| `AnimatedSprite2D`, `AnimationPlayer`, `AudioStreamPlayer`, `TileMap`, particles | not yet | `Sprite2D` has `hframes`/`vframes`/`frame` for sprite sheets. |
 | `PackedScene`, `preload("x.tscn").instantiate()` | not yet | Instance scenes in the editor/MCP; at runtime build nodes in code. |
 
 ## Deliberate differences

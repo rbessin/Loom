@@ -121,7 +121,7 @@ afterEach(async () => {
 test("every recipe with runnable blocks has a test here", () => {
   const files = readdirSync(path.join(DOCS_DIR, "recipes")).filter((f) => f.endsWith(".md"));
   const runnable = files.filter((f) => parseRecipe(f).blocks.length > 0);
-  expect(runnable.sort()).toEqual(["character-movement.md", "hud.md", "moving-platforms.md", "scene-instancing.md", "stomp.md"]);
+  expect(runnable.sort()).toEqual(["character-movement.md", "hud.md", "moving-platforms.md", "scene-instancing.md", "stomp.md", "tweens.md"]);
 });
 
 test("scripts in the guides and the Claude skill compile and type-check", async () => {
@@ -221,5 +221,17 @@ describe("docs/recipes", () => {
     const game = await gameTree();
     expect(game).toMatch(/Crate2? \(RigidBody2D\)/);
     expect((game.match(/Crate\d* \(RigidBody2D\)/g) ?? []).length).toBeGreaterThanOrEqual(3);
+  });
+
+  test("tweens: the piece slides one tile per press and the gem pulses", async () => {
+    await runRecipe("tweens.md");
+    const after = await stepWatch(1, ["Piece.position", "Piece.moving"]);
+    expect(after["Piece.position"]).toEqual([160, 96]);
+    expect(after["Piece.moving"]).toBe(false);
+    // The gem loops forever: at 0.4 s it's at full size, at 0.8 s it's back.
+    await tool("stop");
+    await tool("play");
+    expect((await stepWatch(24, ["Gem.scale"]))["Gem.scale"]).toEqual([1.3, 1.3]);
+    expect((await stepWatch(24, ["Gem.scale"]))["Gem.scale"]).toEqual([1, 1]);
   });
 });
