@@ -69,7 +69,13 @@ export class Button extends Node2D {
 
   /** @internal Pointer handling; runs after input() hooks and before unhandledInput(). */
   override _internalGuiInput(event: InputEvent): void {
-    if (!event.position || !this.isVisibleInTree()) return;
+    if (!event.position) return;
+    if (!this.isVisibleInTree()) {
+      // Hidden while hovered or held: drop that state so it doesn't come back pressed when shown.
+      this._hovered = false;
+      this._down = false;
+      return;
+    }
     const inside = !this.disabled && this.hasScreenPoint(new Vector2(event.position.x, event.position.y));
     if (inside !== this._hovered) {
       this._hovered = inside;

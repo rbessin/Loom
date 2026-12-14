@@ -113,6 +113,23 @@ describe("Button", () => {
     expect(log).toEqual(["mouseExited"]);
   });
 
+  test("hiding a held button cancels the press", () => {
+    const { tree, b, log } = withButton(false);
+    tree.input.pushMouseButton(0, true, 200, 100);
+    tree.step(1);
+    expect(b.isPressed()).toBe(true);
+    b.visible = false;
+    tree.input.pushMouseButton(0, false, 200, 100);
+    tree.step(1);
+    expect(b.isPressed()).toBe(false);
+    b.visible = true;
+    log.length = 0;
+    tree.input.pushMouseMotion(200, 101);
+    tree.step(1);
+    expect(log).toEqual(["mouseEntered"]);
+    expect(b.isPressed()).toBe(false);
+  });
+
   test("releasing outside cancels, disabled ignores, and handled presses don't reach unhandledInput", () => {
     const { tree, main, b, log } = withButton(false);
     let unhandled = 0;
