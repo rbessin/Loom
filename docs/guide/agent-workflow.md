@@ -22,6 +22,8 @@ step {"frames": 30, "watch": ["Player"]}                  -> position, velocity,
 send_input {"action": "move_right"}                       -> held until released
 step {"frames": 45, "watch": ["Player.velocity", "Hud/Score.text", "Player.isOnFloor"]}
 send_input {"action": "move_right", "pressed": false}
+send_input {"pointer": "click", "at": "Hud/Start"}        -> mouse click at a node's center; step 2 frames
+send_input {"pointer": "drag", "at": "Card", "to": [700, 250]} -> [x, y] is world space unless "space": "screen"
 get_logs {"since": 12}                                    -> print() output and errors after entry #12
 get_tree {"source": "game"}                               -> the running game's tree, live values
 stop {}

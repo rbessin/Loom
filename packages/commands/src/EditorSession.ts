@@ -32,6 +32,7 @@ import {
   Transform2D,
   validateName,
   Vector2,
+  worldToScreen,
   walk,
   type AudioBackend,
   type ConnectionData,
@@ -72,6 +73,13 @@ export interface EditorSessionOptions {
 }
 
 export type Source = "scene" | "game";
+
+export const POINTER_KINDS = ["click", "press", "release", "move", "drag"] as const;
+export type PointerKind = (typeof POINTER_KINDS)[number];
+export const POINTER_BUTTONS = ["left", "middle", "right"] as const;
+export type PointerButton = (typeof POINTER_BUTTONS)[number];
+/** A node path (aims at its center) or an [x, y] position. */
+export type PointerTarget = string | [number, number];
 
 /**
  * The editing state of one open scene plus the running game, independent of any UI.
@@ -937,6 +945,91 @@ export class EditorSession {
   sendInput(action: string, pressed: boolean): void {
     if (!this.game) throw new LoomError("The game isn't running. Call play first.");
     this.game.tree.input.pushAction(action, pressed);
+  }
+
+  /**
+   * Sends pointer (mouse) input to the running game. `at` and `to` are a node path (its center) or an
+   * [x, y] position in `space` ("world": through the current camera; "screen": viewport pixels).
+   * Returns a description of what was queued, with the screen positions and frames it takes.
+   */
+  sendPointer(kind: PointerKind, at: PointerTarget, options: { to?: PointerTarget; space?: "world" | "screen"; button?: PointerButton; frames?: number } = {}): string {
+    if (!this.game) throw new LoomError("The game isn't running. Call play first.");
+    if (!POINTER_KINDS.includes(kind)) throw new LoomError(`Unknown pointer kind "${String(kind)}".${didYouMean(String(kind), POINTER_KINDS)} Use one of: ${POINTER_KINDS.join(", ")}.`);
+    const button = options.button ?? "left";
+    const b = POINTER_BUTTONS.indexOf(button);
+    if (b < 0) throw new LoomError(`Unknown mouse button "${String(button)}". Use one of: ${POINTER_BUTTONS.join(", ")}.`);
+    const space = options.space ?? "world";
+    if (space !== "world" && space !== "screen") throw new LoomError(`space must be "world" or "screen", got ${JSON.stringify(space)}.`);
+    const tree = this.game.tree;
+    const input = tree.input;
+    const from = this.pointerScreen(at, space, "at");
+    const notes: string[] = [];
+    const describe = (p: Vector2, target: PointerTarget) =>
+      `${typeof target === "string" ? `${this.resolve(target, "game").getPath()} ` : ""}screen (${round(p.x)}, ${round(p.y)})`;
+    const offscreen = (p: Vector2) => {
+      if (p.x < 0 || p.y < 0 || p.x > tree.viewportSize.x || p.y > tree.viewportSize.y) {
+        notes.push(`(${round(p.x)}, ${round(p.y)}) is outside the ${tree.viewportSize.x}x${tree.viewportSize.y} viewport; the game still receives it.`);
+      }
+    };
+    offscreen(from);
+    let frames = 1;
+    let what: string;
+    switch (kind) {
+      case "move":
+        input.pushMouseMotion(from.x, from.y);
+        what = `Moved the pointer to ${describe(from, at)}`;
+        break;
+      case "press":
+        input.pushMouseMotion(from.x, from.y);
+        input.pushMouseButton(b, true, from.x, from.y);
+        what = `Pressed ${button} at ${describe(from, at)} (held until a release)`;
+        break;
+      case "release":
+        input.pushMouseMotion(from.x, from.y);
+        input.pushMouseButton(b, false, from.x, from.y);
+        what = `Released ${button} at ${describe(from, at)}`;
+        break;
+      case "click":
+        input.pushMouseMotion(from.x, from.y);
+        input.pushMouseButton(b, true, from.x, from.y);
+        input.pushMouseButton(b, false, from.x, from.y, 1);
+        frames = 2;
+        what = `Clicked ${button} at ${describe(from, at)} (press on the next frame, release on the one after)`;
+        break;
+      case "drag": {
+        if (options.to === undefined) throw new LoomError(`A drag needs "to": where to release, e.g. "to": [400, 300] or a node path.`);
+        const to = this.pointerScreen(options.to, space, "to");
+        offscreen(to);
+        const n = options.frames ?? 10;
+        if (!Number.isInteger(n) || n < 1) throw new LoomError(`frames must be a whole number of at least 1 (how many frames the drag takes), got ${n}.`);
+        input.pushMouseMotion(from.x, from.y);
+        input.pushMouseButton(b, true, from.x, from.y);
+        for (let i = 1; i <= n; i++) input.pushMouseMotion(from.x + ((to.x - from.x) * i) / n, from.y + ((to.y - from.y) * i) / n, i);
+        input.pushMouseButton(b, false, to.x, to.y, n);
+        frames = n + 1;
+        what = `Dragged ${button} from ${describe(from, at)} to ${describe(to, options.to)} over ${n} frames`;
+        break;
+      }
+    }
+    return [`${what}. Step at least ${frames} frame${frames > 1 ? "s" : ""} to apply it.`, ...notes].join(" ");
+  }
+
+  private pointerScreen(target: PointerTarget, space: "world" | "screen", arg: string): Vector2 {
+    if (typeof target === "string") {
+      const node = this.resolve(target, "game");
+      if (!(node instanceof Node2D)) {
+        throw new LoomError(`${node.getPath()} is a ${node.nativeTypeName}, which has no position. Point at a 2D node (Node2D, Button, ColorRect, a body...) or pass [x, y].`);
+      }
+      // Aim at the middle of things drawn from their top-left corner.
+      const n = node as unknown as { size?: unknown; centered?: unknown };
+      const center = n.size instanceof Vector2 && n.centered === false ? node.toGlobal(new Vector2(n.size.x / 2, n.size.y / 2)) : node.globalPosition;
+      return node.canvasToScreen(center);
+    }
+    if (!Array.isArray(target) || target.length !== 2 || !target.every((v) => typeof v === "number" && Number.isFinite(v))) {
+      throw new LoomError(`"${arg}" must be a node path (e.g. "Hud/Start") or a position [x, y], got ${JSON.stringify(target)}.`);
+    }
+    const p = new Vector2(target[0], target[1]);
+    return space === "world" ? worldToScreen(this.game!.tree, p) : p;
   }
 
   getLogs(since = 0, level?: LogLevel): string {

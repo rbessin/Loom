@@ -122,7 +122,7 @@ afterEach(async () => {
 test("every recipe with runnable blocks has a test here", () => {
   const files = readdirSync(path.join(DOCS_DIR, "recipes")).filter((f) => f.endsWith(".md"));
   const runnable = files.filter((f) => parseRecipe(f).blocks.length > 0);
-  expect(runnable.sort()).toEqual(["character-movement.md", "hud.md", "library-art.md", "moving-platforms.md", "scene-instancing.md", "stomp.md", "tweens.md"]);
+  expect(runnable.sort()).toEqual(["character-movement.md", "hud.md", "library-art.md", "mouse-and-buttons.md", "moving-platforms.md", "scene-instancing.md", "stomp.md", "tweens.md"]);
 });
 
 test("scripts in the guides and the Claude skill compile and type-check", async () => {
@@ -259,6 +259,21 @@ describe("docs/recipes", () => {
     await tool("play");
     expect((await stepWatch(24, ["Gem.scale"]))["Gem.scale"]).toEqual([1.3, 1.3]);
     expect((await stepWatch(24, ["Gem.scale"]))["Gem.scale"]).toEqual([1, 1]);
+  });
+
+  test("mouse-and-buttons: clicking the button and dragging the card over MCP", async () => {
+    await runRecipe("mouse-and-buttons.md");
+    expect((await stepWatch(1, ["Hud/Status.text"]))["Hud/Status.text"]).toBe("Deals: 1");
+    expect((await gameNode("Card")).globalPosition).toEqual([700, 250]);
+    // A click beside the button does nothing; replies say how long to step.
+    expect(await tool("send_input", { pointer: "click", at: [100, 600], space: "screen" })).toBe(
+      "Clicked left at screen (100, 600) (press on the next frame, release on the one after). Step at least 2 frames to apply it.",
+    );
+    expect((await stepWatch(2, ["Hud/Status.text"]))["Hud/Status.text"]).toBe("Deals: 1");
+    await expect(tool("send_input", { pointer: "click", at: "Hud/Dael" })).rejects.toThrow(/Did you mean "Hud\/Deal"\?/);
+    await expect(tool("send_input", { pointer: "drag", at: "Card" })).rejects.toThrow(/A drag needs "to"/);
+    await expect(tool("send_input", { pointer: "click", at: "Hud" })).rejects.toThrow(/Hud is a CanvasLayer, which has no position/);
+    await expect(tool("send_input", {})).rejects.toThrow(/needs either action .* or pointer/);
   });
 });
 
