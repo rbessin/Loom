@@ -697,7 +697,6 @@ export class EditorSession {
     return out;
   }
 
-  /** Reads "Path.member" from the running game (props, script fields, getters, zero-argument is/get/has methods). */
   /**
    * Reads "Path.member" from the running game. Members chain ("Main.deck.length", "Hud/Score.text");
    * no-argument is/get/has methods are called. The scene root's own name works as a path.
