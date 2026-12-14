@@ -9,7 +9,7 @@
     "docs:gen": "vitest run packages/mcp/src/__tests__/docs.test.ts --update",
     "test:browser": "node --experimental-strip-types tools/e2e-browser.mts",
     "test:editor": "node --experimental-strip-types tools/e2e-editor.mts",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p examples/tsconfig.json",
     "lint": "eslint .",
     "format": "prettier --write .",
     "dev": "pnpm --filter @loom/editor dev",

@@ -6,7 +6,7 @@ How to build and test a Loom game through the `loom` MCP server. This is the lon
 
 1. **Orient.** `get_status`: project folder, open scene, whether a human has the editor open and what they selected, loaded scripts and their errors. `get_tree` for the scene, `list_files` for the project.
 2. **Look things up instead of guessing.** `list_node_types` lists every type; `list_node_types {"type": "CharacterBody2D"}` gives its props (type, default, limits), signals and methods. It also works for script classes.
-3. **Write scripts** with `write_script` (whole file) or `edit_file` (find/replace for small fixes). Each save compiles and type-checks; fix errors before moving on. A result without "Type check: OK" needs attention.
+3. **Write scripts** with `write_script` (whole file) or `edit_file` (find/replace for small fixes). Each save compiles and type-checks; fix errors before moving on. A result without "Type check: OK" needs attention. The check is strict TypeScript, the same as the repository's `pnpm typecheck` for `examples/`: handle `null` from `getNodeOrNull` and `undefined` from an array index. Lifecycle methods (`ready`, `process`, ...) don't need `override`.
 4. **Build the scene** with `add_node` (use `children` to create a body + shape + look in one call, and `groups` to tag nodes as you create them), `instance_scene`, `set_prop`, `attach_script`, `connect_signal`, `add_to_group`. Then `save_scene`.
 5. **Test by running it.** `play`, then `send_input` and `step` with `watch`, and read the result. Repeat with `stop`, fix, `play`.
 6. **Look at it** with `screenshot` when a browser tab is open (`collisions: true` outlines shapes). Positions and sizes that look right in numbers can still look wrong.

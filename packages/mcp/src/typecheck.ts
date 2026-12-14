@@ -13,10 +13,21 @@ function runtimeTypesEntry(): string | null {
 }
 
 /**
- * Type-checks project scripts against the engine API with the TypeScript language service.
- * Deliberately lenient (no strict null checks, implicit any allowed): it exists to catch misspelled
- * members, wrong argument types and missing imports before the game runs, not to enforce style.
+/**
+ * Strictness for game scripts: tsconfig.base.json without noImplicitOverride, so lifecycle methods
+ * (ready, process, ...) need no `override`, as in Godot. examples/tsconfig.json uses the same flags,
+ * so a script that passes here passes `pnpm typecheck` (typecheck.test.ts keeps them in step).
  */
+export const SCRIPT_STRICTNESS = {
+  strict: true,
+  exactOptionalPropertyTypes: true,
+  noUncheckedIndexedAccess: true,
+  noImplicitOverride: false,
+  isolatedModules: true,
+  verbatimModuleSyntax: true,
+} as const satisfies ts.CompilerOptions;
+
+/** Type-checks project scripts against the engine API with the TypeScript language service. */
 export class ScriptTypeChecker {
   private readonly versions = new Map<string, number>();
   private readonly service: ts.LanguageService | null;
@@ -31,8 +42,7 @@ export class ScriptTypeChecker {
       module: ts.ModuleKind.ESNext,
       moduleResolution: ts.ModuleResolutionKind.Bundler,
       lib: ["lib.es2023.d.ts", "lib.esnext.decorators.d.ts"],
-      strict: false,
-      noImplicitAny: false,
+      ...SCRIPT_STRICTNESS,
       useDefineForClassFields: true,
       experimentalDecorators: false,
       noEmit: true,

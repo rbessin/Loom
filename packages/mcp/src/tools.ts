@@ -117,7 +117,7 @@ export function createMcpServer(bridge: Bridge): McpServer {
   // ---------------------------------------------------------------- files & scenes
   tool(
     "write_script",
-    "Creates or replaces a TypeScript script, compiles it and loads it (nodes using it hot-reload, keeping their saved props). Compile errors come back with line:column. The file must export one class extending a node type; name the class after the file.",
+    "Creates or replaces a TypeScript script, compiles it and loads it (nodes using it hot-reload, keeping their saved props). Compile and type errors come back with line:column. The type check is strict TypeScript (null checks; an array index may be undefined) but lifecycle methods need no `override`. The file must export one class extending a node type; name the class after the file.",
     { path: z.string().describe('e.g. "res://scripts/Player.ts"'), source: z.string().describe("Full file contents") },
     (a) => bridge.writeScript(a.path as string, a.source as string),
   );

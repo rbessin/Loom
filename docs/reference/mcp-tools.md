@@ -69,7 +69,7 @@ _Read-only._
 
 ## write_script
 
-Creates or replaces a TypeScript script, compiles it and loads it (nodes using it hot-reload, keeping their saved props). Compile errors come back with line:column. The file must export one class extending a node type; name the class after the file.
+Creates or replaces a TypeScript script, compiles it and loads it (nodes using it hot-reload, keeping their saved props). Compile and type errors come back with line:column. The type check is strict TypeScript (null checks; an array index may be undefined) but lifecycle methods need no `override`. The file must export one class extending a node type; name the class after the file.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
