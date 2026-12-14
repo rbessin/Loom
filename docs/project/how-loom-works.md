@@ -15,21 +15,7 @@ Games are written in TypeScript, and a finished game exports as a small website 
 
 ## The big picture
 
-```text
-   You (browser)                      AI agent (Claude Code)
-        │                                      │
-        ▼                                      ▼
-   ┌──────────┐    WebSocket    ┌─────────────────────────┐
-   │  Editor  │◄───────────────►│         Bridge          │
-   │ (React)  │                 │  (Node.js program, MCP) │
-   └────┬─────┘                 └────────────┬────────────┘
-        │ runs                               │ reads and writes
-        ▼                                    ▼
-   ┌──────────┐                   ┌─────────────────────┐
-   │ Runtime  │                   │   Project folder    │
-   │ (engine) │                   │ scenes and scripts  │
-   └──────────┘                   └─────────────────────┘
-```
+![The editor runs the engine in your browser and talks to the bridge over a WebSocket. The bridge serves agents over MCP and reads and writes the project folder.](../images/architecture.svg)
 
 - The **project folder** is the game: scene files (JSON), scripts (TypeScript) and assets (images). Everything else is a way to view or change that folder.
 - The **runtime** is the engine itself: the code that holds the scene tree, runs scripts, steps physics and asks a renderer to draw. It runs inside the editor's browser tab, inside the exported game, and inside the bridge when no browser is open.
