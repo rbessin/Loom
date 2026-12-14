@@ -49,8 +49,8 @@ export class Node {
   /** @internal */ _readyRequested = true;
   /** @internal */ _queuedForDeletion = false;
   /** @internal */ _freed = false;
-  /** @internal res:// path of the script this node runs, if any. */
-  _scriptPath: string | null = null;
+  /** @internal res:// path of the script this node runs, if any (also set for `new MyScript()` in code). */
+  _scriptPath: string | null = (this.constructor as { _scriptPath?: string })._scriptPath ?? null;
   /** @internal res:// path of the scene this node is the instance root of. */
   _instanceOf: string | null = null;
   /** @internal The instance root this node belongs to (for nodes inside an instanced scene). */
