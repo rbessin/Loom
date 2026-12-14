@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 470" font-family="Inter, -apple-system, Segoe UI, Roboto, sans-serif" font-size="15">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#5b6478"/>
+    </marker>
+  </defs>
+  <rect width="860" height="470" rx="16" fill="#f6f7fb"/>
+
+  <!-- People -->
+  <text x="170" y="42" text-anchor="middle" font-weight="600" fill="#1f2430">You</text>
+  <text x="170" y="62" text-anchor="middle" fill="#5b6478" font-size="13">in Chrome or Edge</text>
+  <text x="640" y="42" text-anchor="middle" font-weight="600" fill="#1f2430">AI agent</text>
+  <text x="640" y="62" text-anchor="middle" fill="#5b6478" font-size="13">Claude Code</text>
+  <line x1="170" y1="72" x2="170" y2="104" stroke="#5b6478" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="640" y1="72" x2="640" y2="104" stroke="#5b6478" stroke-width="2" marker-end="url(#a)"/>
+  <text x="652" y="94" fill="#5b6478" font-size="13">MCP tools</text>
+
+  <!-- Editor -->
+  <rect x="40" y="108" width="260" height="210" rx="12" fill="#ffffff" stroke="#6e7bff" stroke-width="2"/>
+  <text x="60" y="138" font-weight="600" fill="#1f2430">Editor</text>
+  <text x="60" y="158" fill="#5b6478" font-size="13">packages/editor · React web app</text>
+  <text x="60" y="180" fill="#1f2430" font-size="13">scene tree · inspector · viewport</text>
+  <rect x="60" y="200" width="220" height="98" rx="10" fill="#eef0ff" stroke="#6e7bff"/>
+  <text x="76" y="226" font-weight="600" fill="#1f2430">Runtime (the engine)</text>
+  <text x="76" y="246" fill="#5b6478" font-size="13">packages/runtime</text>
+  <text x="76" y="266" fill="#1f2430" font-size="13">nodes · scripts · physics</text>
+  <text x="76" y="284" fill="#1f2430" font-size="13">drawn by PixiJS (render-pixi)</text>
+
+  <!-- Bridge -->
+  <rect x="510" y="108" width="260" height="210" rx="12" fill="#ffffff" stroke="#e0913a" stroke-width="2"/>
+  <text x="530" y="138" font-weight="600" fill="#1f2430">Bridge</text>
+  <text x="530" y="158" fill="#5b6478" font-size="13">packages/mcp · Node.js program</text>
+  <text x="530" y="182" fill="#1f2430" font-size="13">serves the editor at localhost:7357</text>
+  <text x="530" y="202" fill="#1f2430" font-size="13">MCP server for agents</text>
+  <text x="530" y="222" fill="#1f2430" font-size="13">compiles scripts, exports games</text>
+  <rect x="530" y="240" width="220" height="58" rx="10" fill="#fdf1e4" stroke="#e0913a"/>
+  <text x="546" y="264" font-weight="600" fill="#1f2430" font-size="14">Headless runtime</text>
+  <text x="546" y="284" fill="#5b6478" font-size="13">used when no editor tab is open</text>
+
+  <!-- WebSocket -->
+  <line x1="304" y1="190" x2="506" y2="190" stroke="#5b6478" stroke-width="2" marker-start="url(#a)" marker-end="url(#a)"/>
+  <text x="405" y="180" text-anchor="middle" fill="#5b6478" font-size="13">WebSocket</text>
+  <text x="405" y="210" text-anchor="middle" fill="#5b6478" font-size="12">edits, play, step, logs</text>
+
+  <!-- Commands note -->
+  <text x="170" y="342" text-anchor="middle" fill="#5b6478" font-size="12.5">Every edit, yours or the agent's, is an undoable</text>
+  <text x="170" y="360" text-anchor="middle" fill="#5b6478" font-size="12.5">command, so you share one undo history</text>
+
+  <!-- Project folder -->
+  <line x1="640" y1="318" x2="640" y2="372" stroke="#5b6478" stroke-width="2" marker-start="url(#a)" marker-end="url(#a)"/>
+  <text x="652" y="350" fill="#5b6478" font-size="13">reads and writes</text>
+  <rect x="510" y="376" width="260" height="70" rx="12" fill="#ffffff" stroke="#3aa76d" stroke-width="2"/>
+  <text x="530" y="404" font-weight="600" fill="#1f2430">Project folder (your game)</text>
+  <text x="530" y="426" fill="#5b6478" font-size="13">scenes, scripts and assets</text>
+
+  <!-- Export -->
+  <rect x="40" y="396" width="260" height="50" rx="12" fill="#ffffff" stroke="#9aa3b5" stroke-dasharray="5 4"/>
+  <text x="60" y="418" font-weight="600" fill="#1f2430" font-size="14">Exported game</text>
+  <text x="60" y="436" fill="#5b6478" font-size="13">a website: player page + runtime</text>
+  <line x1="506" y1="421" x2="304" y2="421" stroke="#9aa3b5" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#a)"/>
+  <text x="405" y="412" text-anchor="middle" fill="#5b6478" font-size="13">Export</text>
+</svg>
