@@ -14,6 +14,7 @@ Short, complete solutions to common game mechanics. The list below is generated 
 | [Scene instancing and spawning](scene-instancing.md) | Reusable scenes, per-instance overrides, spawning scenes from scripts, restarting and switching scenes. |
 | [Tweens: grid moves, fades and pulses](tweens.md) | Grid moves with an ease-out, looping pulses and fades: `createTween`, sequences, `parallel`, loops. |
 | [Art from the asset library](library-art.md) | `search_assets` and `import_asset`: an animated player and enemy, tiles, a coin and a background from Kenney's CC0 packs. |
+| [Saving and loading](save-load.md) | High score and progress in `user://` files with `saveData`/`loadData`; testing with `user_data`. |
 | [Exporting a game for the web](export.md) | `export_web`, testing locally, publishing to itch.io and static hosts. |
 <!-- recipes:end -->
 

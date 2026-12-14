@@ -98,6 +98,36 @@ export class Project {
     this.onWrite?.(this.fromFs(fsPath));
   }
 
+  /** Folder holding the game's user:// files (saves) while it runs from the bridge. */
+  get userDir(): string {
+    return path.join(this.root, ".loom", "user");
+  }
+
+  /** Every saved user:// file, read from .loom/user. */
+  readUserFiles(): Record<string, string> {
+    const out: Record<string, string> = {};
+    if (!existsSync(this.userDir)) return out;
+    for (const e of readdirSync(this.userDir, { withFileTypes: true, recursive: true })) {
+      if (!e.isFile()) continue;
+      const full = path.join(e.parentPath, e.name);
+      out[`user://${path.relative(this.userDir, full).split(path.sep).join("/")}`] = readFileSync(full, "utf8");
+    }
+    return out;
+  }
+
+  /** Writes (or deletes, with null) one user:// file under .loom/user. */
+  writeUserFile(userPath: string, text: string | null): void {
+    if (!/^user:\/\/[A-Za-z0-9_\-.]+(\/[A-Za-z0-9_\-.]+)*$/.test(userPath) || userPath.split("/").includes("..")) {
+      throw new ProjectError(`"${userPath}" isn't a user:// path.`);
+    }
+    const full = path.join(this.userDir, ...userPath.slice("user://".length).split("/"));
+    if (text === null) rmSync(full, { force: true });
+    else {
+      mkdirSync(path.dirname(full), { recursive: true });
+      writeFileSync(full, text);
+    }
+  }
+
   /** Deletes one project file (not a folder). */
   remove(resPath: string): void {
     this.read(resPath); // Same "doesn't exist / is a folder" errors as read_file.

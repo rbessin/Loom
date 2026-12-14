@@ -85,13 +85,14 @@ Names are Godot 4's in camelCase. Everything comes from `"@loom/runtime"`. Lifec
 - Sound: `AudioStreamPlayer` (`stream`, `play()`, `volumeDb`, `loop`, `finished`), one per overlapping sound. Prefer OGG/WAV (MP3s never emit `finished`). Headless `step` output lists `Sounds played:`, which is how you check a sound is wired up.
 - Placeholder art: `ColorRect` (centered, `cornerRadius` for circles). Y points down; angles are radians; default display 1152×648.
 - Don't guess APIs: `list_node_types {"type": ...}` for node types, `get_script_api {"name": "Color"}` (or `SceneTree`, `Input`, `Vector2`, `globals`, ...) for everything else.
+- Saving: `saveData("user://save.json", data)` and `loadData<T>("user://save.json")` (null on first run), plain JSON only. Test a first run with `user_data {"action": "clear"}` and a returning player by writing a save with `user_data {"action": "write", ...}`.
 - Randomness: `randf()`, `randfRange()`, `randiRange()` (seeded, imported from `@loom/runtime`) or `this.getTree().rng`. Avoid `Math.random()` so tests reproduce.
 - Scene edits don't change a running game: `stop` and `play` again. Script changes do hot-reload into it.
 - Paths in tools: `"Player"` (relative to the scene root), `"/Level/Player"`, `"."` (root). Error messages list what exists and what to do; read them.
 
 ## Not available yet
 
-Saving/loading game state, positional audio, tilemaps, `Control` layout. Say so and propose a workaround rather than inventing an API.
+Positional audio, tilemaps, `Control` layout. Say so and propose a workaround rather than inventing an API.
 
 ## Recipes
 

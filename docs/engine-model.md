@@ -246,6 +246,10 @@ my-game/
 
 `res://` resolves to the project root. The input map defines named actions (`jump`, `move_left`) bound to keys, mouse buttons or gamepad buttons.
 
+### User data (`user://`)
+
+Games save with `saveData(path, data)` / `loadData(path)` (plus `hasData`, `deleteData`, `listData`) to `user://` files. Data must be plain JSON (numbers, strings, booleans, null, arrays, plain objects); `saveData` rejects anything else and says where. The store is `UserStorage` (`tree.storage`): synchronous and in memory, owned by the `EditorSession` so it survives stop/play, and persisted by the host through `onChange`. The MCP bridge keeps it in the project's `.loom/user/` folder (the headless engine writes directly; browser tabs send `write_user_file` requests; `syncHost` loads it into every host). Folder-mode editors and exported games keep it in localStorage (`attachKeyValue`), under the folder or game name. `user://` files are never exported. The `user_data` MCP tool lists, reads, writes, deletes and clears them.
+
 ## 11. Commands, editor and MCP
 
 ### Command layer (`@loom/commands`)
@@ -358,5 +362,6 @@ An Electron main process that embeds the `Bridge` (from `@loom/mcp/dist`, the bu
 - `RigidBody2D.contactMonitor` alone turns on contact signals; there is no `maxContactsReported` (Godot needs both, and forgetting the second is a common silent bug).
 - A script's base class must be exactly the node's type (a `CharacterBody2D` script on a `CharacterBody2D`), so props and methods always exist. Godot allows a less derived base.
 - Play is manually stepped by default for agents (§11).
+- Saving is `saveData("user://save.json", data)` / `loadData(path)` with plain JSON data, instead of `FileAccess` + `JSON` + `ConfigFile`. It is synchronous like Godot's, but rejects values that wouldn't load back (a `Vector2`, a class instance) instead of storing their string form.
 - Tween transitions and eases are string unions (`setTrans("sine").setEase("out")`) instead of `Tween.TRANS_SINE` / `Tween.EASE_OUT` constants. A tweener counts as finished within 1e-9 s of its end, so whole-frame durations end on the expected frame despite float sums.
 - One `load()` for scenes, lazy and safe at module top level, instead of `load` + `preload`. It loads only scene files; other resources (textures) are res:// prop values.

@@ -1,4 +1,4 @@
-import { LoomError, parseSceneFile, walk, type LogLevel, type ProjectConfig } from "@loom/runtime";
+import { LoomError, didYouMean, missingUserFile, parseSceneFile, walk, type LogLevel, type ProjectConfig } from "@loom/runtime";
 import type { EditorSession, NodeSpec, PointerButton, PointerKind, PointerTarget, Source } from "./EditorSession";
 import { formatTree } from "./format";
 
@@ -110,6 +110,39 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       const path = str(p, "path");
       const wasOpen = session.markSceneFileDeleted(path);
       return { text: wasOpen ? `${path} was deleted on disk. It's still open with unsaved changes: save_scene recreates it, or open another scene.` : `Forgot ${path}.`, data: { wasOpen } };
+    },
+    user_data: (p) => {
+      const action = optStr(p, "action") ?? "list";
+      const store = session.userStorage;
+      const path = () => str(p, "path");
+      switch (action) {
+        case "list": {
+          const all = store.list();
+          return { text: all.length ? all.map((f) => `${f}  (${store.read(f)!.length} B)`).join("\n") : "No user data saved yet (scripts save with saveData).", data: all };
+        }
+        case "read": {
+          const t = store.read(path());
+          if (t === null) throw new LoomError(missingUserFile(path(), store));
+          return { text: t };
+        }
+        case "write":
+          store.write(path(), str(p, "content"));
+          return { text: `Wrote ${path()}. The game reads it with loadData("${path()}").` };
+        case "delete":
+          if (!store.remove(path())) throw new LoomError(missingUserFile(path(), store));
+          return { text: `Deleted ${path()}.` };
+        case "clear": {
+          const all = store.list();
+          for (const f of all) store.remove(f);
+          return { text: all.length ? `Deleted ${all.length} user file(s): ${all.join(", ")}.` : "There was no user data." };
+        }
+        default:
+          throw new LoomError(`Unknown user_data action "${action}".${didYouMean(action, ["list", "read", "write", "delete", "clear"])} Actions: list, read, write, delete, clear.`);
+      }
+    },
+    set_user_files: (p) => {
+      session.userStorage.replaceAll((p.files as Record<string, string>) ?? {});
+      return { text: `Loaded ${session.userStorage.list().length} user file(s).` };
     },
     unload_script: (p) => {
       const path = str(p, "path");

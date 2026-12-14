@@ -145,6 +145,30 @@ test("scripts in the guides and the Claude skill compile and type-check", async 
 });
 
 describe("docs/recipes", () => {
+  test("save-load: first run has no save, a staged save loads, checkpoints and high scores save", async () => {
+    await runRecipe("save-load.md");
+    await tool("user_data", { action: "clear" });
+    await tool("play");
+    await tool("step", { frames: 1 });
+    expect(await tool("get_logs")).toContain("no save yet");
+    await tool("stop");
+    await tool("user_data", { action: "write", path: "user://save.json", content: '{"version": 1, "level": 3, "checkpoint": [640, 200], "highScore": 900}' });
+    await tool("play");
+    const w = await stepWatch(1, [".level", ".highScore"]);
+    expect(w).toEqual({ ".level": 3, ".highScore": 900 });
+    await tool("stop");
+    // A script calling addPoints past the high score saves it.
+    await tool("write_script", {
+      path: "res://scripts/Scorer.ts",
+      source: `import { Node2D, Vector2 } from "@loom/runtime";\nimport type { Progress } from "./Progress";\nexport class Scorer extends Node2D {\n  ready() { const p = this.getParent() as Progress; p.addPoints(1000); p.reachCheckpoint(new Vector2(10, 20), 4); }\n}\n`,
+    });
+    await tool("add_node", { parent: ".", type: "Node2D", name: "Scorer", script: "res://scripts/Scorer.ts" });
+    await tool("play");
+    await tool("step", { frames: 1 });
+    await tool("stop");
+    expect(JSON.parse(await tool("user_data", { action: "read", path: "user://save.json" }))).toEqual({ version: 1, level: 4, checkpoint: [10, 20], highScore: 1000 });
+  });
+
   test("bouncing-ball: the ball breaks bricks and stays in the box, the crate reports contacts", async () => {
     await runRecipe("bouncing-ball.md");
     await tool("play");

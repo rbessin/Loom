@@ -31,6 +31,7 @@ import {
   serializeScene,
   Transform2D,
   validateName,
+  UserStorage,
   Vector2,
   worldToScreen,
   walk,
@@ -70,6 +71,8 @@ export interface EditorSessionOptions {
   renderer?: Renderer | null;
   project?: ProjectConfig;
   logger?: Logger;
+  /** user:// files the game saves (saveData). Kept across plays; hosts persist it. Default: in memory. */
+  userStorage?: UserStorage;
 }
 
 export type Source = "scene" | "game";
@@ -130,12 +133,15 @@ export class EditorSession {
   private scriptSources = new Map<string, { code: string; deps: string[] }>();
   private game: { tree: SceneTree; manual: boolean; startedFrom: string } | null = null;
   private renderer: Renderer | null;
+  /** The game's user:// files (saves). Survives stop/play. */
+  readonly userStorage: UserStorage;
 
   constructor(private readonly options: EditorSessionOptions) {
     this.registry = registerBuiltins(new NodeRegistry());
     this.logger = options.logger ?? new Logger();
     this.project = options.project ?? defaultProjectConfig();
     this.renderer = options.renderer ?? null;
+    this.userStorage = options.userStorage ?? new UserStorage();
     this.stack = new CommandStack(this);
     this.editTree = this.makeEditTree();
   }
@@ -974,6 +980,7 @@ export class EditorSession {
       resources: this.resources,
       ...(this.options.audio ? { audio: this.options.audio } : {}),
       seed: this.project.seed,
+      storage: this.userStorage,
       physicsTicksPerSecond: this.project.physics.ticksPerSecond,
       viewportSize: new Vector2(this.project.display.width, this.project.display.height),
       scenes: this.sceneContext(false),

@@ -368,6 +368,17 @@ export function createMcpServer(bridge: Bridge): McpServer {
     true,
   );
   tool(
+    "user_data",
+    'The game\'s saved user:// files (what scripts write with saveData). action "list" (default), "read" or "delete" a path, "write" content to a path (stage a save to test loading), or "clear" everything to test a first run. Kept across play/stop; stored in the project\'s .loom/user folder.',
+    {
+      action: z.enum(["list", "read", "write", "delete", "clear"]).optional(),
+      path: z.string().optional().describe('e.g. "user://save.json"'),
+      content: z.string().optional().describe("For write: the file's text (JSON for saveData files)"),
+    },
+    (a) => call("user_data", strip(a)),
+    false,
+  );
+  tool(
     "screenshot",
     "PNG of the running game, or of the edited scene as the game camera sees it. Needs a browser tab (the editor or the player) to be open. collisions: true outlines collision shapes.",
     { collisions: z.boolean().optional() },

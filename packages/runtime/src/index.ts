@@ -98,3 +98,4 @@ export { NullAudioBackend, dbToLinear, type AudioBackend, type VoiceParams, type
 export { audioLength, isAudioPath } from "./audio/audioLength";
 export { registerBuiltins, defaultRegistry } from "./builtins";
 export { describeScriptError, mapScriptPosition, registerScriptSourceMap, scriptLocation } from "./core/scriptErrors";
+export { UserStorage, saveData, loadData, hasData, deleteData, listData, missingUserFile, type KeyValueStore } from "./storage/UserStorage";

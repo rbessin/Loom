@@ -42,5 +42,6 @@ Generated from the engine: prop schemas and signals come from the node registry 
 - [InputEvent](api/InputEvent.md) — An input event delivered to `input()` / `unhandledInput()` hooks.
 - [RandomNumberGenerator](api/RandomNumberGenerator.md) — Seeded PRNG (sfc32).
 - [KinematicCollision2D](api/KinematicCollision2D.md) — One collision: what was hit, where, and the contact normal.
+- [UserStorage](api/UserStorage.md) — Where a game's user:// files live (saves, settings).
 - [Input](api/Input.md) — Global input singleton: actions, axes, mouse position.
 - [Global functions](api/globals.md) — `prop`, `signal`, `print`, random numbers, math helpers.
