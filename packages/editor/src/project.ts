@@ -170,7 +170,9 @@ export class FolderProject implements ProjectBackend {
     problems.push(...[...errors].map(([p, m]) => `${p}: ${m}`));
     const main = this.session.project.mainScene;
     if (main && this.session.scenes.has(main)) this.session.openScene(main, this.session.scenes.get(main)!);
-    this.timer = setInterval(() => void this.poll(), 1500);
+    this.timer = setInterval(() => {
+      this.poll().catch((e: unknown) => this.session.logger.warn(`Couldn't check the folder for changes: ${(e as Error).message}`, "files"));
+    }, 1500);
     return problems;
   }
 
@@ -191,7 +193,13 @@ export class FolderProject implements ProjectBackend {
         if (handle.kind === "directory") {
           await walk(handle as FileSystemDirectoryHandle, `${prefix}${name}/`);
         } else {
-          const file = await (handle as FileSystemFileHandle).getFile();
+          // Chrome writes through a temporary "<name>.crswap" file; skip it, and any file deleted mid-scan.
+          if (name.endsWith(".crswap")) continue;
+          const file = await (handle as FileSystemFileHandle).getFile().catch((e: unknown) => {
+            if (e instanceof DOMException && e.name === "NotFoundError") return null;
+            throw e;
+          });
+          if (!file) continue;
           found.set(`res://${prefix}${name}`, { handle: handle as FileSystemFileHandle, size: file.size, modified: file.lastModified });
         }
       }

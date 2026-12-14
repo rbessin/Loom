@@ -363,6 +363,15 @@ check(
   "Export in folder mode writes index.html, game.json (with compiled scripts) and res/ assets",
   JSON.stringify(exported),
 );
+// Chrome saves through a temporary "<name>.crswap" file that can vanish mid-scan; polling must skip it.
+await fpage.evaluate(async () => {
+  const dir = await (await (await navigator.storage.getDirectory()).getDirectoryHandle("game")).getDirectoryHandle("scenes");
+  const w = await (await dir.getFileHandle("Main.scene.json.crswap", { create: true })).createWritable();
+  await w.write("partial");
+  await w.close();
+});
+await fpage.waitForTimeout(1800);
+check((await fpage.getByTestId("file-res://scenes/Main.scene.json.crswap").count()) === 0, "folder polling ignores Chrome's .crswap swap files");
 check(ferrors.length === 0, "no console errors in folder mode", ferrors.join("\n"));
 server.close();
 await browser.close();
