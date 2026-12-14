@@ -238,6 +238,35 @@ describe("editor operations", () => {
 });
 
 describe("play mode", () => {
+  test("watch resolves the root by name, chains members, and code-created script nodes keep their script", async () => {
+    await call("new_scene", { rootType: "Node2D", name: "Main" });
+    await call("load_script", {
+      path: "res://scripts/Enemy.ts",
+      code: compile(`import { Node2D } from "@loom/runtime";\nexport class Enemy extends Node2D {}`),
+    });
+    await call("load_script", {
+      path: "res://scripts/Main.ts",
+      code: compile(`import { Node2D } from "@loom/runtime";
+import { Enemy } from "./Enemy";
+export class Main extends Node2D {
+  deck = [1, 2, 3];
+  hand: { cards: string[] } = { cards: ["A"] };
+  ready() { const e = new Enemy(); e.name = "Spawned"; this.addChild(e); }
+}`),
+    });
+    await call("attach_script", { path: ".", script: "res://scripts/Main.ts" });
+    await call("add_node", { parent: "Main", type: "Node2D", name: "Child" });
+    expect(session.resolve("Main/Child").getPath()).toBe("/Main/Child");
+    await call("play");
+    const out = await call("step", { frames: 1, watch: ["Main.deck.length", ".deck", "Main.hand.cards.0", "Main", "Main.deck.size"] });
+    expect(out).toContain("Main.deck.length = 3");
+    expect(out).toContain(".deck = [1,2,3]");
+    expect(out).toContain('Main.hand.cards.0 = "A"');
+    expect(out).toMatch(/^\/Main: /m);
+    expect(out).toMatch(/Main.deck.size: \/Main.deck is an array of 3; read "length" or an index 0..2, not "size"\./);
+    expect(await call("get_tree", { source: "game" })).toMatch(/Spawned \(Node2D\) script=res:\/\/scripts\/Enemy.ts/);
+  });
+
   test("play, send_input, step with watch, stop leaves the scene untouched", async () => {
     await call("new_scene", { rootType: "Node2D", name: "Level" });
     await call("load_script", { path: "res://scripts/Player.ts", code: compile(PLAYER) });
