@@ -85,6 +85,21 @@ describe("Tween", () => {
     expect(main.getChildCount()).toBe(0);
   });
 
+  test("a bound node taken out of the tree pauses its tweens until it's added back", () => {
+    const { tree, main, box } = setup();
+    const t = box.createTween();
+    t.tweenProperty(box, "position:x", 60, 1);
+    tree.step(30);
+    main.removeChild(box);
+    tree.step(30);
+    expect(t.isValid()).toBe(true);
+    expect(round(box.position.x)).toBe(30);
+    main.addChild(box);
+    tree.step(30);
+    expect(box.position.x).toBe(60);
+    expect(t.isValid()).toBe(false);
+  });
+
   test("physics process mode, Color values, kill and stop", () => {
     const { tree, box } = setup();
     const t = box.createTween().setProcessMode("physics");

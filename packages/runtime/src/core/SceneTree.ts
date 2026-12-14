@@ -465,12 +465,14 @@ export class SceneTree {
         continue;
       }
       const bound = t._bound;
-      if (bound && (bound._freed || !bound.isInsideTree())) {
+      if (bound?._freed) {
         t.kill();
         removed = true;
         continue;
       }
       if (t._processMode !== mode || !t.isRunning()) continue;
+      // Like Godot: a bound node that's out of the tree (removed, not freed) pauses its tweens.
+      if (bound && !bound.isInsideTree()) continue;
       if (bound ? !this.canProcess(bound) : this.paused) continue;
       try {
         if (!t.customStep(dt)) removed = true;
