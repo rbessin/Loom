@@ -45,6 +45,12 @@ export interface CharacterCollision {
   collider: CollisionObject2D | null;
 }
 
+/** A shape cast hit from castMotion(): where the body would first touch something along its motion. */
+export interface MotionHit extends CharacterCollision {
+  /** Fraction of the motion (0..1) the body can travel before it is `margin` pixels from the obstacle. */
+  fraction: number;
+}
+
 export interface CharacterMoveResult {
   /** Motion actually applied (pixels). */
   motion: Vector2;
@@ -82,8 +88,16 @@ export interface PhysicsServer2D {
   moveCharacter(body: number, motion: Vector2, options: CharacterMoveOptions): CharacterMoveResult;
   /** What a character's first shape would hit within `distance` pixels along -up (its floor), if anything. */
   findFloor(body: number, up: Vector2, distance: number): CharacterCollision | null;
+  /**
+   * Sweeps a body's first shape along `motion` (pixels) without moving it. Returns the first solid
+   * obstacle it would come within `margin` pixels of, or null if the whole motion is free.
+   * Starting inside an obstacle and moving out of it is not a hit.
+   */
+  castMotion(body: number, motion: Vector2, margin: number): MotionHit | null;
   /** Bodies and areas currently overlapping a sensor body. */
   getOverlaps(sensorBody: number): CollisionObject2D[];
+  /** Solid bodies currently touching a rigid body (tracked for every rigid body; signals go to contact-monitored ones). */
+  getContacts(rigidBody: number): CollisionObject2D[];
 
   step(delta: number): void;
 }
