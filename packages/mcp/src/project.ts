@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import path from "node:path";
 import { transform } from "esbuild";
 import { compileScriptWith, ScriptCompileError, type TransformFn } from "@loom/commands";
@@ -17,6 +17,8 @@ export class Project {
   readonly root: string;
   config: ProjectConfig;
   private recentWrites = new Map<string, string>();
+  /** Files removed through remove(), so the watcher doesn't report them again. */
+  private recentDeletes = new Set<string>();
   private watcher: FSWatcher | null = null;
 
   constructor(root: string) {
@@ -96,6 +98,46 @@ export class Project {
     this.onWrite?.(this.fromFs(fsPath));
   }
 
+  /** Folder holding the game's user:// files (saves) while it runs from the bridge. */
+  get userDir(): string {
+    return path.join(this.root, ".loom", "user");
+  }
+
+  /** Every saved user:// file, read from .loom/user. */
+  readUserFiles(): Record<string, string> {
+    const out: Record<string, string> = {};
+    if (!existsSync(this.userDir)) return out;
+    for (const e of readdirSync(this.userDir, { withFileTypes: true, recursive: true })) {
+      if (!e.isFile()) continue;
+      const full = path.join(e.parentPath, e.name);
+      out[`user://${path.relative(this.userDir, full).split(path.sep).join("/")}`] = readFileSync(full, "utf8");
+    }
+    return out;
+  }
+
+  /** Writes (or deletes, with null) one user:// file under .loom/user. */
+  writeUserFile(userPath: string, text: string | null): void {
+    if (!/^user:\/\/[A-Za-z0-9_\-.]+(\/[A-Za-z0-9_\-.]+)*$/.test(userPath) || userPath.split("/").includes("..")) {
+      throw new ProjectError(`"${userPath}" isn't a user:// path.`);
+    }
+    const full = path.join(this.userDir, ...userPath.slice("user://".length).split("/"));
+    if (text === null) rmSync(full, { force: true });
+    else {
+      mkdirSync(path.dirname(full), { recursive: true });
+      writeFileSync(full, text);
+    }
+  }
+
+  /** Deletes one project file (not a folder). */
+  remove(resPath: string): void {
+    this.read(resPath); // Same "doesn't exist / is a folder" errors as read_file.
+    const fsPath = this.toFs(resPath);
+    rmSync(fsPath);
+    this.recentWrites.delete(fsPath);
+    this.recentDeletes.add(fsPath);
+    this.onWrite?.(this.fromFs(fsPath));
+  }
+
   /** Called after every write() (the bridge tells editor tabs to refresh their file list). */
   onWrite: ((resPath: string) => void) | null = null;
 
@@ -152,9 +194,11 @@ export class Project {
             pending.delete(fsPath);
             if (!existsSync(fsPath)) {
               this.recentWrites.delete(fsPath);
+              if (this.recentDeletes.delete(fsPath)) return;
               onChange(this.fromFs(fsPath), true);
               return;
             }
+            this.recentDeletes.delete(fsPath);
             if (statSync(fsPath).isDirectory()) return;
             const h = hash(readFileSync(fsPath, "utf8"));
             if (this.recentWrites.get(fsPath) === h) return;

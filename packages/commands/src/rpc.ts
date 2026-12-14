@@ -1,5 +1,5 @@
-import { LoomError, parseSceneFile, walk, type LogLevel, type ProjectConfig } from "@loom/runtime";
-import type { EditorSession, NodeSpec, Source } from "./EditorSession";
+import { LoomError, didYouMean, missingUserFile, parseSceneFile, walk, type LogLevel, type ProjectConfig } from "@loom/runtime";
+import type { EditorSession, NodeSpec, PointerButton, PointerKind, PointerTarget, Source } from "./EditorSession";
 import { formatTree } from "./format";
 
 export interface RpcRequest {
@@ -111,6 +111,39 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       const wasOpen = session.markSceneFileDeleted(path);
       return { text: wasOpen ? `${path} was deleted on disk. It's still open with unsaved changes: save_scene recreates it, or open another scene.` : `Forgot ${path}.`, data: { wasOpen } };
     },
+    user_data: (p) => {
+      const action = optStr(p, "action") ?? "list";
+      const store = session.userStorage;
+      const path = () => str(p, "path");
+      switch (action) {
+        case "list": {
+          const all = store.list();
+          return { text: all.length ? all.map((f) => `${f}  (${store.read(f)!.length} B)`).join("\n") : "No user data saved yet (scripts save with saveData).", data: all };
+        }
+        case "read": {
+          const t = store.read(path());
+          if (t === null) throw new LoomError(missingUserFile(path(), store));
+          return { text: t };
+        }
+        case "write":
+          store.write(path(), str(p, "content"));
+          return { text: `Wrote ${path()}. The game reads it with loadData("${path()}").` };
+        case "delete":
+          if (!store.remove(path())) throw new LoomError(missingUserFile(path(), store));
+          return { text: `Deleted ${path()}.` };
+        case "clear": {
+          const all = store.list();
+          for (const f of all) store.remove(f);
+          return { text: all.length ? `Deleted ${all.length} user file(s): ${all.join(", ")}.` : "There was no user data." };
+        }
+        default:
+          throw new LoomError(`Unknown user_data action "${action}".${didYouMean(action, ["list", "read", "write", "delete", "clear"])} Actions: list, read, write, delete, clear.`);
+      }
+    },
+    set_user_files: (p) => {
+      session.userStorage.replaceAll((p.files as Record<string, string>) ?? {});
+      return { text: `Loaded ${session.userStorage.list().length} user file(s).` };
+    },
     unload_script: (p) => {
       const path = str(p, "path");
       const users = session.unloadScript(path);
@@ -141,7 +174,9 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       const path = str(p, "path");
       const r = session.loadScript(path, str(p, "code"));
       return {
-        text: `Loaded ${path}: class ${r.className} extends ${r.base}.${r.replaced ? ` Hot-reloaded ${r.replaced} node(s) in the scene.` : ""}${r.live ? ` Updated ${r.live} node(s) in the running game (state kept; arrow-function handlers update on the next play).` : ""}`,
+        text: `Loaded ${path}: class ${r.className} extends ${r.base}.${r.replaced ? ` Hot-reloaded ${r.replaced} node(s) in the scene.` : ""}${r.live ? ` Updated ${r.live} node(s) in the running game (state kept; arrow-function handlers update on the next play).` : ""}` +
+          (r.reloaded.length ? ` Also reloaded the scripts that import it: ${r.reloaded.join(", ")}.` : "") +
+          (r.failed.length ? `\nScripts that import it failed to reload (they keep the old version until fixed):\n- ${r.failed.join("\n- ")}` : ""),
         data: r,
       };
     },
@@ -289,6 +324,20 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       return { text: lines.join("\n") };
     },
     send_input: (p) => {
+      if (p.pointer !== undefined) {
+        if (p.action !== undefined) throw new LoomError(`Pass either action (a key/button action) or pointer (mouse input), not both. Send them as two calls.`);
+        const opts = {
+          ...(p.to !== undefined ? { to: p.to as PointerTarget } : {}),
+          ...(p.space !== undefined ? { space: p.space as "world" | "screen" } : {}),
+          ...(p.button !== undefined ? { button: p.button as PointerButton } : {}),
+          ...(p.frames !== undefined ? { frames: p.frames as number } : {}),
+        };
+        if (p.at === undefined) throw new LoomError(`pointer input needs "at": a node path (e.g. "Hud/Start") or a position [x, y].`);
+        return { text: session.sendPointer(p.pointer as PointerKind, p.at as PointerTarget, opts) };
+      }
+      if (p.action === undefined) {
+        throw new LoomError(`send_input needs either action (e.g. {"action": "jump"}) or pointer (e.g. {"pointer": "click", "at": "Hud/Start"}).`);
+      }
       const action = str(p, "action");
       const pressed = p.pressed !== false;
       session.sendInput(action, pressed);

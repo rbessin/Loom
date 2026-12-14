@@ -13,7 +13,6 @@ function runtimeTypesEntry(): string | null {
 }
 
 /**
-/**
  * Strictness for game scripts: tsconfig.base.json without noImplicitOverride, so lifecycle methods
  * (ready, process, ...) need no `override`, as in Godot. examples/tsconfig.json uses the same flags,
  * so a script that passes here passes `pnpm typecheck` (typecheck.test.ts keeps them in step).

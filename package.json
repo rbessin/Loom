@@ -6,7 +6,7 @@
   "scripts": {
     "build": "pnpm --filter @loom/player build && pnpm --filter @loom/editor build && pnpm --filter @loom/mcp build && pnpm --filter @loom/desktop build",
     "test": "vitest run",
-    "docs:gen": "vitest run packages/mcp/src/__tests__/docs.test.ts --update",
+    "docs:gen": "vitest run packages/mcp/src/__tests__/docs.test.ts --update && vitest run packages/mcp/src/__tests__/docs.test.ts --update",
     "test:browser": "node --experimental-strip-types tools/e2e-browser.mts",
     "test:editor": "node --experimental-strip-types tools/e2e-editor.mts",
     "typecheck": "tsc -p tsconfig.json && tsc -p examples/tsconfig.json",

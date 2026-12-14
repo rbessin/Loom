@@ -84,6 +84,8 @@ export class Bridge {
     this.project = new Project(options.projectDir);
     this.library = new AssetLibrary(options.assetFetcher);
     this.project.onWrite = (p) => this.notifyFilesChanged(p);
+    // The headless engine's saves go straight to the project's .loom/user folder.
+    this.headless.session.userStorage.onChange((p, t) => this.persistUserFile(p, t));
     this.ready = this.init();
   }
 
@@ -134,6 +136,7 @@ export class Bridge {
   private async syncHost(host: Host): Promise<string[]> {
     const problems: string[] = [];
     await host.call("set_project", { config: this.project.config });
+    await host.call("set_user_files", { files: this.project.readUserFiles() });
     await host.call("set_audio_lengths", { lengths: this.project.audioLengths() });
     for (const r of this.project.resourceFiles()) {
       try {
@@ -314,26 +317,49 @@ export class Bridge {
 
   private async onFileDeleted(resPath: string): Promise<void> {
     try {
-      if (resPath.endsWith(".ts") && !resPath.endsWith(".d.ts")) {
-        this.compiled.delete(resPath);
-        this.typeErrors.delete(resPath);
-        this.typeChecker?.touch(resPath);
-        const r = await this.host.call("unload_script", { path: resPath });
-        this.notices.push(`${resPath} was deleted on disk. ${r.text}`);
-        this.log(r.text);
-      } else if (isSpriteFramesPath(resPath) || isAudioPath(resPath)) {
-        this.log((await this.host.call("remove_resource_file", { path: resPath })).text);
-      } else if (resPath.endsWith(".scene.json")) {
-        const r = await this.host.call("remove_scene_file", { path: resPath });
-        if ((r.data as { wasOpen?: boolean }).wasOpen) {
-          this.notices.push(r.text);
-          await this.refreshSnapshot();
-        }
-        this.log(r.text);
-      }
+      const r = await this.forgetFile(resPath);
+      if (r.notice) this.notices.push(resPath.endsWith(".ts") ? `${resPath} was deleted on disk. ${r.text}` : r.text);
+      if (r.text) this.log(r.text);
     } catch (e) {
       this.log(`${resPath}: ${(e as Error).message}`);
     }
+  }
+
+  /** Drops a deleted file from the engine: unloads a script, forgets a scene. */
+  private async forgetFile(resPath: string): Promise<{ text: string; notice: boolean }> {
+    if (resPath.endsWith(".ts") && !resPath.endsWith(".d.ts")) {
+      this.compiled.delete(resPath);
+      this.typeErrors.delete(resPath);
+      this.typeChecker?.touch(resPath);
+      const r = await this.host.call("unload_script", { path: resPath });
+      return { text: r.text, notice: true };
+    }
+    if (isSpriteFramesPath(resPath) || isAudioPath(resPath)) {
+      return { text: (await this.host.call("remove_resource_file", { path: resPath })).text, notice: false };
+    }
+    if (resPath.endsWith(".scene.json")) {
+      const r = await this.host.call("remove_scene_file", { path: resPath });
+      const wasOpen = (r.data as { wasOpen?: boolean }).wasOpen === true;
+      if (wasOpen) await this.refreshSnapshot();
+      return { text: r.text, notice: wasOpen };
+    }
+    return { text: "", notice: false };
+  }
+
+  /** Deletes a project file and drops it from the engine (delete_file). */
+  async deleteFile(resPathIn: string): Promise<string> {
+    const resPath = this.project.toRes(resPathIn);
+    if (resPath === `res://${PROJECT_FILE}`) {
+      throw new ProjectError(`${PROJECT_FILE} defines the project and can't be deleted. Change settings with write_file or edit_file.`);
+    }
+    if (resPath === this.project.config.mainScene) {
+      throw new ProjectError(
+        `${resPath} is the project's main scene (what runs first). Make another scene main first (new_scene with main: true, or set mainScene in ${PROJECT_FILE}), then delete it.`,
+      );
+    }
+    this.project.remove(resPath);
+    const r = await this.forgetFile(resPath);
+    return `Deleted ${resPath}.${r.text && !r.text.startsWith("Forgot") ? ` ${r.text}` : ""}`;
   }
 
   private async onFileChanged(resPath: string): Promise<void> {
@@ -854,10 +880,21 @@ export class Bridge {
         return this.openScene(str("path"), params.discardChanges === true);
       case "new_scene":
         return this.newScene(str("path"), str("rootType"), str("rootName"), params.discardChanges === true, false);
+      case "write_user_file":
+        this.project.writeUserFile(str("path"), typeof params.text === "string" ? params.text : null);
+        return "ok";
       case "export_web":
         return this.exportWeb(typeof params.outDir === "string" ? params.outDir : undefined);
       default:
         throw new ProjectError(`Unknown editor request "${method}".`);
+    }
+  }
+
+  private persistUserFile(userPath: string, text: string | null): void {
+    try {
+      this.project.writeUserFile(userPath, text);
+    } catch (e) {
+      this.log(`Couldn't save ${userPath}: ${(e as Error).message}`);
     }
   }
 

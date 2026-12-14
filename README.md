@@ -39,7 +39,7 @@ All docs are listed in [docs/](docs/README.md).
 
 ## Status
 
-Loom is young. It has the engine, physics, the editor, the AI agent connection, web export and a desktop app. It doesn't have sound, animation tools or tilemaps yet.
+Loom is young. It has the engine, physics, the editor, the AI agent connection, web export and a desktop app, plus sprite animation, sound, tweens, mouse input with buttons, save files, a library of free (CC0) art, and tools that make pixel sprites, vector images and sound effects. It doesn't have tilemaps or `Control` layout yet.
 
 ## Contributing
 
