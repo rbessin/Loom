@@ -4,6 +4,7 @@
  * Usage: pnpm test:browser [chromePath]  (or set CHROME_PATH; common install paths are tried)
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { crc32, deflateSync } from "node:zlib";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -31,6 +32,47 @@ const transport = new StdioClientTransport({
 });
 const client = new Client({ name: "e2e", version: "0" });
 await client.connect(transport);
+
+/** A PNG of solid 8x8 cells in a row (one RGB color per cell), without an image library. */
+function cellsPng(colors: [number, number, number][]): Buffer {
+  const w = colors.length * 8;
+  const h = 8;
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) raw.set([...colors[Math.floor(x / 8)]!, 255], y * (w * 4 + 1) + 1 + x * 4);
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+/** RGB of one pixel of a base64 PNG, decoded by the browser. */
+async function pixelAt(png: string, x: number, y: number): Promise<number[]> {
+  return page.evaluate(
+    async ([src, px, py]) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${src}`;
+      await img.decode();
+      const c = document.createElement("canvas");
+      c.width = img.width;
+      c.height = img.height;
+      const ctx = c.getContext("2d")!;
+      ctx.drawImage(img, 0, 0);
+      return [...ctx.getImageData(px as number, py as number, 1, 1).data.slice(0, 3)];
+    },
+    [png, x, y] as const,
+  );
+}
 
 async function tool(name: string, args: Record<string, unknown> = {}) {
   const r = (await client.callTool({ name, arguments: args })) as { content: { type: string; text?: string; data?: string }[]; isError?: boolean };
@@ -90,6 +132,32 @@ console.log((await tool("step", { frames: 90, watch: ["Player"] })).text);
 const shot2 = await tool("screenshot", { collisions: false });
 writeFileSync("/tmp/loom-play.png", Buffer.from(shot2.image!, "base64"));
 await tool("stop");
+
+// SpriteFrames: an AnimatedSprite2D drawn from a sheet changes color as it animates.
+mkdirSync(path.join(dir, "assets"), { recursive: true });
+writeFileSync(path.join(dir, "assets", "cells.png"), cellsPng([[255, 0, 0], [0, 255, 0]]));
+await tool("create_sprite_frames", { path: "res://assets/cells.frames.json", image: "res://assets/cells.png", grid: { frameSize: [8, 8] }, animations: { blink: { frames: [0, 1], fps: 2 } } });
+await tool("add_node", { parent: ".", type: "AnimatedSprite2D", name: "Blinker", props: { spriteFrames: "res://assets/cells.frames.json", animation: "blink", autoplay: "blink", position: [900, 100], scale: [4, 4] } });
+await tool("add_node", { parent: ".", type: "Sprite2D", name: "Cell", props: { texture: "res://assets/cells.frames.json#1", position: [1000, 100], scale: [4, 4] } });
+await tool("play");
+await tool("step", { frames: 1 });
+let shot = (await tool("screenshot")).image!;
+for (let i = 0; i < 20 && (await pixelAt(shot, 900, 100))[0]! < 200; i++) {
+  await new Promise((r) => setTimeout(r, 100));
+  shot = (await tool("screenshot")).image!;
+}
+const frame0 = await pixelAt(shot, 900, 100);
+const cell = await pixelAt(shot, 1000, 100);
+await tool("step", { frames: 30 });
+const frame1 = await pixelAt((await tool("screenshot")).image!, 900, 100);
+await tool("stop");
+console.log("animated sprite pixels:", { frame0, frame1, cell });
+if (!(frame0[0]! > 200 && frame0[1]! < 50)) throw new Error(`AnimatedSprite2D frame 0 should be red, got ${frame0.join(",")}`);
+if (!(frame1[1]! > 200 && frame1[0]! < 50)) throw new Error(`AnimatedSprite2D frame 1 should be green, got ${frame1.join(",")}`);
+if (!(cell[1]! > 200 && cell[0]! < 50)) throw new Error(`Sprite2D with a frame reference should be green, got ${cell.join(",")}`);
+await tool("delete_node", { path: "Blinker" });
+await tool("delete_node", { path: "Cell" });
+
 await page.screenshot({ path: "/tmp/loom-page.png" });
 console.log("console errors:", consoleErrors.length ? consoleErrors : "none");
 
