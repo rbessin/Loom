@@ -169,9 +169,15 @@ console.log("browser save persisted to .loom/user");
 // Label outline: a red outline shows around white text, and none without it.
 await tool("add_node", { parent: ".", type: "Label", name: "Outlined", props: { text: "III", fontSize: 80, position: [600, 160], outlineSize: 10, outlineColor: "#ff0000" } });
 await tool("add_node", { parent: ".", type: "Label", name: "Unoutlined", props: { text: "III", fontSize: 80, position: [800, 160] } });
-const outlineShot = (await tool("screenshot")).image!;
-const outlined = await redPixels(outlineShot, 590, 150, 150, 120);
-const unoutlined = await redPixels(outlineShot, 790, 150, 150, 120);
+// Wait for the tab to draw the new labels (text renders asynchronously on slow CI machines).
+let outlined = 0;
+let unoutlined = 0;
+for (let i = 0; i < 20 && outlined < 200; i++) {
+  if (i > 0) await new Promise((r) => setTimeout(r, 100));
+  const outlineShot = (await tool("screenshot")).image!;
+  outlined = await redPixels(outlineShot, 590, 150, 150, 120);
+  unoutlined = await redPixels(outlineShot, 790, 150, 150, 120);
+}
 console.log("label outline red pixels:", { outlined, unoutlined });
 if (outlined < 200 || unoutlined > 0) throw new Error(`Label outline: expected red pixels around the outlined text only, got ${outlined} vs ${unoutlined}`);
 await tool("delete_node", { path: "Outlined" });
