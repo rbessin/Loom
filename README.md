@@ -28,6 +28,8 @@ To have Claude build with it, open this folder in [Claude Code](https://claude.c
 
 ## Learn
 
+The docs are a website: **[rbessin.github.io/Loom](https://rbessin.github.io/Loom/)**, with search and dark mode. The same pages are readable here on GitHub:
+
 - **New to Loom?** Start with the [tutorial](docs/tutorial/first-game.md): make a small platformer in about 30 minutes.
 - **Making a game:** [getting started](docs/guide/getting-started.md), [concepts](docs/guide/concepts.md), [recipes](docs/recipes/README.md), and [Godot to Loom](docs/guide/godot-to-loom.md) if you know Godot.
 - **Understanding the project:** [how Loom works](docs/project/how-loom-works.md) and [working on Loom](docs/project/working-on-loom.md).

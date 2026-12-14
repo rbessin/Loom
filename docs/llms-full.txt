@@ -80,12 +80,16 @@ The folder is created if it doesn't exist. The command prints an address, usuall
 
 The program you just started is called the **bridge**. It reads and writes your project folder and serves the editor to your browser. (It's also what an AI agent talks to, which is why it lives in the `mcp` package, but you don't need an agent for this tutorial.)
 
-The editor has four areas you'll use:
+Here's the editor with the finished game open, so you know where things are:
 
-- **Scene** (left): the list of everything in your level, as a tree.
-- **Viewport** (middle): what your level looks like. The dark rectangle is the game's screen, 1152×648 pixels.
+![The Loom editor: the Scene tree on the left, the level in the middle, the Inspector showing the Player's settings on the right](../images/tutorial-editor.jpg)
+
+- **Scene** (top left): the list of everything in your level, as a tree.
+- **Files** (bottom left): the files in your project folder. Double-click a script to edit it.
+- **Viewport** (middle): what your level looks like. The outlined rectangle is the game's screen, 1152×648 pixels.
+- **Output** (bottom): messages from your game and from Loom, including errors.
 - **Inspector** (right): the settings of whatever you selected.
-- **Toolbar** (top): new scene, save, undo, the move/rotate/scale tools, and Play.
+- **Toolbar** (top): new scene, save, undo and redo, the select/move/rotate/scale tools, Export, and Play.
 
 ## 2. Make a scene
 
@@ -238,6 +242,8 @@ export class Coin extends Area2D {
 }
 ```
 
+![The Coin script open in the editor's script tab](../images/tutorial-script.jpg)
+
 Two new ideas here:
 
 - A **signal** is a message a node sends out when something happens, which other code can listen to. `Area2D` has a built-in one, `bodyEntered`, sent whenever a body starts overlapping it. `connect` means "when that happens, call this function". `collected` is a signal of your own, which the coin sends when the player picks it up. Nobody listens to it yet; the level will, in the next step.
@@ -284,6 +290,8 @@ export class Level extends Node2D {
 ```
 
 Save and play. The counter starts at 4, goes down with each coin, and says "You win!" when the last one is gone.
+
+![Coin Dash running in the editor, with "Coins left: 4" in the corner](../images/tutorial-playing.jpg)
 
 How it works:
 
@@ -1545,7 +1553,7 @@ Exports the game as a static website: the player, saved scenes, precompiled scri
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
-| `outDir` | string |  | Absolute folder to write to (default <project>/export/web). It is replaced. |
+| `outDir` | string |  | Absolute folder to write to (default: export/web in the project). It is replaced. |
 
 ## open_scene
 

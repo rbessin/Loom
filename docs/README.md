@@ -1,6 +1,6 @@
 # Loom documentation
 
-Loom is a 2D game engine that runs in the browser, built so AI agents can make games with it as well as people can. These docs are organized by what you're trying to do, following the [Diátaxis](https://diataxis.fr) framework.
+Loom is a 2D game engine that runs in the browser, built so AI agents can make games with it as well as people can. These docs are organized by what you're trying to do, following the [Diátaxis](https://diataxis.fr) framework. They're easiest to read on the website, [rbessin.github.io/Loom](https://rbessin.github.io/Loom/), which is built from these same files.
 
 ## Learn: tutorials
 

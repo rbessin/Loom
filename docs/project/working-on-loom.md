@@ -68,6 +68,17 @@ pnpm test:desktop   # the desktop app (on Linux: xvfb-run -a pnpm test:desktop)
 
 Also run `pnpm typecheck` (TypeScript errors) and `pnpm lint` (style and common mistakes) before pushing.
 
+### The docs website
+
+The docs website (https://rbessin.github.io/Loom/) is built with [VitePress](https://vitepress.dev) straight from the Markdown in `docs/`, so there's one copy of every page: the same files are read on GitHub, packed into `llms-full.txt` for agents, and run by the recipe tests.
+
+```text
+pnpm docs:dev      # the site with live reload at http://localhost:5173/Loom/
+pnpm docs:build    # build it to docs/.vitepress/dist; fails on a broken link
+```
+
+The sidebar is in `docs/.vitepress/config.mts`; a new page needs a line there. Images go in `docs/images/` and are linked with relative paths, so they show on GitHub too. CI's "Docs site" job builds the site on every PR, and the Docs workflow publishes it to GitHub Pages when `main` changes.
+
 Some tests check the docs:
 
 - `docs.test.ts` fails if the generated reference (`docs/reference/`, `docs/llms-full.txt`) is out of date. Fix it with `pnpm docs:gen`. Run it after changing a node type, a public API, an MCP tool, or any guide, recipe or tutorial page.
