@@ -1,6 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { defaultRegistry, didYouMean } from "@loom/runtime";
 import type { Bridge } from "./bridge";
+import { SCRIPT_API } from "./script-api.generated";
 
 export const SERVER_INSTRUCTIONS = `Loom is a 2D game engine. Games are trees of nodes (Godot-style) saved as .scene.json files, with behavior in TypeScript scripts.
 
@@ -37,7 +39,7 @@ Script format (one exported class per file, extending a node type; file scripts/
     }
     onHit = (body: Node2D) => { if (body.isInGroup("enemies")) this.died.emit("enemy"); };
   }
-Lifecycle: enterTree (top-down), ready (bottom-up, children first), physicsProcess(delta) at 60 Hz, process(delta) per frame, exitTree. queueFree() deletes at end of frame. print(...) writes to get_logs. Use list_node_types for every type's props and signals.`;
+Lifecycle: enterTree (top-down), ready (bottom-up, children first), physicsProcess(delta) at 60 Hz, process(delta) per frame, exitTree. queueFree() deletes at end of frame. print(...) writes to get_logs. Use list_node_types for every node type's props and signals, and get_script_api for Vector2, Color, SceneTree, Input, tree.rng and the free functions: look a signature up there instead of guessing.`;
 
 type Handler = (args: Record<string, unknown>) => Promise<string | { text: string; image?: string }>;
 
@@ -89,6 +91,13 @@ export function createMcpServer(bridge: Bridge): McpServer {
       const api = typeof a.type === "string" ? bridge.describeApi(a.type) : "";
       return api ? `${text}\n${api}` : text;
     },
+    true,
+  );
+  tool(
+    "get_script_api",
+    'The script API beyond node types: Vector2, Rect2, Transform2D, Color, Signal, SceneTree (getTree()), Input, RandomNumberGenerator (tree.rng), KinematicCollision2D and the free functions ("globals": print, randf, clamp, ...). Without name: the list. With name: every constructor, method and property with its signature. Node types are in list_node_types.',
+    { name: z.string().optional().describe('e.g. "Color", "SceneTree", "Input", "globals"') },
+    async (a) => scriptApi(a.name as string | undefined),
     true,
   );
   tool("list_files", "Lists project files (res:// paths).", { dir: z.string().optional().describe('Folder, default "res://"') }, async (a) => {
@@ -245,3 +254,20 @@ export function createMcpServer(bridge: Bridge): McpServer {
 
   return server;
 }
+
+/** get_script_api: the index, or one page of the generated script API reference. */
+export function scriptApi(name?: string): string {
+  const names = Object.keys(SCRIPT_API);
+  if (!name) {
+    return [
+      'Script API (everything is imported from "@loom/runtime"). Call get_script_api with a name for the full page:',
+      ...names.map((n) => `- ${n}: ${SCRIPT_API[n]!.summary}`),
+      'Node types (Node2D, CharacterBody2D, ...): list_node_types {"type": "..."}.',
+    ].join("\n");
+  }
+  const key = names.find((n) => n.toLowerCase() === name.trim().toLowerCase());
+  if (key) return SCRIPT_API[key]!.page;
+  if (defaultRegistry.typeNames(true).includes(name)) return `${name} is a node type: use list_node_types {"type": "${name}"} for its props, signals and methods.`;
+  throw new Error(`No script API page "${name}".${didYouMean(name, names)} Pages: ${names.join(", ")}. Node types are in list_node_types.`);
+}
+
