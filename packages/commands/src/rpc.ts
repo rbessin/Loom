@@ -1,5 +1,5 @@
-import { LoomError, parseSceneFile, type LogLevel, type ProjectConfig } from "@loom/runtime";
-import type { EditorSession, NodeSpec, Source } from "./EditorSession";
+import { LoomError, parseSceneFile, walk, type LogLevel, type ProjectConfig } from "@loom/runtime";
+import type { EditorSession, NodeSpec, PointerButton, PointerKind, PointerTarget, Source } from "./EditorSession";
 import { formatTree } from "./format";
 
 export interface RpcRequest {
@@ -38,6 +38,10 @@ function str(p: Params, key: string, required = true): string {
   if (typeof v !== "string") throw new LoomError(`Parameter "${key}" must be a string, got ${JSON.stringify(v)}.`);
   return v;
 }
+function warningsText(warnings: string[]): string {
+  return warnings.length ? `\nWarning: ${warnings.join("\nWarning: ")}` : "";
+}
+
 function optStr(p: Params, key: string): string | undefined {
   return p[key] === undefined || p[key] === null ? undefined : str(p, key);
 }
@@ -83,6 +87,20 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       session.setProject(p.config as ProjectConfig);
       return { text: "Project settings updated." };
     },
+    set_resource_file: (p) => {
+      const path = str(p, "path");
+      const sf = session.resources.setSpriteFrames(path, p.file);
+      return { text: `Registered ${path} (${sf.frameNames.length} frames, animations: ${sf.getAnimationNames().join(", ") || "(none)"}).` };
+    },
+    set_audio_lengths: (p) => {
+      const lengths = (p.lengths ?? {}) as Record<string, number | null>;
+      for (const [path, len] of Object.entries(lengths)) session.resources.setAudioLength(path, typeof len === "number" ? len : null);
+      return { text: `Registered ${Object.keys(lengths).length} sound(s).` };
+    },
+    remove_resource_file: (p) => {
+      const path = str(p, "path");
+      return { text: session.resources.delete(path) ? `Forgot ${path}.` : `${path} wasn't loaded.` };
+    },
     set_scene_file: (p) => {
       const path = str(p, "path");
       session.scenes.set(path, parseSceneFile(p.file, path));
@@ -123,7 +141,9 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       const path = str(p, "path");
       const r = session.loadScript(path, str(p, "code"));
       return {
-        text: `Loaded ${path}: class ${r.className} extends ${r.base}.${r.replaced ? ` Hot-reloaded ${r.replaced} node(s) in the scene.` : ""}${r.live ? ` Updated ${r.live} node(s) in the running game (state kept; arrow-function handlers update on the next play).` : ""}`,
+        text: `Loaded ${path}: class ${r.className} extends ${r.base}.${r.replaced ? ` Hot-reloaded ${r.replaced} node(s) in the scene.` : ""}${r.live ? ` Updated ${r.live} node(s) in the running game (state kept; arrow-function handlers update on the next play).` : ""}` +
+          (r.reloaded.length ? ` Also reloaded the scripts that import it: ${r.reloaded.join(", ")}.` : "") +
+          (r.failed.length ? `\nScripts that import it failed to reload (they keep the old version until fixed):\n- ${r.failed.join("\n- ")}` : ""),
         data: r,
       };
     },
@@ -143,10 +163,14 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       const n = session.addNode(str(p, "parent"), str(p, "type"), optStr(p, "name"), (p.props as Params) ?? {}, {
         ...(optNum(p, "index") === undefined ? {} : { index: optNum(p, "index")! }),
         ...(optStr(p, "script") ? { script: optStr(p, "script")! } : {}),
+        ...(p.groups !== undefined ? { groups: p.groups as string[] } : {}),
         ...(p.children !== undefined ? { children: p.children as NodeSpec[] } : {}),
       });
-      if (p.children !== undefined) return { text: `Added:\n${formatTree(n, session.registry, { connections: [] })}` };
-      return { text: `Added ${n.getPath()} (${n.nativeTypeName}${n.scriptPath ? `, script ${n.scriptPath}` : ""}).` };
+      const warnings: string[] = [];
+      walk(n, (d) => void warnings.push(...session.resourceWarnings(d.getPath())));
+      if (p.children !== undefined) return { text: `Added:\n${formatTree(n, session.registry, { connections: [] })}${warningsText(warnings)}` };
+      const groups = n.getGroups().length ? `, groups ${n.getGroups().join(", ")}` : "";
+      return { text: `Added ${n.getPath()} (${n.nativeTypeName}${n.scriptPath ? `, script ${n.scriptPath}` : ""}${groups}).${warningsText(warnings)}` };
     },
     set_prop: (p) => {
       const path = str(p, "path");
@@ -158,12 +182,14 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       const playingNote = session.isPlaying ? ` (Edited the scene; the running game isn't affected. Use source "game" to change it live.)` : "";
       if (p.props !== undefined) {
         session.setProps(path, p.props as Params);
-        return { text: `Set ${Object.keys(p.props as Params).join(", ")} on ${session.resolve(path).getPath()}.${playingNote}` };
+        return { text: `Set ${Object.keys(p.props as Params).join(", ")} on ${session.resolve(path).getPath()}.${playingNote}${warningsText(session.resourceWarnings(path))}` };
       }
       session.setProp(path, str(p, "prop"), p.value);
       const node = session.resolve(path);
       const def = session.registry.getPropDef(node, str(p, "prop"));
-      return { text: `${node.getPath()}.${def.name} = ${JSON.stringify(session.getNodeInfo(path).props && (session.getNodeInfo(path).props as Params)[def.name])}${playingNote}` };
+      return {
+        text: `${node.getPath()}.${def.name} = ${JSON.stringify(session.getNodeInfo(path).props && (session.getNodeInfo(path).props as Params)[def.name])}${playingNote}${warningsText(session.resourceWarnings(path))}`,
+      };
     },
     delete_node: (p) => {
       const path = session.resolve(str(p, "path")).getPath();
@@ -182,7 +208,7 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       return { text: `Moved to ${session.editTree.getNodeById(node.id)!.getPath()}.` };
     },
     instance_scene: (p) => {
-      const n = session.instanceScene(str(p, "parent"), str(p, "scene"), optStr(p, "name"), (p.props as Params) ?? {}, optNum(p, "index"));
+      const n = session.instanceScene(str(p, "parent"), str(p, "scene"), optStr(p, "name"), (p.props as Params) ?? {}, optNum(p, "index"), p.groups as string[] | undefined);
       return { text: `Instanced ${str(p, "scene")} at ${n.getPath()}.` };
     },
     attach_script: (p) => {
@@ -229,6 +255,7 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
         throw new LoomError(`"frames" must be an integer between 0 and 36000 (10 minutes at 60 fps), got ${frames}.`);
       }
       const seq = session.logger.lastSeq;
+      const soundSeq = session.gameTree?.soundsPlayed.at(-1)?.seq ?? 0;
       const tree = session.step(frames);
       const lines = [`Advanced ${frames} frame(s): now frame ${tree.physicsFrames}, t=${tree.time.toFixed(2)}s.`];
       const watch = (p.watch as string[] | undefined) ?? [];
@@ -254,6 +281,8 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
           lines.push(`${w}: ${(e as Error).message}`);
         }
       }
+      const sounds = tree.soundsPlayed.filter((s) => s.seq > soundSeq);
+      if (sounds.length) lines.push(`Sounds played: ${sounds.slice(-20).map((s) => `f${s.frame} ${s.node} ${s.stream}`).join(", ")}${sounds.length > 20 ? ` (${sounds.length} in all)` : ""}`);
       const logs = session.logger.getEntries(seq);
       if (logs.length) {
         lines.push(`New logs (${logs.length}):`);
@@ -262,6 +291,20 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       return { text: lines.join("\n") };
     },
     send_input: (p) => {
+      if (p.pointer !== undefined) {
+        if (p.action !== undefined) throw new LoomError(`Pass either action (a key/button action) or pointer (mouse input), not both. Send them as two calls.`);
+        const opts = {
+          ...(p.to !== undefined ? { to: p.to as PointerTarget } : {}),
+          ...(p.space !== undefined ? { space: p.space as "world" | "screen" } : {}),
+          ...(p.button !== undefined ? { button: p.button as PointerButton } : {}),
+          ...(p.frames !== undefined ? { frames: p.frames as number } : {}),
+        };
+        if (p.at === undefined) throw new LoomError(`pointer input needs "at": a node path (e.g. "Hud/Start") or a position [x, y].`);
+        return { text: session.sendPointer(p.pointer as PointerKind, p.at as PointerTarget, opts) };
+      }
+      if (p.action === undefined) {
+        throw new LoomError(`send_input needs either action (e.g. {"action": "jump"}) or pointer (e.g. {"pointer": "click", "at": "Hud/Start"}).`);
+      }
       const action = str(p, "action");
       const pressed = p.pressed !== false;
       session.sendInput(action, pressed);

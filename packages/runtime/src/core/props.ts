@@ -7,7 +7,7 @@ import { LoomError } from "./errors";
 
 export type PropType = "float" | "int" | "bool" | "string" | "vector2" | "color" | "resource" | "enum";
 
-export type ResourceKind = "Texture" | "Scene" | "Audio" | "Font" | "Any";
+export type ResourceKind = "Texture" | "SpriteFrames" | "Scene" | "Audio" | "Font" | "Any";
 
 export interface PropHints {
   /** Override the inferred type (only "int" is useful in practice: numbers default to "float"). */
@@ -87,6 +87,8 @@ export function getPropDecls(ctor: abstract new (...args: never[]) => unknown): 
   const out: { decl: PropDecl; owner: string }[] = [];
   const seen = new Map<string, number>();
   for (const c of chain) {
+    // A class without decorators inherits its parent's metadata object through the static prototype chain.
+    if (!Object.hasOwn(c, Symbol.metadata!)) continue;
     const md = (c as unknown as Record<symbol, Record<string, unknown> | undefined>)[Symbol.metadata!];
     if (!md || !Object.hasOwn(md, PROPS_KEY)) continue;
     // Built-in types carry their name in a static typeName (class names get minified in bundles).

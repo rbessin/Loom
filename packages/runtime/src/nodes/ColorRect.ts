@@ -11,8 +11,10 @@ import { Node2D } from "./Node2D";
 export class ColorRect extends Node2D {
   static override readonly typeName: string = "ColorRect";
 
+  /** Width and height in pixels. */
   @prop size = new Vector2(32, 32);
   @prop color = new Color(1, 1, 1, 1);
+  /** Centered on the position (otherwise the top-left corner is at the position). */
   @prop centered = true;
   /** Rounds the corners (pixels). Half the smaller side gives a circle (square size) or a pill. */
   @prop({ min: 0 }) cornerRadius = 0;

@@ -28,6 +28,7 @@ packages/
 Rules:
 
 - `runtime` must run in Node with the null renderer and no DOM. Tests and headless MCP sessions depend on this.
+- Platform capabilities are adapter interfaces the hosts fill in: `Renderer` (Pixi in browsers, null headless) and `AudioBackend` (`WebAudioBackend` from `@loom/render-pixi` in browsers, `NullAudioBackend` headless). `@loom/render-pixi` holds the browser implementations of both.
 - `runtime` never imports `pixi.js`, React or any editor code. Pixi types never appear in the public node API.
 - Engine state never lives in React state. The editor subscribes to `CommandStack` and tree change events and re-renders panels from them; the viewport is drawn by the renderer, not React.
 
@@ -42,17 +43,22 @@ Built-in node types for the MVP (Godot names):
 | `Node`                                                     | Base. No transform. Dimension-agnostic.                                                                                                 |
 | `CanvasItem`                                               | Abstract base for anything drawn in 2D: `visible`, `modulate`, `zIndex`.                                                                |
 | `Node2D`                                                   | 2D transform: `position`, `rotation`, `scale`, `skew`, `globalPosition`, `toLocal`, `toGlobal`.                                         |
-| `Sprite2D`                                                 | Texture, `frame`, `hframes`/`vframes`, `flipH`/`flipV`, `offset`, `centered`.                                                           |
+| `Sprite2D`                                                 | Texture (an image, or one frame of a SpriteFrames file: `res://x.frames.json#name`), `frame`, `hframes`/`vframes`, `flipH`/`flipV`, `offset`, `centered`. |
+| `AnimatedSprite2D`                                         | Plays animations from a SpriteFrames file (`spriteFrames`, `animation`, `autoplay`, `speedScale`, `play()`), advanced in process.      |
 | `ColorRect`                                                | Solid rectangle (`size`, `color`, `centered`, `cornerRadius` for rounded shapes and circles). A `Node2D` here, for art-free prototypes. |
 | `Label`                                                    | Text: `text`, `fontSize`, `color`, `horizontalAlignment`, `font`.                                                                       |
+| `Button`                                                   | Clickable rectangle with text (`size`, colors per state, `disabled`). `pressed` on click, `buttonDown`/`buttonUp`, hover signals.       |
 | `CanvasLayer`                                              | Draws its descendants in screen space, ignoring the camera (`layer`, `offset`, `visible`). For HUDs and menus.                          |
 | `Camera2D`                                                 | `enabled` + `makeCurrent()`, `zoom`, `offset`, limits, position smoothing.                                                              |
 | `CollisionShape2D`                                         | Inline shape: rectangle (`size`), circle (`radius`), capsule (`radius`, `height`). Child of a body or area.                             |
 | `StaticBody2D`, `RigidBody2D`, `CharacterBody2D`, `Area2D` | Physics, backed by Rapier (§8).                                                                                                         |
 | `AnimatableBody2D`                                         | Static body moved from code (moving platforms, doors). Characters standing on it ride along.                                            |
+| `AudioStreamPlayer`                                        | Plays a sound (`stream`, `volumeDb`, `pitchScale`, `autoplay`, `loop`, `finished`) through the tree's `AudioBackend`.                     |
 | `Timer`                                                    | `waitTime`, `oneShot`, `autostart`, `timeout` signal.                                                                                   |
 
-Planned but not in M1: `AnimatedSprite2D`, `AudioStreamPlayer`, tweens.
+Planned: positional audio (`AudioStreamPlayer2D`).
+
+**Tweens** (`node.createTween()`, Godot's `Tween`) are not nodes. The tree keeps a list and advances each one after `process` (or after `physicsProcess` with `setProcessMode("physics")`) by the same fixed delta, so stepping stays deterministic. A tween bound to a node pauses when the node can't process and dies with it. Tweeners interpolate numbers, `Vector2` and `Color` (plain fields in place, without allocating per frame), and transitions and eases are string names (`"sine"`, `"inOut"`).
 
 Each node has **at most one script**. A script is a TypeScript class that extends the node's type (§6). Composition means children, not multiple components.
 
@@ -86,7 +92,7 @@ Mirrors Godot exactly.
 - Fixed physics rate: 60 Hz by default (`physicsTicksPerSecond`).
 - Accumulator capped at 8 steps per frame to avoid a spiral of death.
 - Per frame, in order:
-  1. Gather input, dispatch `input` / `unhandledInput`.
+  1. Gather the input queued for this frame (hosts and `send_input` can queue events for later frames, e.g. a click's release), dispatch `input`, then `Button` pointer handling, then `unhandledInput`.
   2. For each physics step: `physicsProcess` on all nodes → Rapier world step → body/area signals emitted.
   3. `process(delta)` on all nodes.
   4. Flush deferred calls (`callDeferred`), then `queueFree` deletions.
@@ -138,7 +144,7 @@ Rules:
 - Methods used as signal targets from the editor are arrow-function fields or regular methods; the editor/MCP connection stores the method name.
 - `this.$<T>(path)` returns the node at a relative path or throws an error naming the path and the closest match. `this.getNodeOrNull<T>(path)` returns `null` instead.
 - Scripts compile to CommonJS with esbuild using one set of options (`scriptTransformOptions` in `@loom/commands`): native esbuild in the bridge, esbuild-wasm in the editor's folder mode (loaded only there). Exports ship precompiled scripts, so a game never compiles at runtime.
-- Hot reload on script save keeps current prop values.
+- Hot reload on script save keeps current prop values. Scripts that import the saved one (directly or through other scripts) reload with it, so none keeps a stale copy of its class; an importer that no longer loads is reported.
 
 ## 7. Signals and groups
 
@@ -154,9 +160,11 @@ Rules:
 - Rapier 2D (wasm, `@dimforge/rapier2d-compat`) behind a `PhysicsServer2D` interface, so the backend can be replaced.
 - `StaticBody2D`, `RigidBody2D`, `CharacterBody2D` and `Area2D` own Rapier bodies/colliders; `CollisionShape2D` children define their colliders.
 - `CharacterBody2D.moveAndSlide()` uses Rapier's kinematic character controller and exposes `velocity`, `isOnFloor()`, `isOnWall()`, `isOnCeiling()`, `getSlideCollision(i)`, `getFloorCollider()`, `getPlatformVelocity()`, `getRealVelocity()`, `floorMaxAngle`, `upDirection`.
+- `CharacterBody2D.moveAndCollide(motion, testOnly?, safeMargin?)` sweeps its first shape along `motion` (pixels) with a Rapier shape cast, stops at the first solid obstacle and returns a `KinematicCollision2D` (`getNormal`, `getPosition`, `getCollider`, `getTravel`, `getRemainder`, `getAngle`, `getColliderVelocity`) or `null`. It doesn't touch `velocity` or the floor state; bounce with `velocity.bounce(normal)`.
 - Moving platforms: after each physics step, a character on the floor moves by its floor body's motion (`AnimatableBody2D` displacement, `StaticBody2D.constantLinearVelocity`, a rigid body's velocity, another character's motion). Leaving the floor adds the platform velocity, as in Godot.
 - Surfaces: `StaticBody2D` and `RigidBody2D` have `friction` and `bounce`. Contacts use the larger bounce and the smaller friction.
 - `Area2D` emits `bodyEntered`, `bodyExited`, `areaEntered`, `areaExited`.
+- `RigidBody2D` with `contactMonitor` on emits `bodyEntered` / `bodyExited` (once per touching solid body, from Rapier collision events after the step) and fills `getCollidingBodies()`.
 - `collisionLayer` and `collisionMask` are 16-bit masks (Rapier's interaction groups). Two objects interact only if each one's layer is in the other's mask (Rapier's symmetric rule; Godot checks one direction).
 - Units are pixels. Rapier gets a fixed internal scale (e.g. 1 m = 100 px) hidden inside the server.
 
@@ -201,6 +209,32 @@ Rules:
 - Values: numbers, strings, booleans, `[x, y]` for vectors, `"#rrggbbaa"` for colors, `"res://..."` for resources.
 - `version` is the format version. Loading an older version runs migrations in order; saving always writes the current version.
 - Instancing: a node with `instance` loads that scene as its subtree. `overrides` is a diff keyed by path relative to the instance root. Instances do not expose editable children in the MVP, and there is no scene inheritance yet.
+
+### Runtime loading
+
+A running `SceneTree` gets a `SceneSource` (the session's known scene files and the registry). Scripts use it through:
+
+- `load(resPath)` returns a `PackedScene`. It is lazy, so it works at module top level (where Godot would use `preload`); inside a running game it checks the path right away and throws with the closest match. Only `.scene.json` files load this way.
+- `PackedScene.instantiate<T>()` builds a new subtree with live signal connections, fresh node ids and the root marked as an instance of the file (`get_tree` shows it as one). The caller adds it with `addChild`.
+- `tree.changeSceneToFile(path)`, `changeSceneToPacked(packed)` and `reloadCurrentScene()` run at the end of the frame (deferred calls): the old scene is freed, the new one is built and added, and the log records the change. The current scene keeps the ids from its file. Play starts the game through the same path, with the played snapshot as the PackedScene, so reloading an unsaved scene restarts what was played.
+
+Runtime loading reads the saved files the host knows (`EditorSession.scenes`, the export manifest), not unsaved edits of other scenes.
+
+### Asset library
+
+`packages/mcp/library/kenney.json` is a curated index of Kenney's CC0 packs (pack id, style, tags, description, and each file's path and size; duplicate resolutions left out), generated by `tools/build-asset-index.mts` from a mirror on GitHub (`shorepine/kenney`) pinned to a commit. Only the index is in the repo (~350 KB). The bridge downloads files on first use from `raw.githubusercontent.com` into `~/.cache/loom/assets` (`LOOM_ASSET_BASE_URL` / `LOOM_ASSET_CACHE` override), so the repo stays small and imports are reproducible. Tests replace the downloader (`BridgeOptions.assetFetcher`), so CI never needs the network. `import_asset` writes ordinary project files and a `CREDITS.md` line per pack.
+
+### Procedural assets
+
+`packages/mcp/src/procedural.ts` makes assets from text, all deterministic: `create_pixel_sprite` (rows of palette characters; built-in palettes pico8, sweetie16, endesga32, gameboy) writes a PNG strip and, for several frames, a SpriteFrames file; `create_image_from_svg` rasterizes with `@resvg/resvg-js` (a native module, loaded lazily and kept out of the bridge bundle); `create_sound` is a port of sfxr (44.1 kHz mono 16-bit WAV, seeded noise) with named presets. They run in the bridge, not the runtime, and write ordinary project files.
+
+### Resource files
+
+A resource file is a JSON file nodes read at runtime, loaded by every host like scene files: the bridge sends it to the active host (`set_resource_file`), the editor's folder mode reads it, and exports put it in `game.json` (`resources`). `EditorSession.resources` (a `ResourceLibrary`) holds the parsed files and is shared by the edited tree and the game tree (`tree.resources`), so nodes read them synchronously and headless runs match the browser.
+
+Hosts also register every sound file's length (`set_audio_lengths`; `audio` in `game.json`), read from WAV/OGG headers by `audioLength()`. `AudioStreamPlayer` tracks its position from frame deltas and emits `finished` when it passes the length, so timing doesn't depend on the backend and matches headless. MP3 lengths aren't read (no `finished`). Each tree keeps the last 100 sounds started (`soundsPlayed`); `step` reports new ones.
+
+The only resource file kind so far is **SpriteFrames** (`*.frames.json`, format `loom.spriteframes`): one `image`, frames as a `grid` (cells named `"0"`, `"1"`, ... row-major) and/or named `frames` (`[x, y, w, h]`), and `animations` (`{frames, fps, loop}`). `AnimatedSprite2D.spriteFrames` points at the file; any Texture prop accepts `file#frame`. The renderer gets frame rectangles from `tree.resources` and loads only the image. `create_sprite_frames` builds the file from a PNG (reading its size), a grid, a Starling/Kenney XML or TexturePacker JSON atlas, or named rectangles.
 
 ### Project layout
 
@@ -248,8 +282,13 @@ Tool surface (path-based, small):
 | `connect_signal(from, signal, to, method)`, `disconnect_signal`                             | Saved with the scene                                                                               |
 | `add_to_group`, `remove_from_group`                                                         |                                                                                                    |
 | `play(scene?, realtime?)`, `stop()`, `step(frames, watch?)`, `send_input(action, pressed?)` | Deterministic when stepped; `watch` takes node paths or `Path.member`                              |
+| `send_input(pointer, at, to?, space?, button?, frames?)`                                    | Mouse: click/press/release/move/drag at a node's center or `[x, y]` (world or screen), queued per frame |
 | `get_logs(since?)`                                                                          | `print` output and errors with node paths                                                          |
 | `screenshot(collisions?)`                                                                   | PNG of the game camera's view, from the editor or player tab                                       |
+| `create_sprite_frames(path, image, grid?, atlas?, frames?, animations?)`                    | Writes a SpriteFrames file from a PNG sheet                                                        |
+| `search_assets(query?, pack?, style?)`, `import_asset(ids?, name?, animations?)`               | CC0 asset library: ranked search with a numbered contact sheet; copy files or pack animation frames into a SpriteFrames sheet |
+| `preview_asset(path, frame?, animation?)`                                                   | Image of a PNG, a SpriteFrames sheet with frames outlined, one frame or an animation strip (headless) |
+| `create_pixel_sprite(path, frames, palette, scale?, animations?)`, `create_image_from_svg(path, svg, width?)`, `create_sound(path, preset?, seed?, params?)` | Procedural assets: palette-constrained pixel art (strip + SpriteFrames), SVG rasterized to PNG (resvg), seeded sfxr sound effects as WAV |
 | `undo()`, `redo()`                                                                          |                                                                                                    |
 | `export_web(outDir?)`                                                                       | Static web export of the saved project (default `<project>/export/web`)                            |
 
@@ -310,9 +349,14 @@ An Electron main process that embeds the `Bridge` (from `@loom/mcp/dist`, the bu
 - Signals are typed fields (`died = signal<[string]>()`) instead of `signal died(cause)`.
 - Scene files are JSON with a flat node list instead of `.tscn`.
 - `@prop` instead of `@export`. Names the concept (configuration vs runtime state) and matches `props` in scene files and `set_prop` in MCP.
+- A SpriteFrames file (`.frames.json`) is Godot's `SpriteFrames` and `AtlasTexture` in one: named regions of one image plus animations. `Sprite2D.texture` takes `file#frame` instead of an `AtlasTexture` resource. Agents make and inspect one file instead of a resource per frame.
 - `CollisionShape2D` holds its shape inline (`shape: "rectangle" | "circle" | "capsule"` plus size/radius/height) instead of a separate `Shape2D` resource. Shape resources can come later with resources in general.
-- `ColorRect` is a `Node2D` (not a `Control`) and centered by default. There is no `Control`/anchor layout system yet; `CanvasLayer` + positioned nodes cover HUDs.
+- `ColorRect` and `Button` are `Node2D`s (not `Control`s) and centered by default. A `Button` handles the pointer after `input()` and before `unhandledInput()` (Godot's `_gui_input` slot); the button on the highest `CanvasLayer`, then last in tree order, gets a press first.
+- Mouse buttons are numbered 0 = left, 1 = middle, 2 = right (DOM order), not Godot's 1/2/3. There is no `Control`/anchor layout system yet; `CanvasLayer` + positioned nodes cover HUDs.
 - Collision layers and masks are 16 bits, and the layer/mask test is symmetric (§8).
-- A `CharacterBody2D` uses only its first `CollisionShape2D` for `moveAndSlide`.
+- A `CharacterBody2D` uses only its first `CollisionShape2D` for `moveAndSlide` and `moveAndCollide`.
+- `RigidBody2D.contactMonitor` alone turns on contact signals; there is no `maxContactsReported` (Godot needs both, and forgetting the second is a common silent bug).
 - A script's base class must be exactly the node's type (a `CharacterBody2D` script on a `CharacterBody2D`), so props and methods always exist. Godot allows a less derived base.
 - Play is manually stepped by default for agents (§11).
+- Tween transitions and eases are string unions (`setTrans("sine").setEase("out")`) instead of `Tween.TRANS_SINE` / `Tween.EASE_OUT` constants. A tweener counts as finished within 1e-9 s of its end, so whole-frame durations end on the expected frame despite float sums.
+- One `load()` for scenes, lazy and safe at module top level, instead of `load` + `preload`. It loads only scene files; other resources (textures) are res:// prop values.

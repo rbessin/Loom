@@ -6,9 +6,13 @@ import { Node } from "../core/Node";
 export class Timer extends Node {
   static override readonly typeName: string = "Timer";
 
+  /** Seconds between start() and timeout. */
   @prop({ min: 0.001 }) waitTime = 1;
+  /** Stop after the first timeout instead of repeating. */
   @prop oneShot = false;
+  /** Start automatically when the timer enters the tree. */
   @prop autostart = false;
+  /** Count down in process ("idle") or physicsProcess ("physics"). */
   @prop({ enum: ["idle", "physics"] }) processCallback: "idle" | "physics" = "idle";
 
   timeout = signal();

@@ -14,14 +14,20 @@ const currentByTree = new WeakMap<SceneTree, Camera2D>();
 export class Camera2D extends Node2D {
   static override readonly typeName: string = "Camera2D";
 
+  /** An enabled camera can become current; the first enabled one in tree order is used unless makeCurrent() picks another. */
   @prop enabled = true;
+  /** Magnification: (2, 2) shows things twice as big. */
   @prop zoom = new Vector2(1, 1);
+  /** Screen-space shift of the view, in pixels. */
   @prop offset = new Vector2(0, 0);
+  /** World-space edges the view never scrolls past. */
   @prop({ type: "int" }) limitLeft = -10000000;
   @prop({ type: "int" }) limitTop = -10000000;
   @prop({ type: "int" }) limitRight = 10000000;
   @prop({ type: "int" }) limitBottom = 10000000;
+  /** Follow the node's position smoothly instead of snapping. */
   @prop positionSmoothingEnabled = false;
+  /** How fast smoothing catches up (higher is snappier). */
   @prop({ min: 0 }) positionSmoothingSpeed = 5;
 
   private smoothed: Vector2 | null = null;
@@ -89,4 +95,16 @@ export function screenToWorld(tree: SceneTree, p: Vector2): Vector2 {
   );
 }
 
+/** Inverse of screenToWorld: world position to viewport pixels through the current camera. */
+export function worldToScreen(tree: SceneTree, p: Vector2): Vector2 {
+  const cam = Camera2D.getCurrent(tree);
+  if (!cam) return p.clone();
+  const center = cam.getScreenCenterPosition();
+  return new Vector2(
+    (p.x - center.x) * cam.zoom.x + tree.viewportSize.x / 2,
+    (p.y - center.y) * cam.zoom.y + tree.viewportSize.y / 2,
+  );
+}
+
 canvasHooks.screenToWorld = screenToWorld;
+canvasHooks.worldToScreen = worldToScreen;

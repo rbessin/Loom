@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import path from "node:path";
 import { transform } from "esbuild";
 import { compileScriptWith, ScriptCompileError, type TransformFn } from "@loom/commands";
-import { defaultProjectConfig, normalizeProjectConfig, PROJECT_FILE, stableStringify, type ProjectConfig } from "@loom/runtime";
+import { audioLength, defaultProjectConfig, isAudioPath, isSpriteFramesPath, normalizeProjectConfig, PROJECT_FILE, stableStringify, type ProjectConfig } from "@loom/runtime";
 
 /** Thrown for bad paths and file problems; messages are shown to agents as-is. */
 export class ProjectError extends Error {}
@@ -17,6 +17,8 @@ export class Project {
   readonly root: string;
   config: ProjectConfig;
   private recentWrites = new Map<string, string>();
+  /** Files removed through remove(), so the watcher doesn't report them again. */
+  private recentDeletes = new Set<string>();
   private watcher: FSWatcher | null = null;
 
   constructor(root: string) {
@@ -68,6 +70,15 @@ export class Project {
   }
 
   read(resPath: string): string {
+    return readFileSync(this.existingFile(resPath), "utf8");
+  }
+
+  /** Reads a file as bytes (images, sounds). Same errors as read(). */
+  readBytes(resPath: string): Uint8Array {
+    return readFileSync(this.existingFile(resPath));
+  }
+
+  private existingFile(resPath: string): string {
     const fsPath = this.toFs(resPath);
     if (!existsSync(fsPath)) {
       const res = this.toRes(resPath);
@@ -76,7 +87,7 @@ export class Project {
       throw new ProjectError(`File ${res} doesn't exist. Files in res://${dir === "." ? "" : dir + "/"}: ${siblings.join(", ") || "(none)"}.`);
     }
     if (statSync(fsPath).isDirectory()) throw new ProjectError(`${this.toRes(resPath)} is a folder. Use list_files to see what's in it.`);
-    return readFileSync(fsPath, "utf8");
+    return fsPath;
   }
 
   write(resPath: string, content: string | Uint8Array): void {
@@ -84,6 +95,16 @@ export class Project {
     mkdirSync(path.dirname(fsPath), { recursive: true });
     writeFileSync(fsPath, content);
     this.recentWrites.set(fsPath, hash(content));
+    this.onWrite?.(this.fromFs(fsPath));
+  }
+
+  /** Deletes one project file (not a folder). */
+  remove(resPath: string): void {
+    this.read(resPath); // Same "doesn't exist / is a folder" errors as read_file.
+    const fsPath = this.toFs(resPath);
+    rmSync(fsPath);
+    this.recentWrites.delete(fsPath);
+    this.recentDeletes.add(fsPath);
     this.onWrite?.(this.fromFs(fsPath));
   }
 
@@ -116,6 +137,16 @@ export class Project {
   scenes(): string[] {
     return this.list().map((f) => f.path).filter((p) => p.endsWith(".scene.json"));
   }
+  /** Sound files and their lengths in seconds (null when the format's length can't be read). */
+  audioLengths(): Record<string, number | null> {
+    const out: Record<string, number | null> = {};
+    for (const f of this.list()) if (isAudioPath(f.path)) out[f.path] = audioLength(this.readBytes(f.path));
+    return out;
+  }
+  /** Resource files nodes read at runtime (SpriteFrames, `*.frames.json`). */
+  resourceFiles(): string[] {
+    return this.list().map((f) => f.path).filter((p) => isSpriteFramesPath(p));
+  }
 
   /** Watches the project folder; ignores changes made through write(). */
   watch(onChange: (resPath: string, deleted?: boolean) => void): void {
@@ -133,9 +164,11 @@ export class Project {
             pending.delete(fsPath);
             if (!existsSync(fsPath)) {
               this.recentWrites.delete(fsPath);
+              if (this.recentDeletes.delete(fsPath)) return;
               onChange(this.fromFs(fsPath), true);
               return;
             }
+            this.recentDeletes.delete(fsPath);
             if (statSync(fsPath).isDirectory()) return;
             const h = hash(readFileSync(fsPath, "utf8"));
             if (this.recentWrites.get(fsPath) === h) return;
