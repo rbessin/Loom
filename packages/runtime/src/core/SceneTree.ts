@@ -4,6 +4,7 @@ import { Vector2 } from "../math/Vector2";
 import { InputState, _setActiveInput } from "../input/Input";
 import { InputEvent } from "../input/InputEvent";
 import type { PhysicsServer2D } from "../physics/PhysicsServer2D";
+import { UserStorage } from "../storage/UserStorage";
 import type { Renderer } from "../render/Renderer";
 import { LoomError } from "./errors";
 import { formatValue, Logger } from "./Logger";
@@ -22,6 +23,8 @@ export interface SceneTreeOptions {
   maxPhysicsStepsPerFrame?: number;
   /** Viewport size in pixels (used by cameras and the renderer). */
   viewportSize?: Vector2;
+  /** user:// files (saveData/loadData). Defaults to an in-memory store. */
+  storage?: UserStorage;
 }
 
 let currentTree: SceneTree | null = null;
@@ -40,6 +43,8 @@ export class SceneTree {
   readonly input: InputState;
   readonly logger: Logger;
   readonly rng: RandomNumberGenerator;
+  /** The game's user:// files. Scripts use saveData/loadData; this is the raw text store. */
+  readonly storage: UserStorage;
   readonly viewportSize: Vector2;
 
   physicsTicksPerSecond: number;
@@ -72,6 +77,7 @@ export class SceneTree {
     this.input = options.input ?? new InputState();
     this.logger = options.logger ?? new Logger();
     this.rng = new RandomNumberGenerator(options.seed ?? 0x10c0);
+    this.storage = options.storage ?? new UserStorage();
     this.physicsTicksPerSecond = options.physicsTicksPerSecond ?? 60;
     this.maxPhysicsStepsPerFrame = options.maxPhysicsStepsPerFrame ?? 8;
     this.viewportSize = options.viewportSize?.clone() ?? new Vector2(1152, 648);

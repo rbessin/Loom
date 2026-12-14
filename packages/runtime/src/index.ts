@@ -76,3 +76,4 @@ export { loadScriptModule } from "./scene/scripts";
 export * from "./project/ProjectConfig";
 export { registerBuiltins, defaultRegistry } from "./builtins";
 export { describeScriptError, mapScriptPosition, registerScriptSourceMap, scriptLocation } from "./core/scriptErrors";
+export { UserStorage, saveData, loadData, hasData, deleteData, listData, missingUserFile, type KeyValueStore } from "./storage/UserStorage";
