@@ -22,12 +22,14 @@ step {"frames": 30, "watch": ["Player"]}                  -> position, velocity,
 send_input {"action": "move_right"}                       -> held until released
 step {"frames": 45, "watch": ["Player.velocity", "Hud/Score.text", "Player.isOnFloor"]}
 send_input {"action": "move_right", "pressed": false}
+send_input {"pointer": "click", "at": "Hud/Start"}        -> mouse click at a node's center; step 2 frames
+send_input {"pointer": "drag", "at": "Card", "to": [700, 250]} -> [x, y] is world space unless "space": "screen"
 get_logs {"since": 12}                                    -> print() output and errors after entry #12
 get_tree {"source": "game"}                               -> the running game's tree, live values
 stop {}
 ```
 
-- `watch` takes node paths (a summary of the node) or `Path.member` for one value: a prop, a script field (`Player.coins`), or an `is*`/`get*`/`has*` method without arguments (`Player.isOnFloor`).
+- `watch` takes node paths (a summary of the node) or `Path.member` for one value: a prop, a script field (`Player.coins`), or an `is*`/`get*`/`has*` method without arguments (`Player.isOnFloor`). Members chain (`Main.deck.length`), and the root works by name (`Main.score`) or as `.score`.
 - 60 frames is one second. Physics, timers and `process` all advance together.
 - Set up a test situation in the running game instead of editing the scene: `set_prop` with `"source": "game"` changes the live game only (no undo, not saved). `globalPosition`, `velocity`, `linearVelocity` and script fields work too, including arrays and plain objects (`{"prop": "deck", "value": [10, 1, 5]}` stages a short deck). Clean up probe scripts with `delete_file`.
 - `get_node {"path": "Player", "source": "game"}` returns every prop and live state as JSON.
