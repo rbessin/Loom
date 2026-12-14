@@ -66,4 +66,5 @@ packages/editor       React editor (/)
 packages/mcp          MCP server + WebSocket bridge + headless host + web export
 packages/desktop      Electron app (embeds the bridge)
 examples/platformer   sample game, built entirely through MCP (tools/make-example.mts)
+bench                 agent benchmark: games a Claude agent builds over MCP, graded by scripted checks
 ```

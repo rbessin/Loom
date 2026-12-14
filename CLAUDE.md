@@ -34,6 +34,7 @@ packages/mcp           @loom/mcp          MCP server + WebSocket bridge + headle
 packages/player        @loom/player       bare browser host page (/play/); game.html is the standalone export player
 packages/editor        @loom/editor       React editor (the bridge serves it at /; also runs bridge-less on a local folder)
 packages/desktop       @loom/desktop      Electron app; embeds the Bridge from @loom/mcp/dist
+bench/                 @loom/bench: agent benchmark (games an agent builds over MCP, graded by scripted checks)
 examples/              sample projects (each a valid Loom project folder)
 docs/                  engine-model.md and other design docs
 ```
@@ -61,6 +62,7 @@ pnpm lint
 pnpm dev           # editor dev server (Vite; pass ?ws=ws://localhost:7357/ws to reach a running bridge)
 pnpm mcp           # MCP bridge on stdio for examples/platformer; editor at http://localhost:7357, player at /play/
 pnpm export        # static web export of examples/platformer (loom-mcp export --project <dir> [--out <dir>])
+pnpm bench         # agent benchmark (needs pnpm build and ANTHROPIC_API_KEY; --dry-run replays reference solutions). See bench/README.md
 pnpm desktop       # Electron app
 pnpm test:desktop  # Electron smoke test (xvfb-run on Linux)
 ```
