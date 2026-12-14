@@ -229,6 +229,7 @@ const NODE_TYPES: [RegExp, IconName, string][] = [
   [/^Sprite2D$/, "sprite", "visual"],
   [/^ColorRect$/, "rect", "visual"],
   [/^Label$/, "label", "visual"],
+  [/^Button$/, "rect", "visual"],
   [/^CanvasLayer$/, "layer", "view"],
   [/^Timer$/, "timer", "logic"],
   [/^Node$/, "node", "logic"],

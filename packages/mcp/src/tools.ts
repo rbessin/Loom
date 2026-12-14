@@ -15,6 +15,7 @@ Key facts:
 - Moving platforms: AnimatableBody2D, moved by setting position in its physicsProcess; characters standing on it ride along. Conveyors: StaticBody2D.constantLinearVelocity.
 - Bouncy walls: StaticBody2D and RigidBody2D have bounce (0..1, larger of the two wins) and friction (smaller wins).
 - Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
+- Mouse: Button nodes (under a CanvasLayer for menus) emit pressed on click. Scripts read getGlobalMousePosition()/getLocalMousePosition(), Input.isMouseButtonPressed(0), or mouse events in input(event). Test with send_input {"pointer": "click", "at": "Hud/Start"} then step 2 frames.
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
 - Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").
@@ -220,8 +221,17 @@ export function createMcpServer(bridge: Bridge): McpServer {
   );
   tool(
     "send_input",
-    "Presses (pressed: true, default) or releases an input action in the running game. It stays held until released. Takes effect on the next step.",
-    { action: z.string().describe('e.g. "jump", "move_right"'), pressed: z.boolean().optional() },
+    'Input for the running game, applied on the next step. Actions: {"action": "jump"} presses (held until {"action": "jump", "pressed": false}). Pointer (mouse): {"pointer": "click", "at": "Hud/Start"} clicks a node\'s center; "at" can also be [x, y] in world coordinates (or screen pixels with space "screen"). pointer is click (press, release next frame), press, release, move or drag (with "to" and frames). The reply says how many frames to step.',
+    {
+      action: z.string().optional().describe('e.g. "jump", "move_right"'),
+      pressed: z.boolean().optional().describe("For action: true (default) presses, false releases"),
+      pointer: z.enum(["click", "press", "release", "move", "drag"]).optional(),
+      at: z.union([z.string(), z.tuple([z.number(), z.number()])]).optional().describe('Node path (its center) or [x, y]'),
+      to: z.union([z.string(), z.tuple([z.number(), z.number()])]).optional().describe("Where a drag ends"),
+      space: z.enum(["world", "screen"]).optional().describe('How to read [x, y]: "world" (default, through the camera) or "screen" (viewport pixels, e.g. for CanvasLayer UI)'),
+      button: z.enum(["left", "middle", "right"]).optional().describe('Default "left"'),
+      frames: z.number().int().min(1).optional().describe("Frames a drag takes (default 10)"),
+    },
     (a) => call("send_input", strip(a)),
   );
   tool(

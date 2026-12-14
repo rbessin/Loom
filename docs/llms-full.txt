@@ -26,6 +26,7 @@ Key facts for writing Loom code:
 - [Stomping enemies](recipes/stomp.md): stomp detection with slide collisions, hurtbox, respawn via a signal
 - [Moving platforms and conveyors](recipes/moving-platforms.md): AnimatableBody2D platforms, constantLinearVelocity conveyors
 - [HUD](recipes/hud.md): CanvasLayer, Label, unique names, coins and score
+- [Mouse input and buttons](recipes/mouse-and-buttons.md): Button node, dragging with the mouse, send_input pointer clicks and drags
 - [Scene instancing and spawning](recipes/scene-instancing.md): reusable scenes, overrides, spawning nodes from code
 - [Exporting for the web](recipes/export.md): export_web and publishing
 
@@ -258,7 +259,7 @@ Actions are named in `loom.project.json`:
 "input": { "jump": ["Space", "ArrowUp", "KeyW"], "shoot": ["KeyJ", "Mouse0"] }
 ```
 
-Keys use `KeyboardEvent.code` names (`KeyA`, `Space`, `ArrowLeft`); `Mouse0`, `Mouse1`, `Mouse2` are mouse buttons. Read them with `Input.isActionPressed("jump")`, `isActionJustPressed`, `isActionJustReleased`, `Input.getAxis("move_left", "move_right")` (-1..1) or `Input.getVector(...)`. New projects have `move_left`, `move_right`, `move_up`, `move_down`, `jump`, and the `ui_*` actions.
+Keys use `KeyboardEvent.code` names (`KeyA`, `Space`, `ArrowLeft`); `Mouse0`, `Mouse1`, `Mouse2` are mouse buttons. For the pointer itself, use `getGlobalMousePosition()` / `getLocalMousePosition()` on a node, `Input.isMouseButtonPressed(0)`, mouse events in `input(event)`, or a `Button` node (see [mouse and buttons](../recipes/mouse-and-buttons.md)). Read them with `Input.isActionPressed("jump")`, `isActionJustPressed`, `isActionJustReleased`, `Input.getAxis("move_left", "move_right")` (-1..1) or `Input.getVector(...)`. New projects have `move_left`, `move_right`, `move_up`, `move_down`, `jump`, and the `ui_*` actions.
 
 ## Determinism
 
@@ -296,6 +297,8 @@ step {"frames": 30, "watch": ["Player"]}                  -> position, velocity,
 send_input {"action": "move_right"}                       -> held until released
 step {"frames": 45, "watch": ["Player.velocity", "Hud/Score.text", "Player.isOnFloor"]}
 send_input {"action": "move_right", "pressed": false}
+send_input {"pointer": "click", "at": "Hud/Start"}        -> mouse click at a node's center; step 2 frames
+send_input {"pointer": "drag", "at": "Card", "to": [700, 250]} -> [x, y] is world space unless "space": "screen"
 get_logs {"since": 12}                                    -> print() output and errors after entry #12
 get_tree {"source": "game"}                               -> the running game's tree, live values
 stop {}
@@ -406,7 +409,9 @@ Everything a script uses is imported from `"@loom/runtime"`.
 | `StaticBody2D`, `AnimatableBody2D`, `RigidBody2D`, `CharacterBody2D`, `Area2D` | same | |
 | `CollisionShape2D` + `RectangleShape2D` / `CircleShape2D` / `CapsuleShape2D` | `CollisionShape2D` with `shape: "rectangle" \| "circle" \| "capsule"` and `size` / `radius` / `height` | No separate shape resource. |
 | `ColorRect` (a `Control`) | `ColorRect` (a `Node2D`, centered by default, `cornerRadius`) | Placeholder art: rectangles, circles, pills. |
-| `Control`, containers, anchors | not yet | Use a `CanvasLayer` with positioned `Label`s and `ColorRect`s. |
+| `Button` (a `Control`) | `Button` (a `Node2D`, centered by default) | `pressed`, `buttonDown`, `buttonUp`, `mouseEntered`, `mouseExited`; colors per state. |
+| `get_global_mouse_position()`, `get_local_mouse_position()`, `Input.is_mouse_button_pressed()` | `getGlobalMousePosition()`, `getLocalMousePosition()`, `Input.isMouseButtonPressed(0)` | Buttons are 0 = left, 1 = middle, 2 = right (DOM order). |
+| `Control`, containers, anchors | not yet | Use a `CanvasLayer` with positioned `Label`s, `Button`s and `ColorRect`s. |
 | `AnimatedSprite2D`, `AnimationPlayer`, `Tween`, `AudioStreamPlayer`, `TileMap`, particles | not yet | `Sprite2D` has `hframes`/`vframes`/`frame` for sprite sheets. |
 | `PackedScene`, `preload("x.tscn").instantiate()` | not yet | Instance scenes in the editor/MCP; at runtime build nodes in code. |
 
@@ -418,7 +423,7 @@ Everything a script uses is imported from `"@loom/runtime"`.
 - **A script extends the node's exact type.** Godot allows a less derived base; Loom requires `extends CharacterBody2D` for a `CharacterBody2D`, so every prop and method the script uses exists.
 - **Collision layers are 16 bits, and the check is symmetric:** two objects interact only if each one's layer is in the other's mask. In Godot, only the detecting object's mask matters.
 - **`CharacterBody2D.moveAndSlide()` uses only the first `CollisionShape2D`.**
-- **No `Control` layout yet.** `ColorRect` and `Label` are `Node2D`s; HUDs are a `CanvasLayer` with positioned children.
+- **No `Control` layout yet.** `ColorRect`, `Label` and `Button` are `Node2D`s; HUDs are a `CanvasLayer` with positioned children.
 - **Agents step the game manually.** `play` from MCP waits for `step(frames)`, so runs are deterministic. In the editor the game runs in real time.
 - **`Math.random()` is allowed but not reproducible.** The seeded helpers (`randf`, `getTree().rng`) are.
 
@@ -446,6 +451,7 @@ Short, complete solutions to common game mechanics. Each one has the scripts, th
 | [Stomping enemies](stomp.md) | Defeating enemies by landing on them, side hits that hurt, respawning via a signal. |
 | [Moving platforms and conveyors](moving-platforms.md) | `AnimatableBody2D` platforms characters ride; conveyor belts. |
 | [HUD](hud.md) | Score display with `CanvasLayer` and `Label`; signals, groups and unique names. |
+| [Mouse input and buttons](mouse-and-buttons.md) | A clickable `Button`, dragging a node with the mouse, and driving both over MCP with `send_input` pointer input. |
 | [Scene instancing and spawning](scene-instancing.md) | Reusable scenes, per-instance overrides, spawning nodes from code with seeded randomness. |
 | [Exporting for the web](export.md) | `export_web`, testing locally, publishing to itch.io and static hosts. |
 
@@ -881,6 +887,98 @@ step {"frames": 5, "watch": ["Hud/Score.text"]}       -> "Score: 1"
 - There's no `Control`/anchor layout yet. Position HUD nodes in pixels against the project's display size (1152×648 by default, in `loom.project.json`).
 - A health bar is two `ColorRect`s with `centered: false`: a dark background and a foreground whose `size.x` you set from the health.
 - The editor draws `CanvasLayer` content at the game view's place in the world, so you can edit the HUD in place.
+
+---
+
+<!-- docs/recipes/mouse-and-buttons.md -->
+
+# Mouse input and buttons
+
+Click-driven games (cards, puzzles, menus) use the pointer. This recipe builds a menu `Button` and a card you drag with the mouse, then drives both over MCP with `send_input`.
+
+## Scripts
+
+A `Button` emits `pressed` when it's clicked (pressed and released over it). The level script listens and updates a label:
+
+```ts
+// res://scripts/Table.ts
+import { Button, Label, Node2D } from "@loom/runtime";
+
+/** Counts clicks on the Deal button. */
+export class Table extends Node2D {
+  deals = 0;
+
+  ready() {
+    this.$<Button>("Hud/Deal").pressed.connect(this.onDeal);
+  }
+
+  onDeal = () => {
+    this.deals++;
+    this.$<Label>("Hud/Status").text = `Deals: ${this.deals}`;
+  };
+}
+```
+
+For dragging, a node reads mouse events in `input(event)`. `getLocalMousePosition()` gives the pointer in the node's own coordinates (through the camera), so the hit test is a rectangle check:
+
+```ts
+// res://scripts/Card.ts
+import { ColorRect, InputEvent, Vector2 } from "@loom/runtime";
+
+/** A card you can pick up and drop with the left mouse button. */
+export class Card extends ColorRect {
+  dragging = false;
+  private grab = new Vector2();
+
+  input(event: InputEvent) {
+    if (event.kind === "mouseButton" && event.button === 0) {
+      const local = this.getLocalMousePosition();
+      const inside = Math.abs(local.x) <= this.size.x / 2 && Math.abs(local.y) <= this.size.y / 2;
+      if (event.pressed && inside) {
+        this.dragging = true;
+        this.grab = this.globalPosition.sub(this.getGlobalMousePosition());
+        this.getTree().setInputAsHandled(event); // cards underneath don't pick it up too
+      } else if (!event.pressed) {
+        this.dragging = false;
+      }
+    } else if (event.kind === "mouseMotion" && this.dragging) {
+      this.globalPosition = this.getGlobalMousePosition().add(this.grab);
+    }
+  }
+}
+```
+
+`Input.isMouseButtonPressed(0)` and `Input.getMousePosition()` (screen pixels) are there for polling in `process` instead.
+
+## Scene
+
+The button goes under a `CanvasLayer`, so it stays put on screen whatever the camera does.
+
+```mcp
+new_scene {"path": "res://scenes/Table.scene.json", "rootName": "Table"}
+attach_script {"path": ".", "script": "res://scripts/Table.ts"}
+add_node {"parent": ".", "type": "CanvasLayer", "name": "Hud"}
+add_node {"parent": "Hud", "type": "Button", "name": "Deal", "props": {"text": "Deal", "position": [576, 600], "size": [160, 48]}}
+add_node {"parent": "Hud", "type": "Label", "name": "Status", "props": {"text": "Deals: 0", "position": [24, 24], "fontSize": 24}}
+add_node {"parent": ".", "type": "ColorRect", "name": "Card", "script": "res://scripts/Card.ts", "props": {"position": [300, 300], "size": [80, 120], "color": "#eceff4"}}
+save_scene {}
+```
+
+## Driving it over MCP
+
+`send_input` with `pointer` sends mouse input. `"at"` is a node path (it aims at the node's center) or `[x, y]` in world coordinates; add `"space": "screen"` for viewport pixels. A click presses on the next frame and releases on the one after, so step at least 2 frames; the reply says how many.
+
+```mcp
+play {}
+send_input {"pointer": "click", "at": "Hud/Deal"}
+step {"frames": 2}
+send_input {"pointer": "drag", "at": "Card", "to": [700, 250], "frames": 10}
+step {"frames": 11}
+```
+
+After that, `Hud/Status.text` is `"Deals: 1"` and the card sits at (700, 250). Other pointer kinds: `press` and `release` (hold a button across steps), `move` (hover), and `"button": "right"` or `"middle"`.
+
+The `Button` has `color`, `hoverColor`, `pressedColor`, `textColor`, `fontSize`, `cornerRadius` and `disabled`, and signals `buttonDown`, `buttonUp`, `mouseEntered` and `mouseExited` besides `pressed`. A pressed button marks the click as handled, so `unhandledInput` doesn't see it. When buttons overlap, the one on the highest `CanvasLayer`, then the last in the tree, gets the click.
 
 ---
 
@@ -1335,12 +1433,18 @@ Advances the running game by N physics frames (60 per second). Returns new log l
 
 ## send_input
 
-Presses (pressed: true, default) or releases an input action in the running game. It stays held until released. Takes effect on the next step.
+Input for the running game, applied on the next step. Actions: {"action": "jump"} presses (held until {"action": "jump", "pressed": false}). Pointer (mouse): {"pointer": "click", "at": "Hud/Start"} clicks a node's center; "at" can also be [x, y] in world coordinates (or screen pixels with space "screen"). pointer is click (press, release next frame), press, release, move or drag (with "to" and frames). The reply says how many frames to step.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
-| `action` | string | yes | e.g. "jump", "move_right" |
-| `pressed` | boolean |  |  |
+| `action` | string |  | e.g. "jump", "move_right" |
+| `pressed` | boolean |  | For action: true (default) presses, false releases |
+| `pointer` | "click" \| "press" \| "release" \| "move" \| "drag" |  |  |
+| `at` | string \| any[] |  | Node path (its center) or [x, y] |
+| `to` | string \| any[] |  | Where a drag ends |
+| `space` | "world" \| "screen" |  | How to read [x, y]: "world" (default, through the camera) or "screen" (viewport pixels, e.g. for CanvasLayer UI) |
+| `button` | "left" \| "middle" \| "right" |  | Default "left" |
+| `frames` | integer 1.. |  | Frames a drag takes (default 10) |
 
 ## get_logs
 
@@ -1381,6 +1485,7 @@ Key facts:
 - Moving platforms: AnimatableBody2D, moved by setting position in its physicsProcess; characters standing on it ride along. Conveyors: StaticBody2D.constantLinearVelocity.
 - Bouncy walls: StaticBody2D and RigidBody2D have bounce (0..1, larger of the two wins) and friction (smaller wins).
 - Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
+- Mouse: Button nodes (under a CanvasLayer for menus) emit pressed on click. Scripts read getGlobalMousePosition()/getLocalMousePosition(), Input.isMouseButtonPressed(0), or mouse events in input(event). Test with send_input {"pointer": "click", "at": "Hud/Start"} then step 2 frames.
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
 - Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").
@@ -1525,7 +1630,9 @@ Inherited: `treeEntered`, `treeExiting`.
 - `getEffectiveZIndex(): number` — zIndex after adding ancestors' zIndex.
 - `getEffectiveModulate(): Color` — Product of this item's and its ancestors' modulate.
 - `getGlobalTransform(): Transform2D` — Global transform. CanvasItem itself has none (identity); Node2D overrides.
-- `getGlobalMousePosition(): Vector2` — Mouse position in world coordinates (accounts for the current camera).
+- `getGlobalMousePosition(): Vector2` — Mouse position in this item's canvas: world coordinates (through the current camera), or, under a CanvasLayer, screen pixels minus the layer's offset. Compare it with `globalPosition`.
+- `screenToCanvas(screen: Vector2): Vector2` — Converts a viewport (screen) pixel position to this item's canvas (see getGlobalMousePosition).
+- `canvasToScreen(canvas: Vector2): Vector2` — Converts a position in this item's canvas to viewport (screen) pixels.
 
 Also everything from [Node](Node.md).
 
@@ -1537,7 +1644,7 @@ Also everything from [Node](Node.md).
 
 **Inherits:** [CanvasItem](CanvasItem.md) < [Node](Node.md)
 
-**Inherited by:** [Sprite2D](Sprite2D.md), [ColorRect](ColorRect.md), [Label](Label.md), [Camera2D](Camera2D.md), [CollisionObject2D](CollisionObject2D.md), [CollisionShape2D](CollisionShape2D.md)
+**Inherited by:** [Sprite2D](Sprite2D.md), [ColorRect](ColorRect.md), [Label](Label.md), [Button](Button.md), [Camera2D](Camera2D.md), [CollisionObject2D](CollisionObject2D.md), [CollisionShape2D](CollisionShape2D.md)
 
 2D transform (position, rotation, scale). Base of all 2D nodes.
 
@@ -1569,6 +1676,7 @@ Inherited: `treeEntered`, `treeExiting`.
 - `setGlobalTransform(t: Transform2D): void` — Sets the global transform (position, rotation, scale).
 - `toLocal(globalPoint: Vector2): Vector2` — Converts a global point to this node's local space.
 - `toGlobal(localPoint: Vector2): Vector2` — Converts a local point to global space.
+- `getLocalMousePosition(): Vector2` — Mouse position in this node's local coordinates (see getGlobalMousePosition).
 - `translate(offset: Vector2): void`
 - `globalTranslate(offset: Vector2): void`
 - `rotate(radians: number): void`
@@ -1678,6 +1786,54 @@ Inherited: `treeEntered`, `treeExiting`.
 ## Methods and properties
 
 None of its own.
+
+Also everything from [Node2D](Node2D.md).
+
+---
+
+<!-- docs/reference/nodes/Button.md -->
+
+# Button
+
+**Inherits:** [Node2D](Node2D.md) < [CanvasItem](CanvasItem.md) < [Node](Node.md)
+
+Clickable rectangle with text; emits pressed on click. Centered by default. Put it under a CanvasLayer for menus.
+
+A clickable rectangle with a text label. Emits `pressed` when the left mouse button goes down and comes back up over it (Godot's default "release" action mode), plus `buttonDown` / `buttonUp`. Put it under a CanvasLayer for menus and HUDs; in the world it follows the camera. Unlike Godot's Button (a Control), this is a Node2D and is centered on its position by default.
+
+## Props
+
+| Prop | Type | Default | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `text` | string | `""` |  |  |
+| `size` | vector2 | `[120,40]` |  | Width and height in pixels. |
+| `fontSize` | int | `18` | min 1 |  |
+| `color` | color | `"#3b4252ff"` |  | Background color. |
+| `hoverColor` | color | `"#4c566aff"` |  | Background while the pointer is over it. |
+| `pressedColor` | color | `"#2e3440ff"` |  | Background while held down. |
+| `textColor` | color | `"#ffffffff"` |  |  |
+| `cornerRadius` | float | `6` | min 0 | Rounds the corners (pixels). |
+| `centered` | bool | `true` |  | Centered on the position (otherwise the top-left corner is at the position). |
+| `disabled` | bool | `false` |  | A disabled button draws faded and ignores the pointer. |
+
+Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md); `visible`, `modulate`, `zIndex` from [CanvasItem](CanvasItem.md); `position`, `rotation`, `scale`, `skew` from [Node2D](Node2D.md).
+
+## Signals
+
+- `pressed()` — Clicked: pressed and released over the button.
+- `buttonDown()`
+- `buttonUp()`
+- `mouseEntered()`
+- `mouseExited()`
+
+Inherited: `treeEntered`, `treeExiting`.
+
+## Methods and properties
+
+- `isHovered(): boolean` — Whether the pointer is over the button.
+- `isPressed(): boolean` — Whether the button is held down.
+- `getDrawColor(): Color` — The background color for the current state (what the renderer draws).
+- `hasScreenPoint(screen: Vector2): boolean` — Whether a viewport (screen) pixel position is over the button.
 
 Also everything from [Node2D](Node2D.md).
 
@@ -2291,7 +2447,7 @@ An input event delivered to `input()` / `unhandledInput()` hooks.
 
 ## Constructor
 
-- `new InputEvent(kind: InputEventKind, pressed: boolean, actions: readonly string[], code?: string | null, button?: number | null, position?: { x: number; y: number; } | null, echo?: boolean)`
+- `new InputEvent(kind: InputEventKind, pressed: boolean, actions: readonly string[], code?: string | null, button?: number | null, position?: { x: number; y: number; } | null, echo?: boolean, relative?: { ...; } | null)`
 
 ## Methods
 
@@ -2363,6 +2519,7 @@ Actions are named in `loom.project.json` under `input` (e.g. `"jump": ["Space", 
 - `Input.getAxis(negative: string, positive: string): number`
 - `Input.getVector(negX: string, posX: string, negY: string, posY: string): Vector2`
 - `Input.isKeyPressed(code: string): boolean`
+- `Input.isMouseButtonPressed(button: number): boolean`
 - `Input.getMousePosition(): Vector2`
 
 ---

@@ -288,14 +288,30 @@ export class SceneTree {
   private dispatchInput(events: InputEvent[]): void {
     if (events.length === 0) return;
     const nodes: Node[] = [];
+    const gui: Node[] = [];
     walk(this.root, (n) => {
-      if ((n.input || n.unhandledInput) && this.canProcess(n)) nodes.push(n);
+      if (!this.canProcess(n)) return;
+      if (n.input || n.unhandledInput) nodes.push(n);
+      if (n._internalGuiInput) gui.push(n);
     });
     nodes.reverse();
+    // UI on top gets the pointer first: higher CanvasLayers, then the world, each in reverse tree order.
+    gui.reverse();
+    if (gui.length > 1) {
+      const order = new Map(gui.map((n, i) => [n, i]));
+      gui.sort((a, b) => guiLayer(b) - guiLayer(a) || order.get(a)! - order.get(b)!);
+    }
     for (const ev of events) {
       for (const n of nodes) {
         if (ev._handled) break;
         if (n.input && !n._freed) this._invoke(n, "input", ev);
+      }
+      // Motion and releases reach every UI node (hover state, a held button must see its release);
+      // presses stop at the first node that handles them.
+      const toAll = ev.kind === "mouseMotion" || (ev.kind === "mouseButton" && !ev.pressed);
+      for (const n of gui) {
+        if (ev._handled && !toAll) break;
+        if (!n._freed) this._invoke(n, "_internalGuiInput", ev);
       }
       for (const n of nodes) {
         if (ev._handled) break;
@@ -424,6 +440,14 @@ export type TreeChangeEvent =
   | { type: "prop"; node: Node; prop: string }
   | { type: "script"; node: Node }
   | { type: "reset" };
+
+/** Draw layer of a node: its CanvasLayer's layer, or 0 for the world. */
+function guiLayer(n: Node): number {
+  for (let p = n.getParent(); p; p = p.getParent()) {
+    if ((p as { _isCanvasLayer?: boolean })._isCanvasLayer) return (p as unknown as { layer: number }).layer;
+  }
+  return 0;
+}
 
 export function walk(node: Node, fn: (n: Node) => void): void {
   fn(node);

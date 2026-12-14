@@ -64,6 +64,7 @@ await tool("add_node", { parent: ".", type: "CharacterBody2D", name: "Player", s
 await tool("add_node", { parent: "Player", type: "CollisionShape2D", props: { size: [28, 48] } });
 await tool("add_node", { parent: "Player", type: "ColorRect", props: { size: [28, 48], color: "#ebcb8b" } });
 await tool("add_node", { parent: ".", type: "Label", props: { text: "Built by an agent over MCP", position: [40, 40], fontSize: 28 } });
+await tool("add_node", { parent: ".", type: "CanvasLayer", name: "Hud", children: [{ type: "Button", name: "Go", props: { text: "Go", position: [1040, 50] } }] });
 await tool("save_scene");
 
 const browser = await chromium.launch({ executablePath: chrome, args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"] });
@@ -87,6 +88,11 @@ writeFileSync("/tmp/loom-edit.png", Buffer.from(shot1.image!, "base64"));
 await tool("play");
 await tool("send_input", { action: "move_right" });
 console.log((await tool("step", { frames: 90, watch: ["Player"] })).text);
+// Pointer input through the browser host: a click on the button leaves it hovered (and drawn in its hover color).
+await tool("send_input", { pointer: "press", at: "Hud/Go" });
+const hovered = (await tool("step", { frames: 1, watch: ["Hud/Go.isHovered", "Hud/Go.isPressed"] })).text;
+console.log(hovered);
+if (!/isHovered\W+true/.test(hovered) || !/isPressed\W+true/.test(hovered)) throw new Error(`button didn't get the pointer:\n${hovered}`);
 const shot2 = await tool("screenshot", { collisions: false });
 writeFileSync("/tmp/loom-play.png", Buffer.from(shot2.image!, "base64"));
 await tool("stop");

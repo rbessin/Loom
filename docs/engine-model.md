@@ -45,6 +45,7 @@ Built-in node types for the MVP (Godot names):
 | `Sprite2D`                                                 | Texture, `frame`, `hframes`/`vframes`, `flipH`/`flipV`, `offset`, `centered`.                                                           |
 | `ColorRect`                                                | Solid rectangle (`size`, `color`, `centered`, `cornerRadius` for rounded shapes and circles). A `Node2D` here, for art-free prototypes. |
 | `Label`                                                    | Text: `text`, `fontSize`, `color`, `horizontalAlignment`, `font`.                                                                       |
+| `Button`                                                   | Clickable rectangle with text (`size`, colors per state, `disabled`). `pressed` on click, `buttonDown`/`buttonUp`, hover signals.       |
 | `CanvasLayer`                                              | Draws its descendants in screen space, ignoring the camera (`layer`, `offset`, `visible`). For HUDs and menus.                          |
 | `Camera2D`                                                 | `enabled` + `makeCurrent()`, `zoom`, `offset`, limits, position smoothing.                                                              |
 | `CollisionShape2D`                                         | Inline shape: rectangle (`size`), circle (`radius`), capsule (`radius`, `height`). Child of a body or area.                             |
@@ -86,7 +87,7 @@ Mirrors Godot exactly.
 - Fixed physics rate: 60 Hz by default (`physicsTicksPerSecond`).
 - Accumulator capped at 8 steps per frame to avoid a spiral of death.
 - Per frame, in order:
-  1. Gather input, dispatch `input` / `unhandledInput`.
+  1. Gather the input queued for this frame (hosts and `send_input` can queue events for later frames, e.g. a click's release), dispatch `input`, then `Button` pointer handling, then `unhandledInput`.
   2. For each physics step: `physicsProcess` on all nodes → Rapier world step → body/area signals emitted.
   3. `process(delta)` on all nodes.
   4. Flush deferred calls (`callDeferred`), then `queueFree` deletions.
@@ -248,6 +249,7 @@ Tool surface (path-based, small):
 | `connect_signal(from, signal, to, method)`, `disconnect_signal`                             | Saved with the scene                                                                               |
 | `add_to_group`, `remove_from_group`                                                         |                                                                                                    |
 | `play(scene?, realtime?)`, `stop()`, `step(frames, watch?)`, `send_input(action, pressed?)` | Deterministic when stepped; `watch` takes node paths or `Path.member`                              |
+| `send_input(pointer, at, to?, space?, button?, frames?)`                                    | Mouse: click/press/release/move/drag at a node's center or `[x, y]` (world or screen), queued per frame |
 | `get_logs(since?)`                                                                          | `print` output and errors with node paths                                                          |
 | `screenshot(collisions?)`                                                                   | PNG of the game camera's view, from the editor or player tab                                       |
 | `undo()`, `redo()`                                                                          |                                                                                                    |
@@ -311,7 +313,8 @@ An Electron main process that embeds the `Bridge` (from `@loom/mcp/dist`, the bu
 - Scene files are JSON with a flat node list instead of `.tscn`.
 - `@prop` instead of `@export`. Names the concept (configuration vs runtime state) and matches `props` in scene files and `set_prop` in MCP.
 - `CollisionShape2D` holds its shape inline (`shape: "rectangle" | "circle" | "capsule"` plus size/radius/height) instead of a separate `Shape2D` resource. Shape resources can come later with resources in general.
-- `ColorRect` is a `Node2D` (not a `Control`) and centered by default. There is no `Control`/anchor layout system yet; `CanvasLayer` + positioned nodes cover HUDs.
+- `ColorRect` and `Button` are `Node2D`s (not `Control`s) and centered by default. A `Button` handles the pointer after `input()` and before `unhandledInput()` (Godot's `_gui_input` slot); the button on the highest `CanvasLayer`, then last in tree order, gets a press first.
+- Mouse buttons are numbered 0 = left, 1 = middle, 2 = right (DOM order), not Godot's 1/2/3. There is no `Control`/anchor layout system yet; `CanvasLayer` + positioned nodes cover HUDs.
 - Collision layers and masks are 16 bits, and the layer/mask test is symmetric (§8).
 - A `CharacterBody2D` uses only its first `CollisionShape2D` for `moveAndSlide`.
 - A script's base class must be exactly the node's type (a `CharacterBody2D` script on a `CharacterBody2D`), so props and methods always exist. Godot allows a less derived base.

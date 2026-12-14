@@ -43,8 +43,9 @@ export { Node2D } from "./nodes/Node2D";
 export { Sprite2D } from "./nodes/Sprite2D";
 export { ColorRect } from "./nodes/ColorRect";
 export { Label } from "./nodes/Label";
+export { Button } from "./nodes/Button";
 export { Timer } from "./nodes/Timer";
-export { Camera2D, screenToWorld } from "./nodes/Camera2D";
+export { Camera2D, screenToWorld, worldToScreen } from "./nodes/Camera2D";
 
 export { CollisionObject2D } from "./physics/CollisionObject2D";
 export { CollisionShape2D } from "./physics/CollisionShape2D";

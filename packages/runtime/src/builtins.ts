@@ -1,5 +1,6 @@
 import { Node } from "./core/Node";
 import { NodeRegistry } from "./core/NodeRegistry";
+import { Button } from "./nodes/Button";
 import { Camera2D } from "./nodes/Camera2D";
 import { CanvasItem } from "./nodes/CanvasItem";
 import { CanvasLayer } from "./nodes/CanvasLayer";
@@ -20,6 +21,7 @@ export function registerBuiltins(registry: NodeRegistry): NodeRegistry {
   registry.register(Sprite2D, { description: "Draws a texture or one frame of a sprite sheet." });
   registry.register(ColorRect, { description: "Solid-color rectangle, centered by default; cornerRadius rounds it (half the size = circle). Good for prototyping without art." });
   registry.register(Label, { description: "Draws text." });
+  registry.register(Button, { description: "Clickable rectangle with text; emits pressed on click. Centered by default. Put it under a CanvasLayer for menus." });
   registry.register(Camera2D, { description: "Current camera's position is the screen center. Supports zoom, limits, smoothing." });
   registry.register(CanvasLayer, { description: "Draws its children in screen space, ignoring the camera. Use for HUDs and menus." });
   registry.register(Timer, { description: "Emits timeout after waitTime seconds (optionally repeating)." });
