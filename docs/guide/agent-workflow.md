@@ -60,7 +60,7 @@ stop {}
 - **Arrow-function fields for signal handlers** (`onHit = (body: Node2D) => {...}`) so `this` is bound when you `connect` them in code. Methods connected with `connect_signal` are called by name and can be regular methods.
 - **`ready()` runs children first.** A parent's `ready()` can use its children; a child's can't rely on its parent's `ready()` having run.
 - **HUD nodes go under a `CanvasLayer`**, positioned in screen pixels. Without it they move with the camera.
-- **Scripts can't load scene files at runtime yet.** Spawn by building nodes in code (see [spawning](../recipes/scene-instancing.md#spawning-at-runtime)).
+- **Spawn from scenes.** Build the bullet or enemy as its own scene, then `load("res://scenes/Bullet.scene.json").instantiate()` in a script and `addChild` it. `getTree().reloadCurrentScene()` restarts a level; `changeSceneToFile(path)` switches scenes (see [spawning](../recipes/scene-instancing.md#spawning-at-runtime)). Runtime loading uses the saved scene files, so `save_scene` the prefab first.
 - **Use `randf`/`randfRange`/`randiRange`** (seeded) rather than `Math.random()` so tests reproduce.
 - **Edits to the scene don't change a running game.** Stop and play again, or use `set_prop` with `"source": "game"`.
 - **Save before `export_web`.** Exports use the saved files.

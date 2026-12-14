@@ -57,7 +57,8 @@ Everything a script uses is imported from `"@loom/runtime"`.
 | `get_global_mouse_position()`, `get_local_mouse_position()`, `Input.is_mouse_button_pressed()` | `getGlobalMousePosition()`, `getLocalMousePosition()`, `Input.isMouseButtonPressed(0)` | Buttons are 0 = left, 1 = middle, 2 = right (DOM order). |
 | `Control`, containers, anchors | not yet | Use a `CanvasLayer` with positioned `Label`s, `Button`s and `ColorRect`s. |
 | `AnimatedSprite2D`, `AnimationPlayer`, `Tween`, `AudioStreamPlayer`, `TileMap`, particles | not yet | `Sprite2D` has `hframes`/`vframes`/`frame` for sprite sheets. |
-| `PackedScene`, `preload("x.tscn").instantiate()` | not yet | Instance scenes in the editor/MCP; at runtime build nodes in code. |
+| `PackedScene`, `load()` / `preload("x.tscn")`, `instantiate()` | `load("res://x.scene.json").instantiate()` | One `load`; it is safe at module top level, so it covers `preload` too. |
+| `get_tree().change_scene_to_file()`, `change_scene_to_packed()`, `reload_current_scene()` | `getTree().changeSceneToFile()`, `changeSceneToPacked()`, `reloadCurrentScene()` | Deferred to the end of the frame, like Godot 4. |
 
 ## Deliberate differences
 

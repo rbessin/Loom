@@ -16,7 +16,8 @@
     "mcp": "node packages/mcp/dist/cli.js --project examples/platformer",
     "export": "node packages/mcp/dist/cli.js export --project examples/platformer",
     "desktop": "pnpm --filter @loom/desktop start",
-    "test:desktop": "node --experimental-strip-types tools/e2e-desktop.mts"
+    "test:desktop": "node --experimental-strip-types tools/e2e-desktop.mts",
+    "bench": "node --experimental-strip-types --no-warnings=ExperimentalWarning bench/src/cli.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.0",
