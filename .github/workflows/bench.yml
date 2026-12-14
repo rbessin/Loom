@@ -33,16 +33,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       CHROME_PATH: /usr/bin/google-chrome
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup
       - run: pnpm --filter @loom/player build && pnpm --filter @loom/mcp build
       - name: Run benchmark
         env:
