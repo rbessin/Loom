@@ -8,6 +8,7 @@ import { Vector2 } from "../math/Vector2";
 export class CanvasItem extends Node {
   static override readonly typeName: string = "CanvasItem";
 
+  /** Hidden items and their children aren't drawn (they still run and collide). */
   @prop visible = true;
   /** Tint applied to this item and its children. */
   @prop modulate = new Color(1, 1, 1, 1);
