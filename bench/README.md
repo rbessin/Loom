@@ -2,39 +2,38 @@
 
 A fresh Claude agent builds each game below using only the Loom MCP tools, starting from an empty project. Scripted checks then load the saved project headless, play it, drive input and read node fields. This is Loom's north-star metric: how often an agent ships a working game, how many tool calls it takes, and where it gets stuck.
 
-| Task | Genre | What the checks exercise |
-|---|---|---|
-| `platformer` | platformer | CharacterBody2D movement and jumping, Area2D pickups, win condition, HUD label |
-| `shooter` | top-down shooter | custom input action, 8-way movement, spawning enemies and bullets from code, hits and score |
-| `sokoban` | grid puzzle | an exact level from ASCII, tile movement, push rules, solved state |
-| `blackjack` | card game | game state in script fields, seeded shuffling (`tree.rng`), rules over 30 rounds, determinism |
-| `tower` | physics toy | stable RigidBody2D stacking, launching a body, knock-over |
-| `breakout` | arcade | bouncing, paddle control, brick removal, lives and game over |
-| `flyer` | endless runner | gravity and flapping, spawning and cleaning up obstacles, game over and restart |
+| Task         | Genre            | What the checks exercise                                                                      |
+| ------------ | ---------------- | --------------------------------------------------------------------------------------------- |
+| `platformer` | platformer       | CharacterBody2D movement and jumping, Area2D pickups, win condition, HUD label                |
+| `shooter`    | top-down shooter | custom input action, 8-way movement, spawning enemies and bullets from code, hits and score   |
+| `sokoban`    | grid puzzle      | an exact level from ASCII, tile movement, push rules, solved state                            |
+| `blackjack`  | card game        | game state in script fields, seeded shuffling (`tree.rng`), rules over 30 rounds, determinism |
+| `tower`      | physics toy      | stable RigidBody2D stacking, launching a body, knock-over                                     |
+| `breakout`   | arcade           | bouncing, paddle control, brick removal, lives and game over                                  |
+| `flyer`      | endless runner   | gravity and flapping, spawning and cleaning up obstacles, game over and restart               |
 
 Each prompt is a plain request plus an **acceptance contract**: the node names, groups and fields the grader relies on (`Player`, group `coins`, root field `won`, ...). Everything else is up to the agent.
 
 ## Running it
 
+No API key is needed. A Claude Code session runs the benchmark: the harness prepares empty projects and prompts and serves the Loom tools over HTTP, one fresh subagent builds each game through `bench/bin/loom`, and `grade` runs the checks. Ask a thread to "run the agent benchmark" and it follows [RUNBOOK.md](RUNBOOK.md). The commands:
+
 ```sh
-pnpm build                                  # the bench uses the built bridge (packages/mcp/dist) and player
-export ANTHROPIC_API_KEY=...                # or `ant auth login`
-pnpm bench                                  # all tasks, claude-opus-5-5, model's default effort
-pnpm bench --tasks sokoban,tower --runs 3 --model claude-sonnet-5-5 --effort high
-pnpm bench --browser                        # headless Chrome player tab, so the screenshot tool works
-pnpm bench --dry-run                        # replays the reference solutions: no API key, checks the harness
+pnpm build                                   # the bench uses the built bridge (packages/mcp/dist) and player
+pnpm bench prepare --browser                 # new run folder: projects, prompts, ports (--tasks a,b --runs n)
+pnpm bench serve <runDir>                    # keep running while the agents work; logs every tool call
+pnpm bench grade <runDir>                    # checks the saved projects, writes report.md and results.json
+pnpm bench dry-run                           # replays the reference solutions through the harness (no agent)
 ```
 
-Results go to `bench/results/<timestamp>-<model>/` (git-ignored): `report.md`, `results.json` (every tool call with its arguments, errors and timing) and `projects/<task>-<n>/`, the agent's finished project, which you can open with `loom-mcp --project` or the editor.
+Results go to `bench/results/<timestamp>/` (git-ignored): `report.md`, `results.json`, `logs/` (every tool call with its arguments, errors and timing), `agents/` (each agent's final message) and `projects/<task>-<n>/`, the agent's finished project, which you can open with `loom-mcp --project` or the editor. Dated reports worth keeping are copied to `bench/reports/`, and `FINDINGS.md` keeps the prioritized gap list.
 
-On GitHub, run the **Agent benchmark** workflow (Actions tab, manual only). It needs an `ANTHROPIC_API_KEY` repository secret, writes the report to the run summary and uploads the results as an artifact. It never runs on pushes or PRs.
-
-Rough cost: a task takes an agent 40-150 tool calls, so a full run of 7 tasks on Claude Opus 5.5 is in the tens of dollars. The report estimates each run's cost from token usage.
+Optional: `pnpm bench api --model claude-opus-5-5 [--effort high]` drives agents through the Messages API instead (needs `ANTHROPIC_API_KEY`, costs tens of dollars per full run). Nothing runs in CI except the unit tests, which replay the references.
 
 ## What gets measured
 
 - **Passed / checks**: a run passes when every check passes; the check score is the fraction that passed. Checks see only what the agent saved.
-- **Tool calls, errors, turns, tokens, minutes** per run.
+- **Tool calls, errors, minutes** per run (turns and tokens too in api mode).
 - **Errors by kind**: tool errors grouped by message shape (names, paths and numbers blanked), to find error messages that keep tripping agents.
 - **Stuck points**: 3+ failing calls in a row, an identical failing call retried, the same kind of error 3+ times, or hitting a budget (250 tool calls, 250 turns or 40 minutes by default).
 - **Agent-reported friction**: the agent ends with a `FRICTION:` list of what slowed it down.
@@ -54,9 +53,15 @@ Keep checks robust to reasonable designs: drive behavior through input and telep
 ## Layout
 
 ```
-src/cli.ts          argument parsing, runs tasks, writes results
-src/run.ts          one run: agent loop over the MCP tools, budgets, grading
-src/anthropic.ts    Claude via the Messages API (manual tool loop, prompt caching)
+RUNBOOK.md          how a Claude Code session runs the benchmark
+FINDINGS.md         prioritized gap list, updated after each run
+reports/            dated reports of past runs
+bin/loom            tool shim the subagents call (loom <port> <tool> '<json>')
+src/cli.ts          prepare | serve | grade | dry-run | api
+src/session.ts      prepare, the per-task HTTP tool servers with call logs, grading from logs
+src/loom.ts         the shim's client
+src/run.ts          api/dry-run loop over the MCP tools, budgets; gradeProject
+src/anthropic.ts    optional: Claude via the Messages API
 src/scripted.ts     scripted agent for dry runs and tests
 src/workspace.ts    temp project + the real MCP server, connected in-process
 src/probe.ts        headless game access for checks
