@@ -1,4 +1,7 @@
 # Bouncing balls and contact signals
+<!-- summary: Breakout ball with `moveAndCollide` + `bounce`; `RigidBody2D.contactMonitor` and `bodyEntered`. -->
+<!-- agent: Bouncing balls/bullets: CharacterBody2D, const c = this.moveAndCollide(this.velocity.mul(delta)); if (c) this.velocity = this.velocity.bounce(c.getNormal()). c.getCollider(), c.getRemainder(). Takes a motion in pixels, not a velocity. What hit a RigidBody2D: set its contactMonitor prop true, then bodyEntered/bodyExited(body) signals and getCollidingBodies(). -->
+<!-- order: 25 -->
 
 A breakout-style ball that bounces off walls, a paddle and bricks, and a crate that reacts when something hits it. Covers `moveAndCollide()` with `Vector2.bounce()`, and `RigidBody2D.contactMonitor` with `bodyEntered`.
 

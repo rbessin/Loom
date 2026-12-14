@@ -1,6 +1,7 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -122,7 +123,10 @@ afterEach(async () => {
 test("every recipe with runnable blocks has a test here", () => {
   const files = readdirSync(path.join(DOCS_DIR, "recipes")).filter((f) => f.endsWith(".md"));
   const runnable = files.filter((f) => parseRecipe(f).blocks.length > 0);
-  expect(runnable.sort()).toEqual(["bouncing-ball.md", "character-movement.md", "hud.md", "library-art.md", "mouse-and-buttons.md", "moving-platforms.md", "scene-instancing.md", "stomp.md", "tweens.md"]);
+  // Tests below are named "<recipe file without .md>: what it checks".
+  const tested = new Set([...readFileSync(fileURLToPath(import.meta.url), "utf8").matchAll(/^ {2}test\("([\w-]+):/gm)].map((m) => `${m[1]}.md`));
+  expect(runnable.filter((f) => !tested.has(f)), "Recipes without a test case here").toEqual([]);
+  expect(runnable.length).toBeGreaterThanOrEqual(5);
 });
 
 test("scripts in the guides and the Claude skill compile and type-check", async () => {

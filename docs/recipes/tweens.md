@@ -1,4 +1,7 @@
 # Tweens: grid moves, fades and pulses
+<!-- summary: Grid moves with an ease-out, looping pulses and fades: `createTween`, sequences, `parallel`, loops. -->
+<!-- agent: Tweens: const t = this.createTween(); t.tweenProperty(this, "position", new Vector2(300, 100), 0.4).setTrans("sine").setEase("out"); t.tweenCallback(() => ...). Sequential by default, t.parallel() runs the next one alongside, t.setLoops() repeats forever, "modulate:a" tweens one component. -->
+<!-- order: 55 -->
 
 A tween animates values over time without code in `process`. `this.createTween()` returns a `Tween` bound to the node. Add tweeners to it right away and it starts on the next frame. It pauses when the node can't process and stops when the node is freed.
 
