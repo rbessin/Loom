@@ -16,7 +16,7 @@ await build({
   format: "esm",
   target: "node20",
   sourcemap: true,
-  external: ["esbuild", "typescript"],
+  external: ["esbuild", "typescript", "@resvg/resvg-js"],
   banner: {
     js: "import { createRequire as __loomCreateRequire } from 'node:module'; const require = __loomCreateRequire(import.meta.url);",
   },

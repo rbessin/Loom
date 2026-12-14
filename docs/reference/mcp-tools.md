@@ -4,7 +4,7 @@
 
 The `loom` MCP server (`loom-mcp`, started by `.mcp.json` or `node packages/mcp/dist/cli.js --project <dir>`) exposes these tools. Node arguments are paths (`/Level/Player`, or `Player` relative to the scene root). Errors say what exists instead and what to do next.
 
-[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [search_assets](#search_assets) · [import_asset](#import_asset) · [create_sprite_frames](#create_sprite_frames) · [preview_asset](#preview_asset) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
+[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [search_assets](#search_assets) · [import_asset](#import_asset) · [create_image_from_svg](#create_image_from_svg) · [create_pixel_sprite](#create_pixel_sprite) · [create_sound](#create_sound) · [create_sprite_frames](#create_sprite_frames) · [preview_asset](#preview_asset) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
 
 ## get_status
 
@@ -118,6 +118,39 @@ Copies library assets (ids from search_assets) into the project under res://asse
 | `name` | string |  | Sheet name for animations, e.g. "player" -> res://assets/&lt;pack>/player.png + player.frames.json |
 | `animations` | object |  | e.g. {"walk": {"frames": ["pack:a_walk_a.png", "pack:a_walk_b.png"], "fps": 8}, "idle": ["pack:a_idle.png"]} |
 | `dir` | string |  | Destination folder (default res://assets/&lt;pack>) |
+
+## create_image_from_svg
+
+Draws an image from SVG markup and saves it as a PNG (returned as an image so you can check it). Good for clean vector shapes: UI, icons, simple characters, backgrounds, gradients. Give the &lt;svg> a width and height (or a viewBox plus width).
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | PNG to write, e.g. "res://assets/ship.png" |
+| `svg` | string | yes | Full SVG, e.g. &lt;svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">&lt;circle cx="32" cy="32" r="28" fill="#ffcd75"/>&lt;/svg> |
+| `width` | integer 1..4096 |  | Render width in px (height follows the aspect ratio) |
+
+## create_pixel_sprite
+
+Makes pixel art from text grids: each row is a string, each character one pixel, "." transparent. Colors come only from the palette: a built-in one (pico8, sweetie16, endesga32, gameboy; characters 0-9 then a-v pick colors by index) or your own map {"k": "#1a1c2c", ...}. Several frames make a strip plus a .frames.json (with animations if given) for AnimatedSprite2D. Returns the image.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | PNG to write, e.g. "res://assets/slime.png" |
+| `frames` | string[][] | yes | Frames, each a list of equal-length rows, e.g. [["..00..", ".0220.", "022220", ".0000."]] |
+| `palette` | string \| object | yes | "pico8" \| "sweetie16" \| "endesga32" \| "gameboy", or {"char": "#rrggbb"} |
+| `scale` | integer 1..16 |  | Upscale factor (default 1; prefer display.pixelArt and node scale) |
+| `animations` | object |  | By frame index, e.g. {"walk": {"frames": [0, 1], "fps": 6}} |
+
+## create_sound
+
+Makes a retro sound effect (sfxr-style synth) and saves it as a WAV: preset pickup, laser, explosion, powerup, hit, jump, blip or click; seed picks a variation (same seed, same sound); params tweak it (frequency, slide, attack, sustain, decay, punch, waveType, volume, ...). Play it with an AudioStreamPlayer.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | WAV to write, e.g. "res://assets/sfx/coin.wav" |
+| `preset` | "pickup" \| "laser" \| "explosion" \| "powerup" \| "hit" \| "jump" \| "blip" \| "click" |  |  |
+| `seed` | integer |  | Variation (default 1) |
+| `params` | object |  | sfxr params to override, e.g. {"frequency": 0.5, "sustain": 0.1, "volume": 0.4}. Ranges 0..1 (slides -1..1); waveType "square" \| "sawtooth" \| "sine" \| "noise". |
 
 ## create_sprite_frames
 
@@ -388,7 +421,7 @@ Key facts:
 - Groups tag nodes: pass groups: ["enemies"] to add_node (also on each children entry) or instance_scene. Tools reject arguments they don't take, and the error lists the valid ones.
 - Spawning: build the prefab as its own saved scene, then in a script: const Bullet = load("res://scenes/Bullet.scene.json") (top level is fine); const b = Bullet.instantiate<Area2D>(); b.position = ...; this.addChild(b). Restart: this.getTree().reloadCurrentScene(). Switch: this.getTree().changeSceneToFile(path). Scene changes happen at the end of the frame.
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
-- Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Find free art with search_assets (look at the numbered thumbnails, keep one style), copy it in with import_asset (it packs animation frames into a .frames.json). Turn other sprite sheets into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3".
+- Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Find free art with search_assets (look at the numbered thumbnails, keep one style), copy it in with import_asset (it packs animation frames into a .frames.json). Turn other sprite sheets into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3". Nothing in the library fits? create_pixel_sprite (palette-constrained pixel art), create_image_from_svg (vector shapes) and create_sound (retro sfx presets) make assets.
 - Sound: AudioStreamPlayer (stream "res://assets/jump.ogg", play(), volumeDb, loop, finished). Headless runs are silent; step lists "Sounds played:" so you can check a sound fires.
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
 - Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").

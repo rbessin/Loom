@@ -20,6 +20,7 @@
     "@loom/commands": "workspace:*",
     "@loom/runtime": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.0",
+    "@resvg/resvg-js": "^2.6.2",
     "esbuild": "^0.28.2",
     "pngjs": "^7.0.0",
     "typescript": "5.9.3",

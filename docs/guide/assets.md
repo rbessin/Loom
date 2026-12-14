@@ -25,6 +25,29 @@ Keep a game consistent: one style, and ideally one pack (or packs made to match,
 
 Downloads come from a mirror of Kenney's packs on GitHub, pinned to one commit, and are cached in `~/.cache/loom/assets` (`LOOM_ASSET_CACHE` changes it, `LOOM_ASSET_BASE_URL` points at another copy of the mirror). The first import of each file needs internet access; imported files are ordinary project files.
 
+## Making your own art and sound
+
+When the library has nothing that fits, three tools make assets from text. Each writes an ordinary project file and returns what it made (an image, or the sound's length and peak), so look at the result before using it.
+
+`create_pixel_sprite` draws pixel art from text grids: one string per row, one character per pixel, `.` transparent. Colors come only from a palette, which keeps sprites consistent: a built-in one (`pico8`, `sweetie16`, `endesga32`, `gameboy`; `0`-`9` then `a`-`v` pick a color by index) or your own map such as `{"k": "#1a1c2c", "g": "#38b764"}`. Several frames make a strip and a `.frames.json` beside it, with `animations` if given; `scale` enlarges each pixel.
+
+```mcp
+create_pixel_sprite {"path": "res://assets/slime.png", "palette": "sweetie16", "frames": [["..5555..", ".566665.", "56166165", "56666665", ".555555."], ["........", "..5555..", ".561165.", "56666665", "55555555"]], "animations": {"idle": {"frames": [0, 1], "fps": 3}}}
+```
+
+`create_image_from_svg` rasterizes SVG markup to a PNG: good for clean shapes, icons, UI panels, gradients and simple characters. Give the `<svg>` a `width` and `height` (or a `viewBox`); `width` on the tool scales it.
+
+```mcp
+create_image_from_svg {"path": "res://assets/sun.png", "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"><circle cx=\"32\" cy=\"32\" r=\"26\" fill=\"#ffcd75\"/></svg>"}
+```
+
+`create_sound` synthesizes retro sound effects (an sfxr port) into a WAV that `AudioStreamPlayer` plays. Pick a `preset` (`pickup`, `laser`, `explosion`, `powerup`, `hit`, `jump`, `blip`, `click`); `seed` picks a variation and the same seed always gives the same sound; `params` override the synth settings (`frequency`, `slide`, `attack`, `sustain`, `decay`, `punch`, `waveType`, `volume` and more, listed in the tool's error message if you misspell one).
+
+```mcp
+create_sound {"path": "res://assets/sfx/coin.wav", "preset": "pickup", "seed": 3}
+create_sound {"path": "res://assets/sfx/jump.wav", "preset": "jump", "params": {"sustain": 0.2}}
+```
+
 ## Images
 
 A `Sprite2D` draws an image:
