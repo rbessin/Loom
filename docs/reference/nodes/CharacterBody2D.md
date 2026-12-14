@@ -26,6 +26,7 @@ Inherited: `treeEntered`, `treeExiting`.
 ## Methods and properties
 
 - `moveAndSlide(): boolean` — Moves by `velocity * delta`, sliding along surfaces. Updates `velocity` (removing the part that pushed into surfaces) and the floor/wall/ceiling state. Returns true if it collided.
+- `moveAndCollide(motion: Vector2, testOnly?: boolean, safeMargin?: number): KinematicCollision2D | null` — Moves by `motion` (pixels, not velocity) and stops at the first obstacle, as in Godot. Returns the collision (with getRemainder() for what's left) or null if the whole motion was free. With `testOnly` it only reports what would happen. Doesn't change `velocity` or the floor/wall state: bounce with `velocity = velocity.bounce(collision.getNormal())`.
 - `isOnFloor(): boolean`
 - `isOnWall(): boolean`
 - `isOnCeiling(): boolean`

@@ -7,9 +7,12 @@ Short, complete solutions to common game mechanics. The list below is generated 
 | --- | --- |
 | [Character movement](character-movement.md) | Platformer player with acceleration, coyote time and jump buffering; camera follow; top-down movement. |
 | [Stomping enemies](stomp.md) | Defeating enemies by landing on them, side hits that hurt, respawning via a signal. |
+| [Bouncing balls and contact signals](bouncing-ball.md) | Breakout ball with `moveAndCollide` + `bounce`; `RigidBody2D.contactMonitor` and `bodyEntered`. |
 | [Moving platforms and conveyors](moving-platforms.md) | `AnimatableBody2D` platforms characters ride; conveyor belts. |
 | [HUD with a CanvasLayer](hud.md) | Score display with `CanvasLayer` and `Label`; signals, groups and unique names. |
+| [Mouse input and buttons](mouse-and-buttons.md) | A clickable `Button`, dragging a node with the mouse, and driving both over MCP with `send_input` pointer input. |
 | [Scene instancing and spawning](scene-instancing.md) | Reusable scenes, per-instance overrides, spawning scenes from scripts, restarting and switching scenes. |
+| [Tweens: grid moves, fades and pulses](tweens.md) | Grid moves with an ease-out, looping pulses and fades: `createTween`, sequences, `parallel`, loops. |
 | [Art from the asset library](library-art.md) | `search_assets` and `import_asset`: an animated player and enemy, tiles, a coin and a background from Kenney's CC0 packs. |
 | [Exporting a game for the web](export.md) | `export_web`, testing locally, publishing to itch.io and static hosts. |
 <!-- recipes:end -->
