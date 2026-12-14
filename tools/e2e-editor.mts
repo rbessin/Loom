@@ -101,6 +101,15 @@ check(await row("Ground/ColorRect").isVisible(), "hierarchy shows the agent's sc
 await page.getByTestId("file-res://scenes/Main.scene.json").waitFor();
 check(true, "file panel lists project files");
 
+// Themes: Thread by default; a pick restyles the editor and survives a reload.
+const accent = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
+const threadAccent = await accent();
+check((await page.getByTestId("theme").inputValue()) === "thread" && threadAccent !== "", "the editor starts in the Thread theme");
+await page.getByTestId("theme").selectOption("blueprint");
+check((await page.evaluate(() => document.documentElement.dataset.theme)) === "blueprint" && (await accent()) !== threadAccent, "picking a theme swaps the tokens");
+check((await page.evaluate(() => localStorage.getItem("loom-theme"))) === "blueprint", "the theme choice is saved for this browser");
+await page.getByTestId("theme").selectOption("thread");
+
 // Select and edit in the inspector.
 await row("Player").click();
 check((await page.getByTestId("prop-position-x").inputValue()) === "200", "inspector shows the selected node's props");

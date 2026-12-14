@@ -2,7 +2,7 @@ import { encodePropValue, propValuesEqual, type Node, type PropDef } from "@loom
 import { useApp } from "../hooks";
 import type { EditorApp } from "../engine";
 import { NumberField, TextField, makeScrub } from "./fields";
-import { TypeIcon } from "./icons";
+import { Icon, TypeIcon } from "./icons";
 
 const RESOURCE_EXT: Record<string, RegExp> = {
   Texture: /\.(png|jpe?g|gif|webp|svg)$/i,
@@ -16,8 +16,8 @@ export function Inspector() {
   const app = useApp();
   const s = app.session;
   const node = app.selected;
-  if (!s.hasScene) return <div className="panel-body muted pad">No scene open.</div>;
-  if (!node) return <div className="panel-body muted pad">Select a node to see its props.</div>;
+  if (!s.hasScene) return <Empty icon="sliders" title="Nothing to inspect" text="Open a scene to edit its nodes." />;
+  if (!node) return <Empty icon="select" title="No node selected" text="Pick a node in the Scene tree or the viewport to edit its props." />;
   const info = s.registry.infoForNode(node);
   // Most-derived class first, like the class hierarchy reads top-down from the node's own type.
   const sections = new Map<string, PropDef[]>();
@@ -39,8 +39,8 @@ export function Inspector() {
           </div>
         </div>
       </div>
-      {s.isPlaying && <div className="note">The game is running. Edits here change the scene, not the running game; they apply when you play again.</div>}
-      {internal && <div className="note">Inside an instance of {internal._instanceOf}. Prop edits are saved as overrides on {internal.name}.</div>}
+      {s.isPlaying && <div className="note"><Icon name="info" size={14} />The game is running. Edits here change the scene, not the running game; they apply when you play again.</div>}
+      {internal && <div className="note"><Icon name="instance" size={14} />Inside an instance of {internal._instanceOf}. Prop edits are saved as overrides on {internal.name}.</div>}
       <ScriptRow app={app} node={node} />
       {[...sections].map(([owner, defs]) => (
         <details key={owner} open className="section">
@@ -67,6 +67,18 @@ export function Inspector() {
           </div>
         </details>
       )}
+    </div>
+  );
+}
+
+function Empty({ icon, title, text }: { icon: "sliders" | "select"; title: string; text: string }) {
+  return (
+    <div className="panel-body">
+      <div className="empty-state">
+        <Icon name={icon} size={22} />
+        <div className="empty-title">{title}</div>
+        <div className="empty-text">{text}</div>
+      </div>
     </div>
   );
 }
@@ -98,12 +110,12 @@ function ScriptRow({ app, node }: { app: EditorApp; node: Node }) {
           ))}
         </select>
         {current ? (
-          <button onClick={() => app.openScript(current)} title="Open the script" data-testid="edit-script">
-            Edit
+          <button className="icon-btn" onClick={() => app.openScript(current)} title="Open the script" aria-label="Open the script" data-testid="edit-script">
+            <Icon name="edit" />
           </button>
         ) : (
-          <button onClick={() => void app.newScriptFor(node)} title="Create a script for this node and attach it" data-testid="new-script">
-            New
+          <button className="icon-btn" onClick={() => void app.newScriptFor(node)} title="Create a script for this node and attach it" aria-label="New script" data-testid="new-script">
+            <Icon name="plus" />
           </button>
         )}
       </div>
@@ -213,7 +225,7 @@ function PropRow({ app, node, def }: { app: EditorApp; node: Node; def: PropDef 
       </label>
       <div className="prop-value">{editor}</div>
       <button className={`reset${isDefault ? " hidden" : ""}`} title={`Reset to ${JSON.stringify(encodePropValue(def, def.default))}`} onClick={() => set(encodePropValue(def, def.default))}>
-        ↺
+        <Icon name="reset" size={12} />
       </button>
     </div>
   );
@@ -228,7 +240,7 @@ function Groups({ app, node }: { app: EditorApp; node: Node }) {
         <span key={g} className="chip">
           {g}
           <button onClick={() => app.edit(() => s.removeFromGroup(path, g))} title={`Remove from ${g}`}>
-            ×
+            <Icon name="close" size={10} />
           </button>
         </span>
       ))}

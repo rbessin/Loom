@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useApp } from "../hooks";
+import { Icon, fileIcon } from "./icons";
 
 interface Dir {
   name: string;
@@ -22,26 +23,26 @@ function buildTree(paths: string[]): Dir {
   return root;
 }
 
-function fileIcon(name: string): string {
-  if (name.endsWith(".scene.json")) return "🎬";
-  if (name.endsWith(".ts")) return "📜";
-  if (/\.(png|jpe?g|gif|webp|svg)$/i.test(name)) return "🖼";
-  if (/\.(mp3|ogg|wav)$/i.test(name)) return "🔊";
-  return "📄";
-}
-
 /** Project files from the bridge. Double-click a scene to open it; drag scenes/images into the scene. */
 export function FileSystem() {
   const app = useApp();
   const [closed, setClosed] = useState<Set<string>>(() => new Set());
-  if (!app.project?.ready && !app.files.length) return <div className="panel-body muted pad">No project files yet.</div>;
+  if (!app.project?.ready && !app.files.length)
+    return (
+      <div className="panel-body">
+        <div className="empty-state">
+          <div className="spinner" />
+          <div className="empty-text">Loading project files…</div>
+        </div>
+      </div>
+    );
   const tree = buildTree(app.files.map((f) => f.path));
   const scenePath = app.session.scenePath;
   const render = (d: Dir, depth: number): React.ReactNode => (
     <div key={d.path}>
       {depth > 0 && (
         <div
-          className="tree-row"
+          className="tree-row dir"
           style={{ paddingLeft: 6 + (depth - 1) * 14 }}
           onClick={() => {
             const next = new Set(closed);
@@ -50,7 +51,11 @@ export function FileSystem() {
             setClosed(next);
           }}
         >
-          <span className="twisty">{closed.has(d.path) ? "▸" : "▾"}</span>📁 {d.name}
+          <span className="twisty">
+            <Icon name={closed.has(d.path) ? "chevronRight" : "chevronDown"} size={12} />
+          </span>
+          <Icon name={closed.has(d.path) ? "folder" : "folderOpen"} size={14} className="file-icon folder" />
+          <span className="node-name">{d.name}</span>
         </div>
       )}
       {!closed.has(d.path) && (
@@ -75,7 +80,8 @@ export function FileSystem() {
               }}
               data-testid={`file-${f.path}`}
             >
-              <span className="file-icon">{fileIcon(f.name)}</span> {f.name}
+              <Icon name={fileIcon(f.name)} size={14} className={`file-icon ${fileIcon(f.name)}`} />
+              <span className="node-name">{f.name}</span>
             </div>
           ))}
         </>
@@ -110,7 +116,7 @@ export function FileSystem() {
       data-testid="files-panel"
     >
       {render(tree, 0)}
-      <div className="muted small pad">Double-click a scene to open it, a script to edit it. Drag scenes and images into the scene; drop files from your desktop here to import them.</div>
+      <div className="panel-hint">Double-click a scene to open it, a script to edit it. Drag scenes and images into the scene; drop files from your desktop here to import them.</div>
     </div>
   );
 }

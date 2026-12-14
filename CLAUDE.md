@@ -13,7 +13,7 @@ Loom is a browser-based 2D game engine built to be driven by AI agents (over MCP
 7. **No allocation in the hot loop.** Frame-loop, transform propagation and physics sync code use in-place math and pooled temporaries.
 8. **Determinism.** Engine code uses `tree.rng`, never `Math.random`. `step(n)` must give identical results for identical seed and inputs. There must be a test for this.
 9. **Scope.** Do not start anything on the MVP deferral list in `docs/engine-model.md` §12 unless asked. If a task seems to need one, stop and say so. Do keep the seams listed there intact.
-10. **Git.** Never commit, amend, push or create branches. Leave changes in the working tree; Raphael commits.
+10. **Git.** Never push to `main`. Work on a branch, commit in small conventional commits (`feat(editor): ...`), and open a PR into `main`; merge only with green CI and Raphael's OK. Never rewrite history that is already pushed.
 
 ## Stack
 
@@ -67,7 +67,7 @@ pnpm desktop       # Electron app
 pnpm test:desktop  # Electron smoke test (xvfb-run on Linux)
 ```
 
-CI (`.github/workflows/ci.yml`) runs typecheck, lint and Vitest, then build plus the browser, editor and desktop e2e. Work happens on branches with PRs into `main`; CI must be green before merging. Every feature or fix comes with a test that would have caught it (unit test first, e2e check when it's UI or browser-only), but keep tests fast and focused: no sleeps where a wait-for works, no snapshotting large outputs.
+CI (`.github/workflows/ci.yml`) has one job per slice: Typecheck, Lint, Unit (runtime / commands / mcp), Build, and E2E (player / editor / desktop) on Build's output. A new package with tests gets its own Unit slice. Work happens on branches with PRs into `main`; CI must be green before merging. Every feature or fix comes with a test that would have caught it (unit test first, e2e check when it's UI or browser-only), but keep tests fast and focused: no sleeps where a wait-for works, no snapshotting large outputs.
 
 Decorators: Vite 8/Vitest use Oxc, which only lowers legacy decorators, so `tools/esbuild-decorators.ts` pre-transforms files that use `@prop` with esbuild. Keep it in any new Vite/Vitest config.
 

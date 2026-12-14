@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Node } from "@loom/runtime";
 import { useApp } from "../hooks";
 import type { EditorApp } from "../engine";
-import { TypeIcon } from "./icons";
+import { Icon, TypeIcon } from "./icons";
 import { AddNodeDialog } from "./AddNodeDialog";
 
 type DropPos = "before" | "after" | "inside";
@@ -25,11 +25,15 @@ export function Hierarchy() {
 
   if (!s.hasScene) {
     return (
-      <div className="panel-body muted pad">
-        No scene open.
-        <button className="link" onClick={() => void app.newScene()}>
-          New scene…
-        </button>
+      <div className="panel-body">
+        <div className="empty-state">
+          <Icon name="sceneFile" size={22} />
+          <div className="empty-title">No scene open</div>
+          <div className="empty-text">Open one from Files, or start a fresh one.</div>
+          <button className="primary" onClick={() => void app.newScene()}>
+            <Icon name="plus" /> New scene
+          </button>
+        </div>
       </div>
     );
   }
@@ -109,7 +113,7 @@ export function Hierarchy() {
           data-testid={`tree-${app.pathOf(node)}`}
         >
           <span className="twisty" onClick={(e) => (e.stopPropagation(), toggleOpen())}>
-            {kids.length ? (isCollapsed ? "▸" : "▾") : ""}
+            {kids.length ? <Icon name={isCollapsed ? "chevronRight" : "chevronDown"} size={12} /> : null}
           </span>
           <TypeIcon type={info.nativeType} />
           {app.renamingId === node.id ? (
@@ -117,15 +121,20 @@ export function Hierarchy() {
           ) : (
             <span className="node-name">{node.name}</span>
           )}
-          {info.script && <span className="badge script" title={info.script}>{info.name}</span>}
+          {info.script && (
+            <span className="badge script" title={info.script}>
+              <Icon name="script" size={11} />
+              {info.name}
+            </span>
+          )}
           {node._instanceOf && node !== s.sceneRoot && (
             <span className="badge instance" title={`Instance of ${node._instanceOf}`}>
-              ⧉
+              <Icon name="instance" size={12} />
             </span>
           )}
           {node.getGroups().length > 0 && (
             <span className="badge group" title={`Groups: ${node.getGroups().join(", ")}`}>
-              #
+              <Icon name="hash" size={12} />
             </span>
           )}
         </div>
@@ -138,14 +147,15 @@ export function Hierarchy() {
   return (
     <div className="panel-body hierarchy">
       <div className="panel-tools">
-        <button onClick={() => setAdding(true)} title="Add a child node to the selection (Ctrl+A)" data-testid="add-node">
-          + Add node
+        <button className="primary" onClick={() => setAdding(true)} title="Add a child node to the selection (Ctrl+A)" data-testid="add-node">
+          <Icon name="plus" /> Add node
         </button>
-        <button disabled={!sel || sel === s.sceneRoot} onClick={() => app.duplicateSelected()} title="Duplicate (Ctrl+D)">
-          Duplicate
+        <span className="grow" />
+        <button className="icon-btn" disabled={!sel || sel === s.sceneRoot} onClick={() => app.duplicateSelected()} title="Duplicate (Ctrl+D)" aria-label="Duplicate">
+          <Icon name="duplicate" />
         </button>
-        <button disabled={!sel || sel === s.sceneRoot} onClick={() => app.deleteSelected()} title="Delete (Del)">
-          Delete
+        <button className="icon-btn danger" disabled={!sel || sel === s.sceneRoot} onClick={() => app.deleteSelected()} title="Delete (Del)" aria-label="Delete">
+          <Icon name="trash" />
         </button>
       </div>
       <div className="tree">{row(s.sceneRoot, 0)}</div>
