@@ -1,6 +1,7 @@
 import { Node } from "./core/Node";
 import { NodeRegistry } from "./core/NodeRegistry";
 import { AnimatedSprite2D } from "./nodes/AnimatedSprite2D";
+import { Button } from "./nodes/Button";
 import { AudioStreamPlayer } from "./nodes/AudioStreamPlayer";
 import { Camera2D } from "./nodes/Camera2D";
 import { CanvasItem } from "./nodes/CanvasItem";
@@ -23,6 +24,7 @@ export function registerBuiltins(registry: NodeRegistry): NodeRegistry {
   registry.register(AnimatedSprite2D, { description: "Plays animations from a SpriteFrames file (.frames.json): play(\"run\"), animationFinished. Make the file with create_sprite_frames." });
   registry.register(ColorRect, { description: "Solid-color rectangle, centered by default; cornerRadius rounds it (half the size = circle). Good for prototyping without art." });
   registry.register(Label, { description: "Draws text." });
+  registry.register(Button, { description: "Clickable rectangle with text; emits pressed on click. Centered by default. Put it under a CanvasLayer for menus." });
   registry.register(Camera2D, { description: "Current camera's position is the screen center. Supports zoom, limits, smoothing." });
   registry.register(CanvasLayer, { description: "Draws its children in screen space, ignoring the camera. Use for HUDs and menus." });
   registry.register(AudioStreamPlayer, { description: "Plays a sound (WAV, OGG, MP3): play(), stop(), finished. One sound at a time; loop for music." });

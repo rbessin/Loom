@@ -1,5 +1,5 @@
 import { LoomError, parseSceneFile, walk, type LogLevel, type ProjectConfig } from "@loom/runtime";
-import type { EditorSession, NodeSpec, Source } from "./EditorSession";
+import type { EditorSession, NodeSpec, PointerButton, PointerKind, PointerTarget, Source } from "./EditorSession";
 import { formatTree } from "./format";
 
 export interface RpcRequest {
@@ -291,6 +291,20 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       return { text: lines.join("\n") };
     },
     send_input: (p) => {
+      if (p.pointer !== undefined) {
+        if (p.action !== undefined) throw new LoomError(`Pass either action (a key/button action) or pointer (mouse input), not both. Send them as two calls.`);
+        const opts = {
+          ...(p.to !== undefined ? { to: p.to as PointerTarget } : {}),
+          ...(p.space !== undefined ? { space: p.space as "world" | "screen" } : {}),
+          ...(p.button !== undefined ? { button: p.button as PointerButton } : {}),
+          ...(p.frames !== undefined ? { frames: p.frames as number } : {}),
+        };
+        if (p.at === undefined) throw new LoomError(`pointer input needs "at": a node path (e.g. "Hud/Start") or a position [x, y].`);
+        return { text: session.sendPointer(p.pointer as PointerKind, p.at as PointerTarget, opts) };
+      }
+      if (p.action === undefined) {
+        throw new LoomError(`send_input needs either action (e.g. {"action": "jump"}) or pointer (e.g. {"pointer": "click", "at": "Hud/Start"}).`);
+      }
       const action = str(p, "action");
       const pressed = p.pressed !== false;
       session.sendInput(action, pressed);
