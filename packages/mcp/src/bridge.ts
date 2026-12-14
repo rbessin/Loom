@@ -185,8 +185,14 @@ export class Bridge {
       if (this.browser !== host) return;
       this.browser = null;
       this.log(`The ${host.label} disconnected; using the headless engine.`);
-      // Tool calls wait for the handoff so they don't see a half-moved scene.
-      this.switching = this.moveSessionTo(this.headless, false).then(
+      // Tool calls wait for the handoff so they don't see a half-moved scene. Scripts, scene files and
+      // settings written while the tab was active only went to the tab, so reload them first.
+      this.switching = this.syncHost(this.headless)
+        .then((problems) => {
+          if (problems.length) this.log(`Reloading the project into the headless engine: ${problems.join("; ")}`);
+          return this.moveSessionTo(this.headless, false);
+        })
+        .then(
         (m) => this.notices.push(`The ${host.label} disconnected; the headless engine took over (${m}). screenshot needs a browser tab.`),
         () => {},
       );

@@ -105,3 +105,26 @@ test("editor tab: file requests, saving, UI edits and handoff to headless on clo
   expect(tree).toContain("Unsaved");
   expect((await bridge.call("status")).text).toContain("unsaved changes");
 });
+
+test("scripts and scene files written while a tab is active survive the handoff to headless", async () => {
+  await bridge.newScene("res://scenes/Handoff.scene.json", "Node2D", "Main", true, false);
+  const tab = await connectTab();
+  for (let i = 0; i < 50 && !(await bridge.status()).includes("Active engine: browser"); i++) await new Promise((r) => setTimeout(r, 50));
+  await bridge.writeScript(
+    "res://scripts/Counter.ts",
+    `import { Node2D } from "@loom/runtime";\nexport class Counter extends Node2D { ticks = 0; physicsProcess() { this.ticks++; } }\n`,
+  );
+  await bridge.writeFile("res://scenes/Bit.scene.json", JSON.stringify({ format: "loom.scene", version: 1, nodes: [{ id: "b1", name: "Bit", type: "Node2D" }] }));
+  await bridge.call("attach_script", { path: ".", script: "res://scripts/Counter.ts" }, true);
+  await bridge.call("instance_scene", { parent: ".", scene: "res://scenes/Bit.scene.json" }, true);
+  await bridge.call("play", {}, true);
+  await bridge.call("step", { frames: 3 }, true);
+  tab.ws.close();
+  for (let i = 0; i < 50 && !(await bridge.status()).includes("Active engine: headless"); i++) await new Promise((r) => setTimeout(r, 50));
+  const status = (await bridge.call("status")).text;
+  expect(status).toContain("res://scripts/Counter.ts");
+  const stepped = (await bridge.call("step", { frames: 2, watch: ["/Main.ticks"] })).text;
+  // The replayed game ran 3 frames, then 2 more: the script runs in the headless engine.
+  expect(stepped).toMatch(/\/Main\.ticks\W+5/);
+  expect((await bridge.call("get_tree")).text).toContain("Bit (instance res://scenes/Bit.scene.json)");
+});
