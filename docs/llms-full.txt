@@ -1873,12 +1873,12 @@ Copies library assets (ids from search_assets) into the project under res://asse
 
 ## create_image_from_svg
 
-Draws an image from SVG markup and saves it as a PNG (returned as an image so you can check it). Good for clean vector shapes: UI, icons, simple characters, backgrounds, gradients. Give the <svg> a width and height (or a viewBox plus width).
+Draws an image from SVG markup and saves it as a PNG (returned as an image so you can check it). Good for clean vector shapes: UI, icons, simple characters, backgrounds, gradients. Give the &lt;svg> a width and height (or a viewBox plus width).
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `path` | string | yes | PNG to write, e.g. "res://assets/ship.png" |
-| `svg` | string | yes | Full SVG, e.g. <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="28" fill="#ffcd75"/></svg> |
+| `svg` | string | yes | Full SVG, e.g. &lt;svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">&lt;circle cx="32" cy="32" r="28" fill="#ffcd75"/>&lt;/svg> |
 | `width` | integer 1..4096 |  | Render width in px (height follows the aspect ratio) |
 
 ## create_pixel_sprite
