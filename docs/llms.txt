@@ -1,0 +1,40 @@
+# Loom
+
+> Loom is a browser-based 2D game engine built to be driven by AI agents over MCP (Model Context Protocol) and by people in a web editor. Games are Godot-style trees of nodes saved as JSON scene files, with behavior in TypeScript scripts; physics is Rapier, rendering is PixiJS. Agents build, run and test games headlessly through the `loom` MCP server, deterministically, one physics step at a time.
+
+Key facts for writing Loom code:
+
+- Everything a script uses is imported from `"@loom/runtime"`. A script is one exported class per file, named like the file, extending the node's exact type: `export class Player extends CharacterBody2D`.
+- Names follow Godot 4 in camelCase: `ready()`, `physicsProcess(delta)`, `moveAndSlide()`, `isOnFloor()`, `queueFree()`, `globalPosition`, `bodyEntered`, `Input.isActionJustPressed("jump")`.
+- `@prop speed = 200;` declares a prop: saved, per-instance overridable, editable (Godot's `@export`; Loom only calls it "prop"). Signals are typed fields: `died = signal<[cause: string]>();`.
+- `this.$<Area2D>("Hitbox")` gets a node by path. Groups (`addToGroup`, `getTree().getNodesInGroup`) replace a global event bus.
+- Y points down, units are pixels, angles are radians. Bodies and areas need a `CollisionShape2D` child. `CharacterBody2D` has no built-in gravity. Moving platforms are `AnimatableBody2D`. HUDs go under a `CanvasLayer`.
+- Random numbers: `randf()`, `randfRange()`, `randiRange()` (seeded, deterministic).
+- MCP loop: `get_status` → `write_script` / `add_node` / `set_prop` / `connect_signal` → `save_scene` → `play` → `send_input` + `step(frames, watch)` → `stop` → fix → repeat.
+
+## Guides
+
+- [Getting started](guide/getting-started.md): install, connect Claude Code, start a project, the editor
+- [Concepts](guide/concepts.md): project layout, nodes, scenes, props, scripts and lifecycle, signals, groups, physics, input, determinism, play mode
+- [Building games as an agent](guide/agent-workflow.md): the MCP workflow, testing mechanics with step and watch, common mistakes
+- [Godot to Loom](guide/godot-to-loom.md): GDScript-to-TypeScript name mapping, node type mapping, deliberate differences
+
+## Recipes
+
+- [Recipes index](recipes/README.md): what's covered and what isn't possible yet
+- [Character movement](recipes/character-movement.md): platformer with acceleration, coyote time, jump buffer, camera follow; top-down movement
+- [Stomping enemies](recipes/stomp.md): stomp detection with slide collisions, hurtbox, respawn via a signal
+- [Moving platforms and conveyors](recipes/moving-platforms.md): AnimatableBody2D platforms, constantLinearVelocity conveyors
+- [HUD](recipes/hud.md): CanvasLayer, Label, unique names, coins and score
+- [Scene instancing and spawning](recipes/scene-instancing.md): reusable scenes, overrides, spawning nodes from code
+- [Exporting for the web](recipes/export.md): export_web and publishing
+
+## Reference
+
+- [Reference index](reference/README.md): every node type with props, signals and methods; the script API; generated from the engine
+- [MCP tools](reference/mcp-tools.md): every tool of the loom MCP server with its arguments, and the server instructions
+
+## Optional
+
+- [Engine model](engine-model.md): architecture and design decisions (for engine contributors)
+- [Everything in one file](llms-full.txt): this index, the guides, the recipes and the full reference

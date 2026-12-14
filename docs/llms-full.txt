@@ -1,0 +1,2398 @@
+# Loom
+
+> Loom is a browser-based 2D game engine built to be driven by AI agents over MCP (Model Context Protocol) and by people in a web editor. Games are Godot-style trees of nodes saved as JSON scene files, with behavior in TypeScript scripts; physics is Rapier, rendering is PixiJS. Agents build, run and test games headlessly through the `loom` MCP server, deterministically, one physics step at a time.
+
+Key facts for writing Loom code:
+
+- Everything a script uses is imported from `"@loom/runtime"`. A script is one exported class per file, named like the file, extending the node's exact type: `export class Player extends CharacterBody2D`.
+- Names follow Godot 4 in camelCase: `ready()`, `physicsProcess(delta)`, `moveAndSlide()`, `isOnFloor()`, `queueFree()`, `globalPosition`, `bodyEntered`, `Input.isActionJustPressed("jump")`.
+- `@prop speed = 200;` declares a prop: saved, per-instance overridable, editable (Godot's `@export`; Loom only calls it "prop"). Signals are typed fields: `died = signal<[cause: string]>();`.
+- `this.$<Area2D>("Hitbox")` gets a node by path. Groups (`addToGroup`, `getTree().getNodesInGroup`) replace a global event bus.
+- Y points down, units are pixels, angles are radians. Bodies and areas need a `CollisionShape2D` child. `CharacterBody2D` has no built-in gravity. Moving platforms are `AnimatableBody2D`. HUDs go under a `CanvasLayer`.
+- Random numbers: `randf()`, `randfRange()`, `randiRange()` (seeded, deterministic).
+- MCP loop: `get_status` → `write_script` / `add_node` / `set_prop` / `connect_signal` → `save_scene` → `play` → `send_input` + `step(frames, watch)` → `stop` → fix → repeat.
+
+## Guides
+
+- [Getting started](guide/getting-started.md): install, connect Claude Code, start a project, the editor
+- [Concepts](guide/concepts.md): project layout, nodes, scenes, props, scripts and lifecycle, signals, groups, physics, input, determinism, play mode
+- [Building games as an agent](guide/agent-workflow.md): the MCP workflow, testing mechanics with step and watch, common mistakes
+- [Godot to Loom](guide/godot-to-loom.md): GDScript-to-TypeScript name mapping, node type mapping, deliberate differences
+
+## Recipes
+
+- [Recipes index](recipes/README.md): what's covered and what isn't possible yet
+- [Character movement](recipes/character-movement.md): platformer with acceleration, coyote time, jump buffer, camera follow; top-down movement
+- [Stomping enemies](recipes/stomp.md): stomp detection with slide collisions, hurtbox, respawn via a signal
+- [Moving platforms and conveyors](recipes/moving-platforms.md): AnimatableBody2D platforms, constantLinearVelocity conveyors
+- [HUD](recipes/hud.md): CanvasLayer, Label, unique names, coins and score
+- [Scene instancing and spawning](recipes/scene-instancing.md): reusable scenes, overrides, spawning nodes from code
+- [Exporting for the web](recipes/export.md): export_web and publishing
+
+## Reference
+
+- [Reference index](reference/README.md): every node type with props, signals and methods; the script API; generated from the engine
+- [MCP tools](reference/mcp-tools.md): every tool of the loom MCP server with its arguments, and the server instructions
+
+## Optional
+
+- [Engine model](engine-model.md): architecture and design decisions (for engine contributors)
+- [Everything in one file](llms-full.txt): this index, the guides, the recipes and the full reference
+
+---
+
+<!-- docs/guide/getting-started.md -->
+
+# Getting started
+
+Loom is a 2D game engine that runs in the browser. You build games in one of three ways, and can mix them freely in the same session:
+
+- **With an agent.** Claude Code (or any MCP client) edits the game through the `loom` MCP server: adds nodes, writes scripts, plays the game step by step and checks the result.
+- **In the editor.** A web editor (scene tree, inspector, viewport, script editor) for the same project. When an agent is connected, its edits show up live, and yours are part of what it sees.
+- **As files.** A project is a folder of JSON scenes and TypeScript scripts. Any editor or tool can change them; the bridge reloads them.
+
+## Install
+
+You need Node 22+ and pnpm.
+
+```text
+git clone https://github.com/rbessin/loom
+cd loom
+pnpm install
+pnpm build
+```
+
+`pnpm build` builds the editor, the player and the MCP server (`packages/mcp/dist/cli.js`). Rerun it after pulling.
+
+## Try the example with Claude Code
+
+The repo's `.mcp.json` registers the `loom` server for `examples/platformer`. Open the repo folder in Claude Code and approve the server when asked. Then open http://localhost:7357 to watch (the editor) or http://localhost:7357/play/ (just the game).
+
+Ask for something:
+
+> Using the loom tools, add a moving platform between the second and third ledge and test that the player can ride it.
+
+The agent works against a headless engine when no tab is open; `screenshot` needs the editor or player tab. If port 7357 is taken, the bridge uses the next free one and `get_status` says which.
+
+## Start your own game
+
+Make an empty folder and point the bridge at it. It creates `loom.project.json`, `scenes/`, `scripts/` and `assets/` on first run.
+
+```text
+mkdir ~/games/my-game
+cd ~/games/my-game
+claude mcp add --scope project loom -- node /path/to/loom/packages/mcp/dist/cli.js
+claude
+```
+
+The bridge uses the current folder as the project (`--project <dir>` picks another). With `--scope project`, Claude Code saves the server in the game folder's `.mcp.json`, so it starts every time you open that folder.
+
+For the agent to work well, also copy the Loom skill into the game folder: `.claude/skills/loom/` from this repo (see [the agent workflow](agent-workflow.md)).
+
+## Without an agent
+
+- **Editor with the bridge:** `node packages/mcp/dist/cli.js --project path/to/game` and open the printed URL.
+- **Editor on a local folder:** serve `packages/editor/dist` with any static server (or use a bridge URL once), choose "Open project folder…" in Chrome or Edge. The editor reads and writes the folder itself and compiles scripts in the browser.
+- **Desktop app:** `pnpm desktop` (File > Open Project). If an agent's bridge is running, the app attaches to it so you share one session.
+
+## Your first scene in the editor
+
+1. Click **New scene** in the toolbar. Keep the root type `Node2D` and set the path to `res://scenes/Level.scene.json`; the root is named after the file (`Level`).
+2. With `Level` selected, click **+ Add node** and add a `StaticBody2D`; rename it `Floor` (F2). Add a `CollisionShape2D` and a `ColorRect` under the floor, set both sizes to `[1000, 40]` in the Inspector, and drag the floor near the bottom of the game frame.
+3. Add a `CharacterBody2D` named `Player` under `Level`, with a `CollisionShape2D` and a `ColorRect` (28×44).
+4. Select `Player` and click **New** next to Script in the Inspector. Paste the player from [character movement](../recipes/character-movement.md) into the script tab; Ctrl+S saves and hot-reloads it.
+5. Press F5 to play. Arrow keys or A/D move, Space jumps. F8 stops.
+
+Editor keys: Q/W/E/R select, move, rotate, scale · Ctrl+Z / Ctrl+Shift+Z undo/redo · Ctrl+S save · Ctrl+D duplicate · Del delete · F2 rename · F frame selection · Home frame the game · F5 play · F8 stop. Pan with middle or right drag, Space+drag or a two-finger scroll; zoom with the wheel or a pinch.
+
+## Next
+
+- [Concepts](concepts.md): nodes, scenes, scripts, props, signals, groups, physics.
+- [Recipes](../recipes/README.md): movement, stomping, moving platforms, HUD, instancing, export.
+- [Godot to Loom](godot-to-loom.md) if you know Godot.
+- [Reference](../reference/README.md): every node type, prop, signal, method and MCP tool.
+
+---
+
+<!-- docs/guide/concepts.md -->
+
+# Concepts
+
+The ideas you need to build a Loom game. If you know Godot, most of this will be familiar; [Godot to Loom](godot-to-loom.md) lists the differences.
+
+## Project
+
+A project is a folder:
+
+```text
+my-game/
+  loom.project.json   name, main scene, display size, input map, physics, random seed
+  scenes/             *.scene.json
+  scripts/            *.ts, one class per file
+  assets/             images, fonts, anything else
+```
+
+`res://` means the project root: `res://scripts/Player.ts`, `res://assets/hero.png`.
+
+## Nodes and the scene tree
+
+A game is a tree of **nodes**. Each node has a type (`Sprite2D`, `CharacterBody2D`, `Timer`, ...), a name unique among its siblings, children, and props. The [reference](../reference/README.md) lists every type.
+
+Nodes are addressed by **path**: `/Level/Player/Hitbox` from the root, or relative from a node: `Hitbox`, `../Enemy`. In MCP tools, a path without a leading `/` is relative to the scene root, and `.` is the root itself. A node with `uniqueName: true` can be found from anywhere in its scene as `%Name`.
+
+Composition means children: a player is a `CharacterBody2D` with a `CollisionShape2D` (its shape), a `Sprite2D` or `ColorRect` (its look), maybe an `Area2D` (a hurtbox) and a `Camera2D`.
+
+## Scenes
+
+A **scene** is a saved tree of nodes: a `.scene.json` file. A level is a scene; so is a coin or an enemy you reuse. Placing a scene inside another makes an **instance**: it stays linked to its file, and only the props you change on it are saved (see [scene instancing](../recipes/scene-instancing.md)).
+
+The project's `mainScene` is what runs first and what an export starts with.
+
+Scene files are plain JSON, sorted and indented for clean diffs. Nodes are listed flat with stable ids; only non-default props are written. You rarely need to read them, but you can.
+
+## Props
+
+A **prop** is a node's saved configuration: `position`, `texture`, a player's `speed`. Props are saved in the scene, can be overridden per instance, show in the editor's Inspector, can be set by agents with `set_prop`, and keep their values across script hot reloads.
+
+Values in JSON: numbers, strings, booleans, `[x, y]` for vectors, `"#rrggbb"` or `"#rrggbbaa"` for colors, `"res://..."` for resources.
+
+In a script, `@prop` declares one. The type comes from the initializer; hints are optional:
+
+```ts
+@prop speed = 200;                                    // float
+@prop({ type: "int", min: 0, max: 9 }) lives = 3;     // int with limits
+@prop({ enum: ["left", "right"] }) facing: "left" | "right" = "left";
+@prop({ resource: "Texture" }) icon: string | null = null;
+@prop spawn = new Vector2(100, 400);                  // vector2
+@prop tint = new Color(1, 0.5, 0.5, 1);               // color
+```
+
+Fields without `@prop` are runtime state: not saved and not settable from the editor. Use them for things like `coins = 0` or timers.
+
+## Scripts
+
+A script gives one node behavior. It's a TypeScript file exporting one class, named like the file, that extends the node's exact type (a `CharacterBody2D` gets a script that `extends CharacterBody2D`). Everything comes from `"@loom/runtime"`.
+
+```ts
+// res://scripts/Spinner.ts
+import { Node2D, prop } from "@loom/runtime";
+
+export class Spinner extends Node2D {
+  @prop({ degrees: true }) speed = Math.PI; // radians per second; the Inspector shows degrees
+
+  process(delta: number) {
+    this.rotation += this.speed * delta;
+  }
+}
+```
+
+Saving a script compiles and type-checks it, and nodes using it hot-reload with their props kept. Compile and type errors come back with `file:line:column`.
+
+**Lifecycle hooks** are optional methods, called in the same order as Godot:
+
+| Hook | When |
+| --- | --- |
+| `enterTree()` | The node was added to the running tree. Parents before children. |
+| `ready()` | Once, after the node and all its children entered. Children before parents, so a parent's `ready()` can use its children. |
+| `physicsProcess(delta)` | Every physics step, 60 times a second by default. Movement and game logic go here. |
+| `process(delta)` | Every rendered frame. Visual-only things (bobbing, blinking). |
+| `input(event)`, `unhandledInput(event)` | Input events. Most games poll `Input` in `physicsProcess` instead. |
+| `exitTree()` | The node is being removed. |
+
+Useful calls on any node: `this.$<T>("Path")` (or `getNode`) finds a node and throws an error naming the closest match if it's missing; `getNodeOrNull` returns `null` instead. `queueFree()` deletes a node at the end of the frame. `getTree()` gives the `SceneTree` (groups, `rng`, `paused`, time). `print(...)` writes to the log that `get_logs` and the editor's Output panel show.
+
+## Signals
+
+A **signal** is an event a node announces. Declare it as a typed field and emit it:
+
+```ts
+died = signal<[cause: string]>();
+// ...
+this.died.emit("lava");
+```
+
+Listen in code with `connect`, usually in `ready()`. Use an arrow-function field as the handler so `this` stays bound:
+
+```ts
+ready() {
+  this.$<Area2D>("Hitbox").bodyEntered.connect(this.onHit);
+}
+onHit = (body: Node2D) => { /* ... */ };
+```
+
+Or connect in the scene (the editor, or the `connect_signal` tool) to a method of the target's script by name. Those connections are saved with the scene. Connections are removed automatically when either node is freed.
+
+Built-in signals: `Area2D.bodyEntered` / `bodyExited` / `areaEntered` / `areaExited`, `Timer.timeout`, and `treeEntered` / `treeExiting` on every node.
+
+## Groups
+
+A **group** is a tag. `addToGroup("enemies")` in code or `add_to_group` / the Inspector in the editor (saved with the scene). Then `isInGroup("enemies")`, `getTree().getNodesInGroup("enemies")`, or `getTree().callGroup("enemies", "freeze")` to call a method on all of them. Groups replace a global event bus: there isn't one.
+
+## Physics
+
+Physics uses Rapier. Bodies and areas need a `CollisionShape2D` child (rectangle `size`, circle `radius`, or capsule `radius` + `height`).
+
+| Type | Use for |
+| --- | --- |
+| `StaticBody2D` | Floors, walls. `constantLinearVelocity` makes a conveyor. |
+| `AnimatableBody2D` | Things you move from code that others stand on: moving platforms, doors. |
+| `RigidBody2D` | Things physics moves: crates, balls. `applyCentralImpulse`, `linearVelocity`. |
+| `CharacterBody2D` | Players and enemies: set `velocity`, call `moveAndSlide()`. Then `isOnFloor()`, `isOnWall()`, `getSlideCollision(i)`. |
+| `Area2D` | Detecting overlaps (pickups, hurtboxes, triggers): `bodyEntered`, `getOverlappingBodies()`. Doesn't block. |
+
+`CharacterBody2D` isn't affected by gravity on its own: add it in your script (`velocity.y += gravity * delta`). Project gravity (`physics.gravity` in `loom.project.json`, default `[0, 980]`) applies to rigid bodies.
+
+`collisionLayer` and `collisionMask` are 16-bit masks. Two objects interact only if each one's layer is in the other's mask (Godot checks one direction; Loom checks both).
+
+## Coordinates and math
+
+Y points down, units are pixels, angles are radians in code (the Inspector shows degrees). The default display is 1152×648; the current `Camera2D` is centered on the screen. Children of a `CanvasLayer` draw in screen space instead (HUDs).
+
+`Vector2`, `Rect2`, `Transform2D` and `Color` use Godot's method names (`length()`, `normalized()`, `distanceTo()`, `lerp()`, `angle()`, `rotated()`). Methods return new values; `...InPlace` variants change the vector itself. Helpers: `clamp`, `lerp`, `moveToward`, `degToRad`, `wrapf`.
+
+## Input
+
+Actions are named in `loom.project.json`:
+
+```json
+"input": { "jump": ["Space", "ArrowUp", "KeyW"], "shoot": ["KeyJ", "Mouse0"] }
+```
+
+Keys use `KeyboardEvent.code` names (`KeyA`, `Space`, `ArrowLeft`); `Mouse0`, `Mouse1`, `Mouse2` are mouse buttons. Read them with `Input.isActionPressed("jump")`, `isActionJustPressed`, `isActionJustReleased`, `Input.getAxis("move_left", "move_right")` (-1..1) or `Input.getVector(...)`. New projects have `move_left`, `move_right`, `move_up`, `move_down`, `jump`, and the `ui_*` actions.
+
+## Determinism
+
+Random numbers come from the scene tree's seeded generator: `randf()`, `randfRange(a, b)`, `randiRange(a, b)` or `getTree().rng`. The seed is `seed` in `loom.project.json`. With the same seed and inputs, stepping the game gives the same result every time, which is what lets an agent test a mechanic reliably. `Math.random()` works but isn't reproducible.
+
+## Play mode
+
+Playing copies the edited scene into a fresh running game. Nothing that happens while playing changes the scene; stop discards it. In the editor, the game runs in real time. For agents, `play` waits for `step(frames)`, so every run is deterministic.
+
+---
+
+<!-- docs/guide/agent-workflow.md -->
+
+# Building games as an agent
+
+How to build and test a Loom game through the `loom` MCP server. This is the long form of the [Loom skill](../../.claude/skills/loom/SKILL.md); the tool list with every argument is in [MCP tools](../reference/mcp-tools.md).
+
+## The loop
+
+1. **Orient.** `get_status`: project folder, open scene, whether a human has the editor open and what they selected, loaded scripts and their errors. `get_tree` for the scene, `list_files` for the project.
+2. **Look things up instead of guessing.** `list_node_types` lists every type; `list_node_types {"type": "CharacterBody2D"}` gives its props (type, default, limits), signals and methods. It also works for script classes.
+3. **Write scripts** with `write_script` (whole file) or `edit_file` (find/replace for small fixes). Each save compiles and type-checks; fix errors before moving on. A result without "Type check: OK" needs attention.
+4. **Build the scene** with `add_node` (use `children` to create a body + shape + look in one call), `instance_scene`, `set_prop`, `attach_script`, `connect_signal`, `add_to_group`. Then `save_scene`.
+5. **Test by running it.** `play`, then `send_input` and `step` with `watch`, and read the result. Repeat with `stop`, fix, `play`.
+6. **Look at it** with `screenshot` when a browser tab is open (`collisions: true` outlines shapes). Positions and sizes that look right in numbers can still look wrong.
+7. **Save** (`save_scene`). Scripts are saved by `write_script` itself.
+
+## Testing mechanics
+
+The game only advances when you call `step`, so runs are deterministic: same inputs, same result.
+
+```text
+play {}
+step {"frames": 30, "watch": ["Player"]}                  -> position, velocity, floor/wall state
+send_input {"action": "move_right"}                       -> held until released
+step {"frames": 45, "watch": ["Player.velocity", "Hud/Score.text", "Player.isOnFloor"]}
+send_input {"action": "move_right", "pressed": false}
+get_logs {"since": 12}                                    -> print() output and errors after entry #12
+get_tree {"source": "game"}                               -> the running game's tree, live values
+stop {}
+```
+
+- `watch` takes node paths (a summary of the node) or `Path.member` for one value: a prop, a script field (`Player.coins`), or an `is*`/`get*`/`has*` method without arguments (`Player.isOnFloor`).
+- 60 frames is one second. Physics, timers and `process` all advance together.
+- Set up a test situation in the running game instead of editing the scene: `set_prop` with `"source": "game"` changes the live game only (no undo, not saved). `globalPosition`, `velocity`, `linearVelocity` and script fields work too.
+- `get_node {"path": "Player", "source": "game"}` returns every prop and live state as JSON.
+- A node freed with `queueFree` is gone from `get_tree {"source": "game"}`; asking for it says when it was freed.
+- `write_script` while the game runs updates the running nodes too (state kept).
+
+## Building scenes efficiently
+
+- `add_node` with `children` builds a subtree in one call and one undo step:
+
+  ```text
+  add_node {"parent": ".", "type": "StaticBody2D", "name": "Wall", "props": {"position": [40, 300]}, "children": [{"type": "CollisionShape2D", "props": {"size": [40, 600]}}, {"type": "ColorRect", "props": {"size": [40, 600]}}]}
+  ```
+
+- `set_prop` takes `props` to set several at once.
+- Reused things (coins, enemies, bullets' looks) go in their own scene, placed with `instance_scene`. Change the scene once to change every copy.
+- No art? `ColorRect` draws rectangles, and with `cornerRadius` circles and pills. Good enough to make a game playable; swap in `Sprite2D` later.
+- Paths: `"Player"` is relative to the scene root, `"/Level/Player"` absolute, `"."` the root.
+
+## Things that trip agents up
+
+- **Every body and area needs a `CollisionShape2D` child.** Without one nothing collides and nothing is detected.
+- **`CharacterBody2D` has no built-in gravity.** Add `velocity.y += gravity * delta` when not on the floor.
+- **Don't scale `velocity` by `delta` before `moveAndSlide()`.** Velocity is pixels per second; `moveAndSlide` applies the step.
+- **Stomps:** `moveAndSlide` zeroes `velocity.y` on landing before `Area2D` signals fire. Detect stomps from `getSlideCollision(i)` right after `moveAndSlide` (see [stomp](../recipes/stomp.md)).
+- **Moving platforms are `AnimatableBody2D`** moved by setting `position` in `physicsProcess`. A moved `StaticBody2D` doesn't carry characters.
+- **A script's class must extend the node's exact type** and be named like its file. `attach_script` says what's wrong if not.
+- **Arrow-function fields for signal handlers** (`onHit = (body: Node2D) => {...}`) so `this` is bound when you `connect` them in code. Methods connected with `connect_signal` are called by name and can be regular methods.
+- **`ready()` runs children first.** A parent's `ready()` can use its children; a child's can't rely on its parent's `ready()` having run.
+- **HUD nodes go under a `CanvasLayer`**, positioned in screen pixels. Without it they move with the camera.
+- **Scripts can't load scene files at runtime yet.** Spawn by building nodes in code (see [spawning](../recipes/scene-instancing.md#spawning-at-runtime)).
+- **Use `randf`/`randfRange`/`randiRange`** (seeded) rather than `Math.random()` so tests reproduce.
+- **Edits to the scene don't change a running game.** Stop and play again, or use `set_prop` with `"source": "game"`.
+- **Save before `export_web`.** Exports use the saved files.
+
+## Working with a human
+
+The human may have the editor open on the same session (`get_status` says so). Your edits appear there live, and theirs are part of the scene you see, including unsaved ones. When they say "this" or "the selected node", `get_status` shows the editor selection. Undo is shared. `screenshot` shows what the game camera sees in their tab.
+
+## When you're stuck
+
+- Error messages name what exists instead (closest match, siblings, valid values) and what to do. Read them fully.
+- `get_logs {"level": "error"}` for script errors, with node paths and `file:line`.
+- Check the [reference](../reference/README.md) or `list_node_types` for exact names: Loom uses Godot's names in camelCase, with a few [deliberate differences](godot-to-loom.md).
+
+---
+
+<!-- docs/guide/godot-to-loom.md -->
+
+# Godot to Loom
+
+Loom follows Godot 4: the node tree, lifecycle order, signals, groups, `moveAndSlide` and most names are the same, in camelCase. This page lists what maps to what, and where Loom differs on purpose. The full list of deliberate differences is §13 of [the engine model](../engine-model.md).
+
+## Names
+
+Godot's `snake_case` becomes `camelCase`; class names are the same.
+
+| Godot 4 (GDScript) | Loom (TypeScript) |
+| --- | --- |
+| `extends CharacterBody2D` | `export class Player extends CharacterBody2D` (one class per file, named like the file) |
+| `@export var speed = 200.0` | `@prop speed = 200;` |
+| `@export_range(0, 10) var lives: int = 3` | `@prop({ type: "int", min: 0, max: 10 }) lives = 3;` |
+| `@export_enum("left", "right") var facing` | `@prop({ enum: ["left", "right"] }) facing: "left" \| "right" = "left";` |
+| `@export var icon: Texture2D` | `@prop({ resource: "Texture" }) icon: string \| null = null;` |
+| `var coins = 0` | `coins = 0;` (plain field: runtime state, not saved) |
+| `signal died(cause)` | `died = signal<[cause: string]>();` |
+| `died.emit("lava")` | `this.died.emit("lava");` |
+| `area.body_entered.connect(_on_hit)` | `area.bodyEntered.connect(this.onHit);` with `onHit = (body: Node2D) => {...}` |
+| `_ready()`, `_enter_tree()`, `_exit_tree()` | `ready()`, `enterTree()`, `exitTree()` |
+| `_process(delta)`, `_physics_process(delta)` | `process(delta)`, `physicsProcess(delta)` |
+| `_input(event)`, `_unhandled_input(event)` | `input(event)`, `unhandledInput(event)` |
+| `$Hitbox`, `get_node("Hitbox")` | `this.$<Area2D>("Hitbox")`, `this.getNode<Area2D>("Hitbox")` |
+| `get_node_or_null("X")` | `this.getNodeOrNull("X")` |
+| `%Score` | `this.$<Label>("%Score")` (node has `uniqueName: true`) |
+| `queue_free()` | `queueFree()` |
+| `add_to_group("enemies")`, `is_in_group(...)` | `addToGroup("enemies")`, `isInGroup(...)` |
+| `get_tree().get_nodes_in_group("enemies")` | `this.getTree().getNodesInGroup("enemies")` |
+| `get_tree().call_group("enemies", "freeze")` | `this.getTree().callGroup("enemies", "freeze")` |
+| `get_tree().paused = true` | `this.getTree().paused = true` |
+| `call_deferred("f")` | `this.callDeferred(() => this.f())` |
+| `move_and_slide()`, `is_on_floor()` | `moveAndSlide()`, `isOnFloor()` |
+| `get_slide_collision(i).get_collider()` | `getSlideCollision(i).getCollider()` |
+| `global_position`, `to_local()`, `look_at()` | `globalPosition`, `toLocal()`, `lookAt()` |
+| `rotation_degrees` | `rotationDegrees` |
+| `Input.is_action_just_pressed("jump")` | `Input.isActionJustPressed("jump")` |
+| `Input.get_axis("left", "right")` | `Input.getAxis("move_left", "move_right")` |
+| `Input.get_vector(...)` | `Input.getVector(...)` |
+| `print(...)`, `push_error(...)` | `print(...)`, `pushError(...)` (import them) |
+| `randf()`, `randf_range()`, `randi_range()` | `randf()`, `randfRange()`, `randiRange()` (seeded) |
+| `clamp`, `lerp`, `move_toward`, `deg_to_rad` | `clamp`, `lerp`, `moveToward`, `degToRad` |
+| `Vector2(1, 2)`, `.length()`, `.normalized()` | `new Vector2(1, 2)`, `.length()`, `.normalized()` |
+| `Color("#ff0000")` | `Color.fromHex("#ff0000")` |
+| `$Timer.timeout`, `$Timer.start()` | `this.$<Timer>("Timer").timeout`, `.start()` |
+
+Everything a script uses is imported from `"@loom/runtime"`.
+
+## Node types
+
+| Godot | Loom | Notes |
+| --- | --- | --- |
+| `Node`, `Node2D`, `Sprite2D`, `Camera2D`, `CanvasLayer`, `Timer`, `Label` | same | `Label` is a `Node2D` here (see below). |
+| `StaticBody2D`, `AnimatableBody2D`, `RigidBody2D`, `CharacterBody2D`, `Area2D` | same | |
+| `CollisionShape2D` + `RectangleShape2D` / `CircleShape2D` / `CapsuleShape2D` | `CollisionShape2D` with `shape: "rectangle" \| "circle" \| "capsule"` and `size` / `radius` / `height` | No separate shape resource. |
+| `ColorRect` (a `Control`) | `ColorRect` (a `Node2D`, centered by default, `cornerRadius`) | Placeholder art: rectangles, circles, pills. |
+| `Control`, containers, anchors | not yet | Use a `CanvasLayer` with positioned `Label`s and `ColorRect`s. |
+| `AnimatedSprite2D`, `AnimationPlayer`, `Tween`, `AudioStreamPlayer`, `TileMap`, particles | not yet | `Sprite2D` has `hframes`/`vframes`/`frame` for sprite sheets. |
+| `PackedScene`, `preload("x.tscn").instantiate()` | not yet | Instance scenes in the editor/MCP; at runtime build nodes in code. |
+
+## Deliberate differences
+
+- **Props, not exports.** `@prop` names the concept (saved configuration) and matches `"props"` in scene files and `set_prop` in MCP. "Prop" is the only name for it.
+- **Signals are typed fields**, created with `signal<[...]>()`, and handlers are usually arrow-function fields so `this` stays bound.
+- **Scene files are JSON** (`.scene.json`), a flat list of nodes with stable ids, sorted keys, only non-default props. Diffs are clean and agents can read them.
+- **A script extends the node's exact type.** Godot allows a less derived base; Loom requires `extends CharacterBody2D` for a `CharacterBody2D`, so every prop and method the script uses exists.
+- **Collision layers are 16 bits, and the check is symmetric:** two objects interact only if each one's layer is in the other's mask. In Godot, only the detecting object's mask matters.
+- **`CharacterBody2D.moveAndSlide()` uses only the first `CollisionShape2D`.**
+- **No `Control` layout yet.** `ColorRect` and `Label` are `Node2D`s; HUDs are a `CanvasLayer` with positioned children.
+- **Agents step the game manually.** `play` from MCP waits for `step(frames)`, so runs are deterministic. In the editor the game runs in real time.
+- **`Math.random()` is allowed but not reproducible.** The seeded helpers (`randf`, `getTree().rng`) are.
+
+## Projects
+
+| Godot | Loom |
+| --- | --- |
+| `project.godot` | `loom.project.json` (name, `mainScene`, `display`, `input`, `physics`, `seed`) |
+| Input Map (project settings) | `"input": { "jump": ["Space", "KeyW"] }` in `loom.project.json`; keys are `KeyboardEvent.code` names |
+| `res://` | `res://` (the project folder) |
+| `.tscn` / `.gd` | `.scene.json` / `.ts` |
+| Export templates | `export_web` / the Export button: a static website |
+
+---
+
+<!-- docs/recipes/README.md -->
+
+# Recipes
+
+Short, complete solutions to common game mechanics. Each one has the scripts, the MCP calls that build the scene, and how to test it. They're all run by `packages/mcp/src/__tests__/recipes.test.ts`, so the code works with the current engine.
+
+| Recipe | What it covers |
+| --- | --- |
+| [Character movement](character-movement.md) | Platformer player with acceleration, coyote time and jump buffering; camera follow; top-down movement. |
+| [Stomping enemies](stomp.md) | Defeating enemies by landing on them, side hits that hurt, respawning via a signal. |
+| [Moving platforms and conveyors](moving-platforms.md) | `AnimatableBody2D` platforms characters ride; conveyor belts. |
+| [HUD](hud.md) | Score display with `CanvasLayer` and `Label`; signals, groups and unique names. |
+| [Scene instancing and spawning](scene-instancing.md) | Reusable scenes, per-instance overrides, spawning nodes from code with seeded randomness. |
+| [Exporting for the web](export.md) | `export_web`, testing locally, publishing to itch.io and static hosts. |
+
+Not yet possible, so no recipe: saving and loading game state, sound, tweens, animated sprites, tilemaps, loading a scene file from a script at runtime. They're on the engine roadmap.
+
+---
+
+<!-- docs/recipes/character-movement.md -->
+
+# Character movement
+
+A platformer character that accelerates, jumps with coyote time and a jump buffer, and has a camera that follows it. Then a top-down variant.
+
+Every recipe in this folder is run by `packages/mcp/src/__tests__/recipes.test.ts`: the scripts are written with `write_script` and the `mcp` blocks are sent as tool calls, exactly as shown. If a recipe breaks, the test fails.
+
+## Platformer player
+
+```ts
+// res://scripts/Player.ts
+import { CharacterBody2D, Input, moveToward, prop } from "@loom/runtime";
+
+/** Runs, jumps and falls. Coyote time and a jump buffer make jumps feel forgiving. */
+export class Player extends CharacterBody2D {
+  @prop speed = 260;
+  @prop acceleration = 2400;
+  @prop friction = 2000;
+  @prop gravity = 1500;
+  @prop({ min: 0 }) jumpVelocity = 620;
+  /** Seconds after leaving a ledge during which a jump still works. */
+  @prop coyoteTime = 0.1;
+  /** Seconds a jump press is remembered before landing. */
+  @prop jumpBuffer = 0.12;
+
+  private sinceFloor = 0;
+  private sinceJumpPressed = 1;
+
+  physicsProcess(delta: number) {
+    // Gravity.
+    if (!this.isOnFloor()) this.velocity.y += this.gravity * delta;
+
+    // Jump: buffered press + coyote time.
+    this.sinceFloor = this.isOnFloor() ? 0 : this.sinceFloor + delta;
+    this.sinceJumpPressed = Input.isActionJustPressed("jump") ? 0 : this.sinceJumpPressed + delta;
+    if (this.sinceJumpPressed <= this.jumpBuffer && this.sinceFloor <= this.coyoteTime) {
+      this.velocity.y = -this.jumpVelocity;
+      this.sinceJumpPressed = 1;
+      this.sinceFloor = 1;
+    }
+    // Releasing jump early cuts the jump short.
+    if (Input.isActionJustReleased("jump") && this.velocity.y < 0) this.velocity.y *= 0.5;
+
+    // Run with acceleration and friction instead of instant speed changes.
+    const dir = Input.getAxis("move_left", "move_right");
+    const rate = dir !== 0 ? this.acceleration : this.friction;
+    this.velocity.x = moveToward(this.velocity.x, dir * this.speed, rate * delta);
+
+    this.moveAndSlide();
+  }
+}
+```
+
+Build the scene. A body needs a `CollisionShape2D` child; a `ColorRect` is a placeholder look. `add_node` with `children` creates the whole subtree as one undo step.
+
+```mcp
+new_scene {"path": "res://scenes/Movement.scene.json", "rootName": "Level"}
+add_node {"parent": ".", "type": "StaticBody2D", "name": "Floor", "props": {"position": [576, 620]}, "children": [{"type": "CollisionShape2D", "props": {"size": [1600, 40]}}, {"type": "ColorRect", "props": {"size": [1600, 40], "color": "#3a3f4b"}}]}
+add_node {"parent": ".", "type": "CharacterBody2D", "name": "Player", "script": "res://scripts/Player.ts", "props": {"position": [200, 560]}, "children": [{"type": "CollisionShape2D", "props": {"size": [28, 44]}}, {"type": "ColorRect", "props": {"size": [28, 44], "color": "#4fc3f7"}}, {"type": "Camera2D", "props": {"positionSmoothingEnabled": true}}]}
+save_scene {}
+```
+
+Test it without a browser: play, hold an action, step, and watch values.
+
+```text
+play {}
+step {"frames": 30, "watch": ["Player.isOnFloor"]}          -> true once it has landed
+send_input {"action": "move_right"}
+step {"frames": 30, "watch": ["Player"]}                    -> position.x has grown
+send_input {"action": "move_right", "pressed": false}
+send_input {"action": "jump"}
+step {"frames": 10, "watch": ["Player.velocity"]}           -> velocity.y < 0 (rising)
+stop {}
+```
+
+Notes:
+
+- The camera is a child of the player, so it follows it. `positionSmoothingEnabled` eases it. Set `limitLeft`/`limitRight`/`limitTop`/`limitBottom` to keep it inside the level.
+- `moveAndSlide()` uses `velocity` in pixels per second and the physics delta itself. Don't multiply by `delta` before calling it.
+- After `moveAndSlide()`, `velocity` has the part that pushed into surfaces removed (landing zeroes `velocity.y`).
+- Input action names come from `loom.project.json`. New projects have `move_left`, `move_right`, `move_up`, `move_down`, `jump` and the `ui_*` actions.
+
+## Top-down movement
+
+No gravity: read a direction vector and move.
+
+```ts
+// res://scripts/TopDownPlayer.ts
+import { CharacterBody2D, Input, prop } from "@loom/runtime";
+
+/** Eight-way movement for top-down games. */
+export class TopDownPlayer extends CharacterBody2D {
+  @prop speed = 220;
+
+  physicsProcess(_delta: number) {
+    const dir = Input.getVector("move_left", "move_right", "move_up", "move_down");
+    this.velocity.set(dir.x * this.speed, dir.y * this.speed);
+    this.moveAndSlide();
+  }
+}
+```
+
+```mcp
+new_scene {"path": "res://scenes/TopDown.scene.json", "rootName": "World", "discardChanges": true}
+add_node {"parent": ".", "type": "CharacterBody2D", "name": "Hero", "script": "res://scripts/TopDownPlayer.ts", "props": {"position": [576, 324]}, "children": [{"type": "CollisionShape2D", "props": {"shape": "circle", "radius": 14}}, {"type": "ColorRect", "props": {"size": [28, 28], "cornerRadius": 14, "color": "#ffd54f"}}]}
+save_scene {}
+```
+
+`Input.getVector` returns a vector of length at most 1, so diagonals aren't faster. To face the movement direction, set `rotation = dir.angle()` when `dir.length() > 0`.
+
+---
+
+<!-- docs/recipes/stomp.md -->
+
+# Stomping enemies
+
+Landing on an enemy defeats it and bounces the player; touching it from the side hurts the player. Uses slide collisions for the stomp and an `Area2D` hurtbox for damage.
+
+## Why not check `velocity.y` in `bodyEntered`?
+
+`moveAndSlide()` zeroes `velocity.y` on landing, and it runs before `Area2D` signals fire, so by the time `bodyEntered` arrives the player is no longer "falling". Decide stomps right after `moveAndSlide()` instead, from the collisions it reports: a collision whose normal points up (`getNormal().y < -0.7`) means the player hit the enemy's top.
+
+## Scripts
+
+```ts
+// res://scripts/Enemy.ts
+import { CharacterBody2D, prop } from "@loom/runtime";
+
+/** Walks back and forth and turns around at walls. Dies when stomped. */
+export class Enemy extends CharacterBody2D {
+  @prop speed = 60;
+  @prop gravity = 1500;
+  private dir = -1;
+
+  ready() {
+    this.addToGroup("enemies");
+  }
+
+  physicsProcess(delta: number) {
+    if (!this.isOnFloor()) this.velocity.y += this.gravity * delta;
+    this.velocity.x = this.dir * this.speed;
+    this.moveAndSlide();
+    if (this.isOnWall()) this.dir = -this.dir;
+  }
+
+  stomped() {
+    this.queueFree();
+  }
+}
+```
+
+```ts
+// res://scripts/Player.ts
+import { Area2D, CharacterBody2D, Input, Node2D, prop, signal } from "@loom/runtime";
+import type { Enemy } from "./Enemy";
+
+/** Platformer player that stomps enemies and gets hurt touching them from the side. */
+export class Player extends CharacterBody2D {
+  @prop speed = 240;
+  @prop gravity = 1500;
+  @prop jumpVelocity = 620;
+  @prop stompBounce = 420;
+
+  died = signal<[cause: string]>();
+
+  ready() {
+    this.$<Area2D>("Hurtbox").bodyEntered.connect(this.onHurtboxBody);
+  }
+
+  physicsProcess(delta: number) {
+    if (!this.isOnFloor()) this.velocity.y += this.gravity * delta;
+    if (Input.isActionJustPressed("jump") && this.isOnFloor()) this.velocity.y = -this.jumpVelocity;
+    this.velocity.x = Input.getAxis("move_left", "move_right") * this.speed;
+    this.moveAndSlide();
+
+    // Stomp: we hit an enemy's top during this move.
+    for (let i = 0; i < this.getSlideCollisionCount(); i++) {
+      const c = this.getSlideCollision(i);
+      const hit = c.getCollider();
+      if (hit && hit.isInGroup("enemies") && c.getNormal().y < -0.7) {
+        (hit as Enemy).stomped();
+        this.velocity.y = -this.stompBounce;
+      }
+    }
+  }
+
+  onHurtboxBody = (body: Node2D) => {
+    if (body.isInGroup("enemies") && !body.isQueuedForDeletion()) this.died.emit("enemy");
+  };
+}
+```
+
+```ts
+// res://scripts/Level.ts
+import { Node2D, Vector2, print, prop } from "@loom/runtime";
+import type { Player } from "./Player";
+
+/** Respawns the player when it dies and counts deaths. */
+export class Level extends Node2D {
+  @prop spawn = new Vector2(200, 560);
+  deaths = 0;
+
+  onPlayerDied(cause: string) {
+    this.deaths++;
+    const player = this.$<Player>("Player");
+    player.globalPosition = this.spawn.clone();
+    player.velocity.set(0, 0);
+    print("player died:", cause);
+  }
+}
+```
+
+## Scene
+
+The hurtbox is wider than the body (it reaches the enemy on a side touch) but shorter (it stays clear of an enemy the player stands on). Body 28×44, hurtbox 36×36.
+
+```mcp
+new_scene {"path": "res://scenes/Stomp.scene.json", "rootName": "Level"}
+attach_script {"path": ".", "script": "res://scripts/Level.ts"}
+add_node {"parent": ".", "type": "StaticBody2D", "name": "Floor", "props": {"position": [576, 620]}, "children": [{"type": "CollisionShape2D", "props": {"size": [1600, 40]}}, {"type": "ColorRect", "props": {"size": [1600, 40], "color": "#3a3f4b"}}]}
+add_node {"parent": ".", "type": "CharacterBody2D", "name": "Player", "script": "res://scripts/Player.ts", "props": {"position": [200, 560]}, "children": [{"type": "CollisionShape2D", "props": {"size": [28, 44]}}, {"type": "ColorRect", "props": {"size": [28, 44], "color": "#4fc3f7"}}, {"type": "Area2D", "name": "Hurtbox", "children": [{"type": "CollisionShape2D", "props": {"size": [36, 36]}}]}]}
+add_node {"parent": ".", "type": "CharacterBody2D", "name": "Enemy", "script": "res://scripts/Enemy.ts", "props": {"position": [700, 580]}, "children": [{"type": "CollisionShape2D", "props": {"size": [32, 32]}}, {"type": "ColorRect", "props": {"size": [32, 32], "color": "#ef5350"}}]}
+connect_signal {"from": "Player", "signal": "died", "to": ".", "method": "onPlayerDied"}
+save_scene {}
+```
+
+## Testing it
+
+Put the player above the enemy in the running game instead of editing the scene:
+
+```text
+play {}
+step {"frames": 20}
+get_node {"path": "Enemy", "source": "game"}                     -> note its globalPosition
+set_prop {"path": "Player", "prop": "globalPosition", "value": [<enemy x>, 450], "source": "game"}
+step {"frames": 40, "watch": ["Player.velocity", "/Level.deaths"]}
+get_tree {"source": "game"}                                       -> Enemy is gone, deaths is 0
+```
+
+For the side hit, play again and let the enemy walk into the player: `deaths` goes to 1 and the log shows `player died: enemy`.
+
+## Variations
+
+- **Several enemies:** instance an enemy scene (see [scene instancing](scene-instancing.md)); the group test works for all of them.
+- **Hold jump for a higher bounce:** `this.velocity.y = -(Input.isActionPressed("jump") ? this.jumpVelocity : this.stompBounce)`.
+- **Enemies that can't be stomped:** give them another group (`"spiky"`) and only stomp `"enemies"`.
+
+---
+
+<!-- docs/recipes/moving-platforms.md -->
+
+# Moving platforms and conveyors
+
+Use `AnimatableBody2D` for anything you move from code that characters stand on: platforms, elevators, doors. Set its `position` in `physicsProcess`; a `CharacterBody2D` standing on it rides along, and keeps the platform's velocity when it jumps off (like Godot).
+
+Don't use a `StaticBody2D` and change its position: characters don't ride it. Don't use a `CharacterBody2D` for platforms either.
+
+## Back-and-forth platform
+
+```ts
+// res://scripts/MovingPlatform.ts
+import { AnimatableBody2D, Vector2, prop } from "@loom/runtime";
+
+/** Moves by `travel` and back, easing at both ends. */
+export class MovingPlatform extends AnimatableBody2D {
+  /** Offset of the far end from the start position, in pixels. */
+  @prop travel = new Vector2(240, 0);
+  /** Seconds for a full round trip. */
+  @prop({ min: 0.1 }) duration = 3;
+
+  private start = new Vector2();
+  private t = 0;
+
+  ready() {
+    this.start = this.position.clone();
+  }
+
+  physicsProcess(delta: number) {
+    this.t += delta;
+    const k = 0.5 - 0.5 * Math.cos((this.t / this.duration) * Math.PI * 2);
+    this.position.set(this.start.x + this.travel.x * k, this.start.y + this.travel.y * k);
+  }
+}
+```
+
+The player only needs a normal `moveAndSlide()` script; this one is the minimum:
+
+```ts
+// res://scripts/Player.ts
+import { CharacterBody2D, Input, prop } from "@loom/runtime";
+
+export class Player extends CharacterBody2D {
+  @prop speed = 240;
+  @prop gravity = 1500;
+  @prop jumpVelocity = 620;
+
+  physicsProcess(delta: number) {
+    if (!this.isOnFloor()) this.velocity.y += this.gravity * delta;
+    if (Input.isActionJustPressed("jump") && this.isOnFloor()) this.velocity.y = -this.jumpVelocity;
+    this.velocity.x = Input.getAxis("move_left", "move_right") * this.speed;
+    this.moveAndSlide();
+  }
+}
+```
+
+```mcp
+new_scene {"path": "res://scenes/Platforms.scene.json", "rootName": "Level"}
+add_node {"parent": ".", "type": "AnimatableBody2D", "name": "Platform", "script": "res://scripts/MovingPlatform.ts", "props": {"position": [400, 500], "travel": [300, 0], "duration": 4}, "children": [{"type": "CollisionShape2D", "props": {"size": [160, 20]}}, {"type": "ColorRect", "props": {"size": [160, 20], "color": "#8d6e63"}}]}
+add_node {"parent": ".", "type": "CharacterBody2D", "name": "Player", "script": "res://scripts/Player.ts", "props": {"position": [400, 460]}, "children": [{"type": "CollisionShape2D", "props": {"size": [28, 44]}}, {"type": "ColorRect", "props": {"size": [28, 44], "color": "#4fc3f7"}}]}
+save_scene {}
+```
+
+Check that the player rides it with no input:
+
+```text
+play {}
+step {"frames": 30, "watch": ["Player.isOnFloor"]}       -> true
+step {"frames": 60, "watch": ["Player", "Platform"]}     -> both moved right by about the same amount
+```
+
+An elevator is the same script with `"travel": [0, -200]`. A door that opens once: move toward a target with `moveToward` instead of the cosine.
+
+## Conveyor belt
+
+A `StaticBody2D` with `constantLinearVelocity` doesn't move, but carries what stands on it at that velocity:
+
+```mcp
+add_node {"parent": ".", "type": "StaticBody2D", "name": "Conveyor", "props": {"position": [800, 600], "constantLinearVelocity": [150, 0]}, "children": [{"type": "CollisionShape2D", "props": {"size": [300, 20]}}, {"type": "ColorRect", "props": {"size": [300, 20], "color": "#607d8b"}}]}
+add_node {"parent": ".", "type": "CharacterBody2D", "name": "Rider", "script": "res://scripts/Player.ts", "props": {"position": [720, 560]}, "children": [{"type": "CollisionShape2D", "props": {"size": [28, 44]}}]}
+```
+
+## Notes
+
+- `getPlatformVelocity()` on the character tells you how fast the floor is moving; `getFloorCollider()` returns the platform itself.
+- `getRealVelocity()` includes the ride; `velocity` doesn't.
+- Bouncy or slippery surfaces: `bounce` (0..1) and `friction` on `StaticBody2D` and `RigidBody2D`. They affect rigid bodies, not characters, whose movement is up to their script.
+
+---
+
+<!-- docs/recipes/hud.md -->
+
+# HUD with a CanvasLayer
+
+Children of a `CanvasLayer` draw in screen space: `(0, 0)` is the top-left of the game view and the camera doesn't move them. Put scores, health bars and menus there.
+
+This recipe shows a score that goes up when the player picks up coins. It also shows the usual way to wire things in Loom: coins announce a signal, the level script listens and updates a `Label` it finds by unique name.
+
+## Scripts
+
+```ts
+// res://scripts/Coin.ts
+import { Area2D, Node2D, prop, signal } from "@loom/runtime";
+
+/** Disappears when the player touches it and emits `collected`. */
+export class Coin extends Area2D {
+  @prop value = 1;
+  collected = signal<[value: number]>();
+
+  ready() {
+    this.addToGroup("coins");
+    this.bodyEntered.connect(this.onBody);
+  }
+
+  onBody = (body: Node2D) => {
+    if (!body.isInGroup("player")) return;
+    this.collected.emit(this.value);
+    this.queueFree();
+  };
+}
+```
+
+```ts
+// res://scripts/Level.ts
+import { Label, Node2D } from "@loom/runtime";
+import type { Coin } from "./Coin";
+
+/** Keeps the score and shows it in the HUD. */
+export class Level extends Node2D {
+  score = 0;
+
+  ready() {
+    for (const coin of this.getTree().getNodesInGroup<Coin>("coins")) coin.collected.connect(this.onCoinCollected);
+    this.updateHud();
+  }
+
+  onCoinCollected = (value: number) => {
+    this.score += value;
+    this.updateHud();
+  };
+
+  updateHud() {
+    this.$<Label>("%Score").text = `Score: ${this.score}`;
+  }
+}
+```
+
+`ready()` runs bottom-up, so by the time the level's `ready()` runs, every coin has run its own and joined the `"coins"` group.
+
+`%Score` finds the node named `Score` whose `uniqueName` prop is true, wherever it is in the scene. Moving the label inside the HUD later doesn't break the script.
+
+## Scene
+
+The player here is a bare body in the `"player"` group, placed so it falls onto the first coin. Use the player from [character movement](character-movement.md) in a real game.
+
+```mcp
+new_scene {"path": "res://scenes/Hud.scene.json", "rootName": "Level"}
+attach_script {"path": ".", "script": "res://scripts/Level.ts"}
+add_node {"parent": ".", "type": "CanvasLayer", "name": "Hud", "children": [{"type": "Label", "name": "Score", "props": {"position": [24, 20], "fontSize": 28, "uniqueName": true}}]}
+add_node {"parent": ".", "type": "Area2D", "name": "Coin", "script": "res://scripts/Coin.ts", "props": {"position": [300, 300]}, "children": [{"type": "CollisionShape2D", "props": {"shape": "circle", "radius": 10}}, {"type": "ColorRect", "props": {"size": [20, 20], "cornerRadius": 10, "color": "#ffd54f"}}]}
+add_node {"parent": ".", "type": "Area2D", "name": "BigCoin", "script": "res://scripts/Coin.ts", "props": {"position": [600, 300], "value": 5}, "children": [{"type": "CollisionShape2D", "props": {"shape": "circle", "radius": 14}}, {"type": "ColorRect", "props": {"size": [28, 28], "cornerRadius": 14, "color": "#ffb300"}}]}
+add_node {"parent": ".", "type": "CharacterBody2D", "name": "Player", "props": {"position": [300, 300]}, "children": [{"type": "CollisionShape2D", "props": {"size": [28, 44]}}]}
+add_to_group {"path": "Player", "group": "player"}
+save_scene {}
+```
+
+```text
+play {}
+step {"frames": 5, "watch": ["Hud/Score.text"]}       -> "Score: 1"
+```
+
+## Notes
+
+- A `CanvasLayer` is a plain `Node`, not a `Node2D`: position its children, not the layer (or use its `offset`). Higher `layer` values draw on top; the world is layer 0.
+- Labels are anchored at their top-left by default; `horizontalAlignment: "center"` anchors them at their center (handy for a centered "Game over").
+- There's no `Control`/anchor layout yet. Position HUD nodes in pixels against the project's display size (1152×648 by default, in `loom.project.json`).
+- A health bar is two `ColorRect`s with `centered: false`: a dark background and a foreground whose `size.x` you set from the health.
+- The editor draws `CanvasLayer` content at the game view's place in the world, so you can edit the HUD in place.
+
+---
+
+<!-- docs/recipes/scene-instancing.md -->
+
+# Scene instancing and spawning
+
+Make something once as its own scene (a coin, an enemy, a door), then place copies of it. Each copy is an **instance**: it stays linked to the scene file, and only the props you change on it (overrides) are saved in the level. Editing the coin scene later updates every coin.
+
+## A coin scene
+
+```ts
+// res://scripts/Coin.ts
+import { Area2D, Node2D, print, prop } from "@loom/runtime";
+
+/** Bobs up and down; the player collects it on contact. */
+export class Coin extends Area2D {
+  @prop value = 1;
+  @prop bobHeight = 4;
+  private t = 0;
+  private baseY = 0;
+
+  ready() {
+    this.baseY = this.position.y;
+    this.bodyEntered.connect(this.onBody);
+  }
+
+  process(delta: number) {
+    this.t += delta;
+    this.position.y = this.baseY + Math.sin(this.t * 4) * this.bobHeight;
+  }
+
+  onBody = (body: Node2D) => {
+    if (!body.isInGroup("player")) return;
+    print("collected", this.name, "worth", this.value);
+    this.queueFree();
+  };
+}
+```
+
+Build it as its own scene file. The root's type must be the script's base type (`Area2D`).
+
+```mcp
+new_scene {"path": "res://scenes/Coin.scene.json", "rootType": "Area2D", "rootName": "Coin"}
+attach_script {"path": ".", "script": "res://scripts/Coin.ts"}
+add_node {"parent": ".", "type": "CollisionShape2D", "name": "Shape", "props": {"shape": "circle", "radius": 10}}
+add_node {"parent": ".", "type": "ColorRect", "name": "Look", "props": {"size": [20, 20], "cornerRadius": 10, "color": "#ffd54f"}}
+save_scene {}
+```
+
+## Placing instances
+
+`instance_scene` adds a copy. `props` override the instance root; `set_prop` on a node inside the instance stores an override for that node (here, a red coin worth more).
+
+```mcp
+new_scene {"path": "res://scenes/Coins.scene.json", "rootName": "Level"}
+instance_scene {"parent": ".", "scene": "res://scenes/Coin.scene.json", "name": "Coin1", "props": {"position": [200, 300]}}
+instance_scene {"parent": ".", "scene": "res://scenes/Coin.scene.json", "name": "Coin2", "props": {"position": [260, 300]}}
+instance_scene {"parent": ".", "scene": "res://scenes/Coin.scene.json", "name": "RedCoin", "props": {"position": [320, 300], "value": 10}}
+set_prop {"path": "RedCoin/Look", "prop": "color", "value": "#ef5350"}
+save_scene {}
+```
+
+`get_tree` shows instances as one line with their overrides:
+
+```text
+/Level (Node2D)
+  Coin1 (instance res://scenes/Coin.scene.json) pos=(200,300)
+  ...
+```
+
+In the scene file an instance is a single entry with `instance` and `overrides` (keyed by path inside the instance, `"."` for its root). Instances don't expose their children for structural edits (adding or deleting nodes inside them): change the coin scene for that.
+
+## Spawning at runtime
+
+Scripts can't load a scene file at runtime yet (there's no `PackedScene`/`preload` equivalent). To spawn things while the game runs, build the nodes in code and `addChild` them. They behave exactly like nodes from a scene.
+
+```ts
+// res://scripts/CrateSpawner.ts
+import { CollisionShape2D, Color, ColorRect, Node2D, RigidBody2D, Timer, prop, randfRange } from "@loom/runtime";
+
+/** Drops a crate from a random x every `interval` seconds. */
+export class CrateSpawner extends Node2D {
+  @prop interval = 0.5;
+  @prop spread = 200;
+
+  ready() {
+    const timer = new Timer();
+    timer.waitTime = this.interval;
+    timer.autostart = true;
+    timer.timeout.connect(this.spawn);
+    this.addChild(timer);
+  }
+
+  spawn = () => {
+    const crate = new RigidBody2D();
+    crate.name = "Crate"; // addChild makes it unique: Crate, Crate2, ...
+    crate.position.set(randfRange(-this.spread, this.spread), 0);
+    const shape = new CollisionShape2D();
+    shape.size.set(24, 24);
+    const look = new ColorRect();
+    look.size.set(24, 24);
+    look.color = Color.fromHex("#8d6e63");
+    crate.addChild(shape);
+    crate.addChild(look);
+    this.addChild(crate);
+  };
+}
+```
+
+```mcp
+add_node {"parent": ".", "type": "Node2D", "name": "Spawner", "script": "res://scripts/CrateSpawner.ts", "props": {"position": [576, 50]}}
+```
+
+`randfRange` uses the scene tree's seeded random number generator, so a run with the same inputs spawns crates in the same places every time. `Math.random()` works too, but isn't reproducible.
+
+Nodes added while the game runs are runtime state: they're never saved into the scene, and `stop` discards them.
+
+---
+
+<!-- docs/recipes/export.md -->
+
+# Exporting a game for the web
+
+An export is a static website: the standalone player, `game.json` (project settings, saved scenes and precompiled scripts) and your asset files. Upload the folder to any static host.
+
+## Export
+
+Any of these writes `export/web/` in the project folder (replacing it):
+
+- **Agent:** the `export_web` tool. Pass `outDir` (an absolute path) to write elsewhere.
+- **Editor:** the Export button in the toolbar, also in folder mode. The desktop app has File > Export for Web.
+- **Command line:** `node packages/mcp/dist/cli.js export --project path/to/game [--out dir]` (run `pnpm build` first).
+
+```text
+save_scene {}
+export_web {}       -> Exported to <project>/export/web (1 scenes, 4 scripts, 3 asset files, ...)
+```
+
+Export uses the **saved** files. Save the open scene first: unsaved edits aren't included. Export refuses when a script doesn't compile or the project has no main scene (`new_scene` with `"main": true`, or set `mainScene` in `loom.project.json`).
+
+## Try it locally
+
+Browsers won't run the export from `file://`. Serve the folder:
+
+```text
+npx serve export/web
+```
+
+## Publish
+
+- **itch.io:** zip the *contents* of `export/web` (so `index.html` is at the top of the zip), create an HTML project, upload the zip and tick "This file will be played in the browser". Set the viewport to your display size (1152×648 by default).
+- **GitHub Pages / Netlify / Cloudflare Pages:** publish the `export/web` folder as the site root.
+
+## What's in it
+
+| File | Contents |
+| --- | --- |
+| `index.html` and its chunks | The standalone player (runtime, Pixi renderer, Rapier physics). |
+| `game.json` | `format: "loom.game"`: project settings, every scene file, every script compiled to JavaScript. |
+| `res/...` | Every other project file (images, fonts, audio, data), at the same path as in the project. |
+
+Scripts, scenes, `.md` files, `tsconfig.json` and `package.json` aren't copied under `res/`. The game scales to the window, in whole-pixel steps when `display.pixelArt` is true.
+
+---
+
+<!-- docs/reference/mcp-tools.md -->
+
+# MCP tools
+
+The `loom` MCP server (`loom-mcp`, started by `.mcp.json` or `node packages/mcp/dist/cli.js --project <dir>`) exposes these tools. Node arguments are paths (`/Level/Player`, or `Player` relative to the scene root). Errors say what exists instead and what to do next.
+
+[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
+
+## get_status
+
+Project folder, editor URL, the editor's selection, open scene, whether the game is running, loaded scripts and script errors. Call this first.
+
+No arguments.
+
+_Read-only._
+
+## get_tree
+
+Compact text tree of the scene: one line per node with type, script, non-default props and groups, then signal connections. Use source "game" while playing to see live positions and floor/wall state.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string |  | Node path: "/Level/Player", "Player" (relative to the scene root) or "." |
+| `depth` | integer 0.. |  |  |
+| `source` | "scene" \| "game" |  | "scene" (default): the edited scene. "game": live state of the running game. |
+
+_Read-only._
+
+## get_node
+
+Everything about one node as JSON: all props (with defaults), signals and their connections, groups, children, global position. With source "game", adds live state (isOnFloor, velocities).
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Node path: "/Level/Player", "Player" (relative to the scene root) or "." |
+| `source` | "scene" \| "game" |  | "scene" (default): the edited scene. "game": live state of the running game. |
+
+_Read-only._
+
+## list_node_types
+
+Without arguments: every node type with a one-line description. With type: that type's props (type, default, limits), signals and methods. Also works for script classes.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `type` | string |  | e.g. "CharacterBody2D", or a script class name |
+
+_Read-only._
+
+## list_files
+
+Lists project files (res:// paths).
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `dir` | string |  | Folder, default "res://" |
+
+_Read-only._
+
+## read_file
+
+Reads a project text file (script, scene JSON, loom.project.json).
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | e.g. "res://scripts/Player.ts" |
+
+_Read-only._
+
+## write_script
+
+Creates or replaces a TypeScript script, compiles it and loads it (nodes using it hot-reload, keeping their saved props). Compile errors come back with line:column. The file must export one class extending a node type; name the class after the file.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | e.g. "res://scripts/Player.ts" |
+| `source` | string | yes | Full file contents |
+
+## edit_file
+
+Changes part of a project file with exact find/replace edits (each find must match exactly once), then saves it like write_file: scripts recompile, type-check and hot-reload. Cheaper and safer than rewriting a whole script for a small fix.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | e.g. "res://scripts/Player.ts" |
+| `edits` | object[] | yes |  |
+
+## write_file
+
+Writes any project file. .ts files are compiled and loaded like write_script; .scene.json files are validated; loom.project.json is applied (e.g. to add input actions).
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes |  |
+| `content` | string | yes |  |
+
+## new_scene
+
+Creates a scene file with a single root node and opens it. The project's main scene (what runs first) is set to it if there is none yet, or if main is true.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | e.g. "res://scenes/Main.scene.json" |
+| `rootType` | string |  |  Default `"Node2D"`. |
+| `rootName` | string | yes | e.g. "Level" |
+| `discardChanges` | boolean |  |  |
+| `main` | boolean |  | Make this the project's main scene |
+
+## export_web
+
+Exports the game as a static website: the player, saved scenes, precompiled scripts and assets, starting at the main scene. Default folder is export/web in the project. Save the open scene first; unsaved edits aren't exported.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `outDir` | string |  | Absolute folder to write to (default <project>/export/web). It is replaced. |
+
+## open_scene
+
+Opens a scene file for editing (refuses if the open scene has unsaved changes unless discardChanges is true).
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes |  |
+| `discardChanges` | boolean |  |  |
+
+## save_scene
+
+Saves the open scene (to its own path, or to path to save a copy / first save).
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string |  |  |
+
+## add_node
+
+Adds a node. props are JSON values validated against the type (see list_node_types). Pass script to create it with a script attached. Pass children to build a whole subtree in one call and one undo step (a wall = body + shape + look).
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `parent` | string | yes | Node path: "/Level/Player", "Player" (relative to the scene root) or "." |
+| `type` | string | yes | Built-in type, e.g. "CharacterBody2D" |
+| `name` | string |  |  |
+| `props` | object |  | e.g. {"position": [100, 200]} |
+| `script` | string |  | e.g. "res://scripts/Player.ts" (must extend the same type) |
+| `index` | integer |  | Position among siblings (default: last) |
+| `children` | any[] |  | Nodes to create under it, each {type, name?, props?, script?, children?}. e.g. [{"type":"CollisionShape2D","props":{"size":[40,400]}},{"type":"ColorRect","props":{"size":[40,400]}}] |
+
+## set_prop
+
+Sets one prop (prop + value) or several at once (props). On nodes inside an instance this stores an override. With source "game" it changes the running game instead (no undo, not saved): props, script fields like coins, globalPosition or linearVelocity. Use that to set up test situations (e.g. put the player above an enemy) without editing the scene.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Node path: "/Level/Player", "Player" (relative to the scene root) or "." |
+| `prop` | string |  |  |
+| `value` | any |  |  |
+| `props` | object |  |  |
+| `source` | "scene" \| "game" |  | "scene" (default): the edited scene. "game": live state of the running game. |
+
+## delete_node
+
+Deletes a node and its children (and connections involving them).
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Node path: "/Level/Player", "Player" (relative to the scene root) or "." |
+
+## rename_node
+
+Renames a node.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Node path: "/Level/Player", "Player" (relative to the scene root) or "." |
+| `name` | string | yes |  |
+
+## reparent_node
+
+Moves a node under a new parent, keeping its on-screen position by default.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Node path: "/Level/Player", "Player" (relative to the scene root) or "." |
+| `newParent` | any | yes |  |
+| `index` | integer |  |  |
+| `keepGlobalTransform` | boolean |  |  |
+
+## instance_scene
+
+Adds an instance of another scene file (like a prefab). props override the instance root's props; use set_prop on instance children for further overrides.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `parent` | string | yes | Node path: "/Level/Player", "Player" (relative to the scene root) or "." |
+| `scene` | string | yes | e.g. "res://scenes/Enemy.scene.json" |
+| `name` | string |  |  |
+| `props` | object |  |  |
+| `index` | integer |  |  |
+
+## attach_script
+
+Attaches a loaded script to a node (script's base type must match the node type). Pass script: null to detach.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Node path: "/Level/Player", "Player" (relative to the scene root) or "." |
+| `script` | string \| null | yes |  |
+
+## connect_signal
+
+Connects a signal to a method on a node (saved with the scene). The target method must exist in the target's script.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `from` | string | yes | Node path: "/Level/Player", "Player" (relative to the scene root) or "." |
+| `signal` | string | yes |  |
+| `to` | any | yes |  |
+| `method` | string | yes |  |
+| `oneShot` | boolean |  |  |
+| `deferred` | boolean |  |  |
+
+## disconnect_signal
+
+Removes a signal connection.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `from` | string | yes | Node path: "/Level/Player", "Player" (relative to the scene root) or "." |
+| `signal` | string | yes |  |
+| `to` | any | yes |  |
+| `method` | string | yes |  |
+
+## add_to_group
+
+Adds a node to a group (groups are saved; use them to tag enemies, pickups, ...).
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Node path: "/Level/Player", "Player" (relative to the scene root) or "." |
+| `group` | string | yes |  |
+
+## remove_from_group
+
+Removes a node from a group.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Node path: "/Level/Player", "Player" (relative to the scene root) or "." |
+| `group` | string | yes |  |
+
+## undo
+
+Undoes the last edit.
+
+No arguments.
+
+## redo
+
+Redoes the last undone edit.
+
+No arguments.
+
+## play
+
+Starts the game from the edited scene (or another scene file). By default it's paused until you call step (deterministic). realtime: true runs it live in the browser for a human to play.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `scene` | string |  |  |
+| `realtime` | boolean |  |  |
+
+## stop
+
+Stops the game. The edited scene is unchanged by anything that happened in the game.
+
+No arguments.
+
+## step
+
+Advances the running game by N physics frames (60 per second). Returns new log lines (prints, errors) and the state of any watched nodes.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `frames` | integer 0..36000 |  |  Default `1`. |
+| `watch` | string[] |  | Reported after stepping. A node path ("Player") gives position, velocity, floor, text...; "Path.member" gives one value ("Hud/Score.text", "Player.coins", "Player.isOnFloor"). |
+
+## send_input
+
+Presses (pressed: true, default) or releases an input action in the running game. It stays held until released. Takes effect on the next step.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `action` | string | yes | e.g. "jump", "move_right" |
+| `pressed` | boolean |  |  |
+
+## get_logs
+
+Log entries (print output, warnings, script errors with node paths). Each entry has a #number; pass since to get only newer ones.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `since` | integer |  |  |
+| `level` | "info" \| "warn" \| "error" |  |  |
+
+_Read-only._
+
+## screenshot
+
+PNG of the running game, or of the edited scene as the game camera sees it. Needs a browser tab (the editor or the player) to be open. collisions: true outlines collision shapes.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `collisions` | boolean |  |  |
+
+_Read-only._
+
+## Server instructions
+
+Sent to the agent when it connects (MCP `instructions`):
+
+```text
+Loom is a 2D game engine. Games are trees of nodes (Godot-style) saved as .scene.json files, with behavior in TypeScript scripts.
+
+Workflow: get_status -> new_scene/open_scene -> add_node/set_prop/write_script/attach_script/connect_signal -> save_scene -> play -> send_input/step(frames, watch) -> get_tree(source:"game") / screenshot -> stop -> fix -> repeat.
+
+Key facts:
+- Paths: "/Level/Player" (absolute, starts with the scene root's name) or "Player" (relative to the scene root). "." is the root.
+- Y points down, units are pixels, rotation is radians. Gravity defaults to (0, 980).
+- Props are a node's saved configuration. JSON values: numbers, strings, booleans, vectors as [x, y], colors as "#rrggbb".
+- Physics bodies need CollisionShape2D children (shape "rectangle" | "circle" | "capsule", size/radius/height).
+- CharacterBody2D: set velocity, call this.moveAndSlide() in physicsProcess; isOnFloor(), getFloorCollider(), getPlatformVelocity(), getRealVelocity(), getSlideCollision(i).
+- Moving platforms: AnimatableBody2D, moved by setting position in its physicsProcess; characters standing on it ride along. Conveyors: StaticBody2D.constantLinearVelocity.
+- Bouncy walls: StaticBody2D and RigidBody2D have bounce (0..1, larger of the two wins) and friction (smaller wins).
+- Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
+- ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
+- HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
+- Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").
+- The human may have the Loom editor open (get_status says so): your edits show up live there, and they can edit too. When they say "this" or "the selected node", get_status shows the editor selection. Their unsaved edits are part of the scene you see.
+- The game only advances when you call step (play defaults to manual stepping), so runs are deterministic.
+- Input actions come from loom.project.json: move_left, move_right, move_up, move_down, jump, ui_accept, ...
+
+Script format (one exported class per file, extending a node type; file scripts/Player.ts -> class Player):
+  import { CharacterBody2D, Input, prop, signal } from "@loom/runtime";
+  export class Player extends CharacterBody2D {
+    @prop speed = 200;                 // saved, editable, per-instance overridable
+    @prop({ min: 0 }) jumpVelocity = 450;
+    died = signal<[cause: string]>();  // typed signal
+    ready() { this.$<Area2D>("Hitbox").bodyEntered.connect(this.onHit); }
+    physicsProcess(delta: number) {
+      if (!this.isOnFloor()) this.velocity.y += 980 * delta;
+      if (Input.isActionJustPressed("jump") && this.isOnFloor()) this.velocity.y = -this.jumpVelocity;
+      this.velocity.x = Input.getAxis("move_left", "move_right") * this.speed;
+      this.moveAndSlide();
+    }
+    onHit = (body: Node2D) => { if (body.isInGroup("enemies")) this.died.emit("enemy"); };
+  }
+Lifecycle: enterTree (top-down), ready (bottom-up, children first), physicsProcess(delta) at 60 Hz, process(delta) per frame, exitTree. queueFree() deletes at end of frame. print(...) writes to get_logs. Use list_node_types for every type's props and signals.
+```
+
+---
+
+<!-- docs/reference/nodes/Node.md -->
+
+# Node
+
+**Inherited by:** [CanvasItem](CanvasItem.md), [CanvasLayer](CanvasLayer.md), [Timer](Timer.md)
+
+Base node. No transform; use for grouping and pure logic.
+
+Base of every node. Dimension-agnostic: no transform, no rendering.
+
+## Props
+
+| Prop | Type | Default | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `processMode` | enum | `"inherit"` | "inherit" \| "pausable" \| "whenPaused" \| "always" \| "disabled" | Whether the node runs while `tree.paused` is set. "inherit" takes the parent's mode (the root counts as "pausable"). |
+| `processPriority` | int | `0` |  | Lower runs process() earlier among nodes; ties keep tree order. |
+| `processPhysicsPriority` | int | `0` |  | Lower runs physicsProcess() earlier among nodes; ties keep tree order. |
+| `uniqueName` | bool | `false` |  | Lets other nodes in this scene find it with `%Name`. |
+
+## Signals
+
+- `treeEntered()`
+- `treeExiting()`
+
+## Methods and properties
+
+- `id: string` — Stable id. Preserved through save/load and rename.
+- `typeName: string` (read-only)
+- `nativeTypeName: string` (read-only) — Name of the built-in type this node is (scripts report their base type).
+- `scriptPath: string | null` (read-only)
+- `name: string`
+- `is(type: string | (abstract new (...args: never[]) => Node)): boolean` — True if `type` is this node's type or one of its base types (built-in or script class name).
+- `getParent<T extends Node = Node>(): T | null`
+- `getChildren(): readonly Node[]`
+- `getChildCount(): number`
+- `getChild<T extends Node = Node>(index: number): T`
+- `getIndex(): number`
+- `getTree(): SceneTree`
+- `isInsideTree(): boolean`
+- `isNodeReady(): boolean`
+- `isAncestorOf(node: Node): boolean`
+- `addChild(child: Node, options?: { index?: number | undefined; }): Node`
+- `removeChild(child: Node): void`
+- `moveChild(child: Node, toIndex: number): void`
+- `reparent(newParent: Node, options?: { index?: number | undefined; }): void`
+- `uniqueChildName(base: string): string` — Name that's unique among this node's children (appends 2, 3, ... on collision).
+- `getPath(): string` — Absolute path in the tree ("/Level/Player"), or a relative chain if not in a tree.
+- `getPathTo(node: Node): string` — Path from `this` to `node` (e.g. "Hitbox", "../Enemy").
+- `getNode<T extends Node = Node>(path: string): T` — Node at `path`, or throws an error naming the closest match. Alias: `$`.
+- `$<T extends Node = Node>(path: string): T` — Shorthand for getNode: `this.$<Area2D>("Hitbox")`.
+- `getNodeOrNull<T extends Node = Node>(path: string): T | null`
+- `hasNode(path: string): boolean`
+- `findChild<T extends Node = Node>(pattern: string, recursive?: boolean): T | null`
+- `findChildren<T extends Node = Node>(pattern?: string, type?: string | undefined, recursive?: boolean): T[]`
+- `addToGroup(group: string): void`
+- `removeFromGroup(group: string): void`
+- `isInGroup(group: string): boolean`
+- `getGroups(): string[]`
+- `getSignals(): ReadonlyMap<string, Signal<unknown[]>>` — All signals declared on this node, by name.
+- `getSignal(name: string): Signal<unknown[]>`
+- `hasSignal(name: string): boolean`
+- `requestReady(): void` — Makes ready() run again the next time this node enters the tree.
+- `queueFree(): void` — Frees this node at the end of the current frame. Safe to call during iteration and signal handlers.
+- `isQueuedForDeletion(): boolean`
+- `free(): void` — Frees this node and its children immediately. Prefer queueFree() inside game logic.
+- `callDeferred(fn: () => void): void` — Calls `fn` at the end of the current frame.
+- `toString(): string`
+
+### Lifecycle hooks
+
+Define these in a script; you don't call `super`. Order is the same as Godot's.
+
+- `enterTree()` — added to the tree. Top-down (parent before children).
+- `ready()` — once, after the node and all its children entered. Bottom-up (children first).
+- `process(delta: number)` — every rendered frame.
+- `physicsProcess(delta: number)` — every fixed physics step (60 Hz by default).
+- `input(event: InputEvent)` / `unhandledInput(event: InputEvent)` — input events, reverse tree order.
+- `exitTree()` — removed from the tree. Bottom-up.
+
+---
+
+<!-- docs/reference/nodes/CanvasItem.md -->
+
+# CanvasItem
+
+**Inherits:** [Node](Node.md)
+
+**Inherited by:** [Node2D](Node2D.md)
+
+_Abstract: can't be added to a scene; use one of the types that inherit it._
+
+Base for anything drawn in 2D (visible, modulate, zIndex).
+
+Base for everything drawn in 2D. Has no transform itself; see Node2D.
+
+## Props
+
+| Prop | Type | Default | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `visible` | bool | `true` |  | Hidden items and their children aren't drawn (they still run and collide). |
+| `modulate` | color | `"#ffffffff"` |  | Tint applied to this item and its children. |
+| `zIndex` | int | `0` | min -4096, max 4096 | Draw order: higher draws on top. Relative to the parent's zIndex. |
+
+Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md).
+
+## Signals
+
+Inherited: `treeEntered`, `treeExiting`.
+
+## Methods and properties
+
+- `show(): void`
+- `hide(): void`
+- `isVisibleInTree(): boolean`
+- `getEffectiveZIndex(): number` — zIndex after adding ancestors' zIndex.
+- `getEffectiveModulate(): Color` — Product of this item's and its ancestors' modulate.
+- `getGlobalTransform(): Transform2D` — Global transform. CanvasItem itself has none (identity); Node2D overrides.
+- `getGlobalMousePosition(): Vector2` — Mouse position in world coordinates (accounts for the current camera).
+
+Also everything from [Node](Node.md).
+
+---
+
+<!-- docs/reference/nodes/Node2D.md -->
+
+# Node2D
+
+**Inherits:** [CanvasItem](CanvasItem.md) < [Node](Node.md)
+
+**Inherited by:** [Sprite2D](Sprite2D.md), [ColorRect](ColorRect.md), [Label](Label.md), [Camera2D](Camera2D.md), [CollisionObject2D](CollisionObject2D.md), [CollisionShape2D](CollisionShape2D.md)
+
+2D transform (position, rotation, scale). Base of all 2D nodes.
+
+A 2D node with a transform. Y points down; rotation is in radians (clockwise on screen).
+
+## Props
+
+| Prop | Type | Default | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `position` | vector2 | `[0,0]` |  |  |
+| `rotation` | float | `0` | radians, degrees in the inspector |  |
+| `scale` | vector2 | `[1,1]` |  |  |
+| `skew` | float | `0` | radians, degrees in the inspector |  |
+
+Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md); `visible`, `modulate`, `zIndex` from [CanvasItem](CanvasItem.md).
+
+## Signals
+
+Inherited: `treeEntered`, `treeExiting`.
+
+## Methods and properties
+
+- `rotationDegrees: number`
+- `getTransform(): Transform2D` — Local transform (relative to the parent).
+- `getGlobalTransform(): Transform2D` — Global transform. CanvasItem itself has none (identity); Node2D overrides.
+- `globalPosition: Vector2`
+- `globalRotation: number`
+- `globalScale: Vector2` (read-only)
+- `setGlobalTransform(t: Transform2D): void` — Sets the global transform (position, rotation, scale).
+- `toLocal(globalPoint: Vector2): Vector2` — Converts a global point to this node's local space.
+- `toGlobal(localPoint: Vector2): Vector2` — Converts a local point to global space.
+- `translate(offset: Vector2): void`
+- `globalTranslate(offset: Vector2): void`
+- `rotate(radians: number): void`
+- `lookAt(point: Vector2): void` — Rotates so +X points at `point` (global).
+- `getAngleTo(point: Vector2): number`
+
+Also everything from [CanvasItem](CanvasItem.md).
+
+---
+
+<!-- docs/reference/nodes/Sprite2D.md -->
+
+# Sprite2D
+
+**Inherits:** [Node2D](Node2D.md) < [CanvasItem](CanvasItem.md) < [Node](Node.md)
+
+Draws a texture or one frame of a sprite sheet.
+
+Draws a texture, optionally one frame of a sprite sheet.
+
+## Props
+
+| Prop | Type | Default | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `texture` | resource | `null` | Texture resource | Image to draw (`res://assets/...png`). |
+| `centered` | bool | `true` |  | Draw centered on the node's position (otherwise the top-left corner is at the position). |
+| `offset` | vector2 | `[0,0]` |  | Drawing offset from the node's position, in pixels. |
+| `flipH` | bool | `false` |  | Mirror horizontally. |
+| `flipV` | bool | `false` |  | Mirror vertically. |
+| `hframes` | int | `1` | min 1 | Sprite sheet columns. |
+| `vframes` | int | `1` | min 1 | Sprite sheet rows. |
+| `frame` | int | `0` | min 0 | Current frame index in the sheet (row-major). |
+
+Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md); `visible`, `modulate`, `zIndex` from [CanvasItem](CanvasItem.md); `position`, `rotation`, `scale`, `skew` from [Node2D](Node2D.md).
+
+## Signals
+
+Inherited: `treeEntered`, `treeExiting`.
+
+## Methods and properties
+
+None of its own.
+
+Also everything from [Node2D](Node2D.md).
+
+---
+
+<!-- docs/reference/nodes/ColorRect.md -->
+
+# ColorRect
+
+**Inherits:** [Node2D](Node2D.md) < [CanvasItem](CanvasItem.md) < [Node](Node.md)
+
+Solid-color rectangle, centered by default; cornerRadius rounds it (half the size = circle). Good for prototyping without art.
+
+A solid rectangle, optionally with rounded corners (cornerRadius at half the size makes a circle or pill). Useful for prototyping without art. Unlike Godot's ColorRect (a Control), this is a Node2D and is centered on its position by default.
+
+## Props
+
+| Prop | Type | Default | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `size` | vector2 | `[32,32]` |  | Width and height in pixels. |
+| `color` | color | `"#ffffffff"` |  |  |
+| `centered` | bool | `true` |  | Centered on the position (otherwise the top-left corner is at the position). |
+| `cornerRadius` | float | `0` | min 0 | Rounds the corners (pixels). Half the smaller side gives a circle (square size) or a pill. |
+
+Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md); `visible`, `modulate`, `zIndex` from [CanvasItem](CanvasItem.md); `position`, `rotation`, `scale`, `skew` from [Node2D](Node2D.md).
+
+## Signals
+
+Inherited: `treeEntered`, `treeExiting`.
+
+## Methods and properties
+
+None of its own.
+
+Also everything from [Node2D](Node2D.md).
+
+---
+
+<!-- docs/reference/nodes/Label.md -->
+
+# Label
+
+**Inherits:** [Node2D](Node2D.md) < [CanvasItem](CanvasItem.md) < [Node](Node.md)
+
+Draws text.
+
+Draws text. The node's position is the text's top-left corner, or its anchor per `horizontalAlignment`.
+
+## Props
+
+| Prop | Type | Default | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `text` | string | `""` | multiline |  |
+| `fontSize` | int | `16` | min 1 |  |
+| `color` | color | `"#ffffffff"` |  |  |
+| `horizontalAlignment` | enum | `"left"` | "left" \| "center" \| "right" |  |
+| `font` | resource | `null` | Font resource |  |
+
+Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md); `visible`, `modulate`, `zIndex` from [CanvasItem](CanvasItem.md); `position`, `rotation`, `scale`, `skew` from [Node2D](Node2D.md).
+
+## Signals
+
+Inherited: `treeEntered`, `treeExiting`.
+
+## Methods and properties
+
+None of its own.
+
+Also everything from [Node2D](Node2D.md).
+
+---
+
+<!-- docs/reference/nodes/Camera2D.md -->
+
+# Camera2D
+
+**Inherits:** [Node2D](Node2D.md) < [CanvasItem](CanvasItem.md) < [Node](Node.md)
+
+Current camera's position is the screen center. Supports zoom, limits, smoothing.
+
+The view into the world. The current camera's position is the center of the screen. zoom > 1 zooms in (Godot 4 convention).
+
+## Props
+
+| Prop | Type | Default | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `enabled` | bool | `true` |  | An enabled camera can become current; the first enabled one in tree order is used unless makeCurrent() picks another. |
+| `zoom` | vector2 | `[1,1]` |  | Magnification: (2, 2) shows things twice as big. |
+| `offset` | vector2 | `[0,0]` |  | Screen-space shift of the view, in pixels. |
+| `limitLeft` | int | `-10000000` |  | World-space edges the view never scrolls past. |
+| `limitTop` | int | `-10000000` |  |  |
+| `limitRight` | int | `10000000` |  |  |
+| `limitBottom` | int | `10000000` |  |  |
+| `positionSmoothingEnabled` | bool | `false` |  | Follow the node's position smoothly instead of snapping. |
+| `positionSmoothingSpeed` | float | `5` | min 0 | How fast smoothing catches up (higher is snappier). |
+
+Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md); `visible`, `modulate`, `zIndex` from [CanvasItem](CanvasItem.md); `position`, `rotation`, `scale`, `skew` from [Node2D](Node2D.md).
+
+## Signals
+
+Inherited: `treeEntered`, `treeExiting`.
+
+## Methods and properties
+
+- `makeCurrent(): void` — Makes this the camera used for rendering.
+- `isCurrent(): boolean`
+- `static getCurrent(tree: SceneTree): Camera2D | null` — The camera used for rendering: the one made current, else the first enabled camera in tree order.
+- `getScreenCenterPosition(): Vector2` — World point at the center of the screen, after smoothing, offset and limits.
+
+Also everything from [Node2D](Node2D.md).
+
+---
+
+<!-- docs/reference/nodes/CanvasLayer.md -->
+
+# CanvasLayer
+
+**Inherits:** [Node](Node.md)
+
+Draws its children in screen space, ignoring the camera. Use for HUDs and menus.
+
+Draws its CanvasItem children in screen space, unaffected by the camera. Use it for HUDs and menus. Higher `layer` draws on top; the world is layer 0.
+
+## Props
+
+| Prop | Type | Default | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `layer` | int | `1` | min -128, max 128 |  |
+| `offset` | vector2 | `[0,0]` |  |  |
+| `visible` | bool | `true` |  |  |
+
+Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md).
+
+## Signals
+
+Inherited: `treeEntered`, `treeExiting`.
+
+## Methods and properties
+
+- `static of(node: Node): CanvasLayer | null` — The CanvasLayer a node draws in, or null for the world.
+
+Also everything from [Node](Node.md).
+
+---
+
+<!-- docs/reference/nodes/Timer.md -->
+
+# Timer
+
+**Inherits:** [Node](Node.md)
+
+Emits timeout after waitTime seconds (optionally repeating).
+
+Counts down and emits `timeout`.
+
+## Props
+
+| Prop | Type | Default | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `waitTime` | float | `1` | min 0.001 | Seconds between start() and timeout. |
+| `oneShot` | bool | `false` |  | Stop after the first timeout instead of repeating. |
+| `autostart` | bool | `false` |  | Start automatically when the timer enters the tree. |
+| `processCallback` | enum | `"idle"` | "idle" \| "physics" | Count down in process ("idle") or physicsProcess ("physics"). |
+
+Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md).
+
+## Signals
+
+- `timeout()`
+
+Inherited: `treeEntered`, `treeExiting`.
+
+## Methods and properties
+
+- `paused: boolean`
+- `timeLeft: number` (read-only)
+- `start(time?: number | undefined): void`
+- `stop(): void`
+- `isStopped(): boolean`
+
+Also everything from [Node](Node.md).
+
+---
+
+<!-- docs/reference/nodes/CollisionObject2D.md -->
+
+# CollisionObject2D
+
+**Inherits:** [Node2D](Node2D.md) < [CanvasItem](CanvasItem.md) < [Node](Node.md)
+
+**Inherited by:** [StaticBody2D](StaticBody2D.md), [RigidBody2D](RigidBody2D.md), [CharacterBody2D](CharacterBody2D.md), [Area2D](Area2D.md)
+
+_Abstract: can't be added to a scene; use one of the types that inherit it._
+
+Base of physics bodies and areas.
+
+Base of bodies and areas. Its CollisionShape2D children define its shape.
+
+## Props
+
+| Prop | Type | Default | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `collisionLayer` | int | `1` | min 0, max 65535 | Layers this object is in (bitmask, layers 1-16). |
+| `collisionMask` | int | `1` | min 0, max 65535 | Layers this object detects/collides with (bitmask, layers 1-16). |
+
+Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md); `visible`, `modulate`, `zIndex` from [CanvasItem](CanvasItem.md); `position`, `rotation`, `scale`, `skew` from [Node2D](Node2D.md).
+
+## Signals
+
+Inherited: `treeEntered`, `treeExiting`.
+
+## Methods and properties
+
+- `setCollisionLayerValue(layer: number, on: boolean): void`
+- `setCollisionMaskValue(layer: number, on: boolean): void`
+
+Also everything from [Node2D](Node2D.md).
+
+---
+
+<!-- docs/reference/nodes/CollisionShape2D.md -->
+
+# CollisionShape2D
+
+**Inherits:** [Node2D](Node2D.md) < [CanvasItem](CanvasItem.md) < [Node](Node.md)
+
+Gives its parent body/area a rectangle, circle or capsule shape.
+
+Gives its parent body or area a shape. The shape is centered on this node's position. Unlike Godot (where the shape is a separate resource), the shape is configured directly here.
+
+## Props
+
+| Prop | Type | Default | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `shape` | enum | `"rectangle"` | "rectangle" \| "circle" \| "capsule" |  |
+| `size` | vector2 | `[32,32]` |  | Rectangle size (shape = "rectangle"). |
+| `radius` | float | `16` | min 0 | Circle/capsule radius. |
+| `height` | float | `48` | min 0 | Capsule total height (shape = "capsule"). |
+| `disabled` | bool | `false` |  |  |
+
+Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md); `visible`, `modulate`, `zIndex` from [CanvasItem](CanvasItem.md); `position`, `rotation`, `scale`, `skew` from [Node2D](Node2D.md).
+
+## Signals
+
+Inherited: `treeEntered`, `treeExiting`.
+
+## Methods and properties
+
+None of its own.
+
+Also everything from [Node2D](Node2D.md).
+
+---
+
+<!-- docs/reference/nodes/StaticBody2D.md -->
+
+# StaticBody2D
+
+**Inherits:** [CollisionObject2D](CollisionObject2D.md) < [Node2D](Node2D.md) < [CanvasItem](CanvasItem.md) < [Node](Node.md)
+
+**Inherited by:** [AnimatableBody2D](AnimatableBody2D.md)
+
+Physics body that doesn't move by itself (floors, walls). friction/bounce set its surface; constantLinearVelocity makes a conveyor.
+
+A body that doesn't move on its own (floors, walls). Moving it in code teleports it; use AnimatableBody2D for moving platforms. `constantLinearVelocity` makes it a conveyor belt.
+
+## Props
+
+| Prop | Type | Default | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `friction` | float | `1` | min 0 | Surface friction (combined with the other body's: the smaller wins). |
+| `bounce` | float | `0` | min 0, max 1 | Bounciness 0..1 (combined with the other body's: the larger wins). |
+| `constantLinearVelocity` | vector2 | `[0,0]` |  | Carries characters standing on it at this velocity without moving itself (conveyor belts). |
+
+Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md); `visible`, `modulate`, `zIndex` from [CanvasItem](CanvasItem.md); `position`, `rotation`, `scale`, `skew` from [Node2D](Node2D.md); `collisionLayer`, `collisionMask` from [CollisionObject2D](CollisionObject2D.md).
+
+## Signals
+
+Inherited: `treeEntered`, `treeExiting`.
+
+## Methods and properties
+
+- `updatePhysicsParams(): void` — Re-applies friction/bounce after changing them at runtime.
+
+Also everything from [CollisionObject2D](CollisionObject2D.md).
+
+---
+
+<!-- docs/reference/nodes/AnimatableBody2D.md -->
+
+# AnimatableBody2D
+
+**Inherits:** [StaticBody2D](StaticBody2D.md) < [CollisionObject2D](CollisionObject2D.md) < [Node2D](Node2D.md) < [CanvasItem](CanvasItem.md) < [Node](Node.md)
+
+Body you move from code (moving platforms, doors, elevators). Set position in physicsProcess; CharacterBody2Ds standing on it ride along.
+
+A static body you move from code (moving platforms, doors, elevators). Unlike StaticBody2D it moves smoothly through the physics world, and CharacterBody2Ds standing on it ride along. Move it by setting `position` in physicsProcess.
+
+## Props
+
+None of its own.
+
+Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md); `visible`, `modulate`, `zIndex` from [CanvasItem](CanvasItem.md); `position`, `rotation`, `scale`, `skew` from [Node2D](Node2D.md); `collisionLayer`, `collisionMask` from [CollisionObject2D](CollisionObject2D.md); `friction`, `bounce`, `constantLinearVelocity` from [StaticBody2D](StaticBody2D.md).
+
+## Signals
+
+Inherited: `treeEntered`, `treeExiting`.
+
+## Methods and properties
+
+- `getPlatformVelocity(): Vector2` — Velocity of the platform during the last physics step (pixels/second).
+
+Also everything from [StaticBody2D](StaticBody2D.md).
+
+---
+
+<!-- docs/reference/nodes/RigidBody2D.md -->
+
+# RigidBody2D
+
+**Inherits:** [CollisionObject2D](CollisionObject2D.md) < [Node2D](Node2D.md) < [CanvasItem](CanvasItem.md) < [Node](Node.md)
+
+Body simulated by physics (gravity, impulses, collisions).
+
+A body moved by the physics simulation (gravity, forces, collisions).
+
+## Props
+
+| Prop | Type | Default | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `mass` | float | `1` | min 0.001 | Mass in kilograms-equivalent; affects impulses and collisions with other rigid bodies. |
+| `gravityScale` | float | `1` |  | Multiplier on the project gravity. 0 floats. |
+| `linearDamp` | float | `0` | min 0 | Slows linear motion over time (air drag). |
+| `angularDamp` | float | `0` | min 0 | Slows rotation over time. |
+| `lockRotation` | bool | `false` |  | Never rotate from collisions. |
+| `friction` | float | `1` | min 0 |  |
+| `bounce` | float | `0` | min 0, max 1 |  |
+| `initialVelocity` | vector2 | `[0,0]` |  | Initial velocity when the body enters the tree. Read/write the live value with linearVelocity. |
+
+Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md); `visible`, `modulate`, `zIndex` from [CanvasItem](CanvasItem.md); `position`, `rotation`, `scale`, `skew` from [Node2D](Node2D.md); `collisionLayer`, `collisionMask` from [CollisionObject2D](CollisionObject2D.md).
+
+## Signals
+
+Inherited: `treeEntered`, `treeExiting`.
+
+## Methods and properties
+
+- `linearVelocity: Vector2`
+- `angularVelocity: number`
+- `applyCentralImpulse(impulse: Vector2): void`
+- `applyImpulse(impulse: Vector2, offset?: Vector2): void` — Impulse at an offset from the body's origin (global orientation).
+- `updatePhysicsParams(): void` — Re-applies mass/damping/friction after changing them at runtime.
+
+Also everything from [CollisionObject2D](CollisionObject2D.md).
+
+---
+
+<!-- docs/reference/nodes/CharacterBody2D.md -->
+
+# CharacterBody2D
+
+**Inherits:** [CollisionObject2D](CollisionObject2D.md) < [Node2D](Node2D.md) < [CanvasItem](CanvasItem.md) < [Node](Node.md)
+
+Body moved by code: set velocity, call moveAndSlide(). Use for players and enemies.
+
+A body moved by code with collision response: set `velocity`, call `moveAndSlide()` in physicsProcess.
+
+## Props
+
+| Prop | Type | Default | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `velocity` | vector2 | `[0,0]` |  | Pixels/second. Set it, then call moveAndSlide(); moveAndSlide removes the part that pushed into surfaces. |
+| `upDirection` | vector2 | `[0,-1]` |  | Which way is up for isOnFloor/isOnCeiling. (0, -1) is up on screen. |
+| `floorMaxAngle` | float | `0.785398` | min 0, max 1.5707963267948966, radians, degrees in the inspector | Max slope (radians) still considered floor. |
+| `floorSnapLength` | float | `1` | min 0 | Keeps the body glued to the floor when walking down slopes/steps (pixels). |
+
+Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md); `visible`, `modulate`, `zIndex` from [CanvasItem](CanvasItem.md); `position`, `rotation`, `scale`, `skew` from [Node2D](Node2D.md); `collisionLayer`, `collisionMask` from [CollisionObject2D](CollisionObject2D.md).
+
+## Signals
+
+Inherited: `treeEntered`, `treeExiting`.
+
+## Methods and properties
+
+- `moveAndSlide(): boolean` — Moves by `velocity * delta`, sliding along surfaces. Updates `velocity` (removing the part that pushed into surfaces) and the floor/wall/ceiling state. Returns true if it collided.
+- `isOnFloor(): boolean`
+- `isOnWall(): boolean`
+- `isOnCeiling(): boolean`
+- `isOnFloorOnly(): boolean`
+- `getFloorNormal(): Vector2`
+- `getWallNormal(): Vector2`
+- `getSlideCollisionCount(): number`
+- `getSlideCollision(i: number): KinematicCollision2D`
+- `getLastSlideCollision(): KinematicCollision2D | null`
+- `getLastMotion(): Vector2`
+- `getFloorCollider(): CollisionObject2D | null` — The body this character stands on (after moveAndSlide), or null.
+- `getPlatformVelocity(): Vector2` — Velocity of what the character stands on (moving platform, conveyor), pixels/second.
+- `getRealVelocity(): Vector2` — How fast the character actually moved during the last moveAndSlide (after collisions), pixels/second.
+
+Also everything from [CollisionObject2D](CollisionObject2D.md).
+
+---
+
+<!-- docs/reference/nodes/Area2D.md -->
+
+# Area2D
+
+**Inherits:** [CollisionObject2D](CollisionObject2D.md) < [Node2D](Node2D.md) < [CanvasItem](CanvasItem.md) < [Node](Node.md)
+
+Detects overlapping bodies/areas (bodyEntered, areaEntered). Doesn't block movement.
+
+Detects bodies and other areas overlapping it. Doesn't block movement.
+
+## Props
+
+| Prop | Type | Default | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `monitoring` | bool | `true` |  | Detect bodies and areas entering (emit the signals). |
+| `monitorable` | bool | `true` |  | Other areas can detect this one. |
+
+Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md); `visible`, `modulate`, `zIndex` from [CanvasItem](CanvasItem.md); `position`, `rotation`, `scale`, `skew` from [Node2D](Node2D.md); `collisionLayer`, `collisionMask` from [CollisionObject2D](CollisionObject2D.md).
+
+## Signals
+
+- `bodyEntered(body: CollisionObject2D)`
+- `bodyExited(body: CollisionObject2D)`
+- `areaEntered(area: Area2D)`
+- `areaExited(area: Area2D)`
+
+Inherited: `treeEntered`, `treeExiting`.
+
+## Methods and properties
+
+- `getOverlappingBodies(): CollisionObject2D[]`
+- `getOverlappingAreas(): Area2D[]`
+- `hasOverlappingBodies(): boolean`
+- `overlapsBody(body: CollisionObject2D): boolean`
+
+Also everything from [CollisionObject2D](CollisionObject2D.md).
+
+---
+
+<!-- docs/reference/api/Vector2.md -->
+
+# Vector2
+
+Mutable 2D vector. Y points down. Methods without `InPlace` return new vectors;
+`InPlace` variants mutate `this` and return it (use them in hot paths).
+
+## Constructor
+
+- `new Vector2(x?: number, y?: number)`
+
+## Methods
+
+- `clone(): Vector2`
+- `set(x: number, y: number): this`
+- `copyFrom(v: Readonly<Vector2>): this`
+- `add(v: Readonly<Vector2>): Vector2`
+- `sub(v: Readonly<Vector2>): Vector2`
+- `mul(s: number | Readonly<Vector2>): Vector2`
+- `div(s: number | Readonly<Vector2>): Vector2`
+- `neg(): Vector2`
+- `addInPlace(v: Readonly<Vector2>): this`
+- `subInPlace(v: Readonly<Vector2>): this`
+- `mulInPlace(s: number): this`
+- `dot(v: Readonly<Vector2>): number`
+- `cross(v: Readonly<Vector2>): number`
+- `length(): number`
+- `lengthSquared(): number`
+- `distanceTo(v: Readonly<Vector2>): number`
+- `distanceSquaredTo(v: Readonly<Vector2>): number`
+- `normalized(): Vector2`
+- `angle(): number` — Angle of this vector in radians, measured from +X toward +Y (clockwise on screen).
+- `angleTo(v: Readonly<Vector2>): number`
+- `angleToPoint(p: Readonly<Vector2>): number`
+- `directionTo(p: Readonly<Vector2>): Vector2`
+- `rotated(angle: number): Vector2`
+- `lerp(to: Readonly<Vector2>, t: number): Vector2`
+- `moveToward(to: Readonly<Vector2>, delta: number): Vector2`
+- `limitLength(max?: number): Vector2`
+- `slide(normal: Readonly<Vector2>): Vector2` — Removes the component along `normal` (normal must be unit length).
+- `bounce(normal: Readonly<Vector2>): Vector2`
+- `abs(): Vector2`
+- `floor(): Vector2`
+- `round(): Vector2`
+- `isEqualApprox(v: Readonly<Vector2>): boolean`
+- `isZeroApprox(): boolean`
+- `equals(v: Readonly<Vector2>): boolean`
+- `toArray(): [number, number]`
+- `toString(): string`
+
+## Static
+
+- `static ZERO: Readonly<Vector2>` (read-only)
+- `static ONE: Readonly<Vector2>` (read-only)
+- `static UP: Readonly<Vector2>` (read-only)
+- `static DOWN: Readonly<Vector2>` (read-only)
+- `static LEFT: Readonly<Vector2>` (read-only)
+- `static RIGHT: Readonly<Vector2>` (read-only)
+- `static fromAngle(angle: number, length?: number): Vector2`
+
+---
+
+<!-- docs/reference/api/Rect2.md -->
+
+# Rect2
+
+Axis-aligned rectangle: `position` is the top-left corner (Y-down).
+
+## Constructor
+
+- `new Rect2(position?: Vector2, size?: Vector2)`
+
+## Properties
+
+- `end: Vector2` (read-only)
+
+## Methods
+
+- `getCenter(): Vector2`
+- `hasPoint(p: Readonly<Vector2>): boolean`
+- `intersects(r: Readonly<Rect2>): boolean`
+- `grow(by: number): Rect2`
+- `clone(): Rect2`
+
+## Static
+
+- `static fromXYWH(x: number, y: number, w: number, h: number): Rect2`
+
+---
+
+<!-- docs/reference/api/Transform2D.md -->
+
+# Transform2D
+
+2D affine transform as a 2x3 matrix: x' = a*x + c*y + tx, y' = b*x + d*y + ty.
+
+## Constructor
+
+- `new Transform2D(a?: number, b?: number, c?: number, d?: number, tx?: number, ty?: number)`
+
+## Properties
+
+- `origin: Vector2` (read-only)
+
+## Methods
+
+- `setFromParts(px: number, py: number, rotation: number, sx: number, sy: number, skew?: number): this` — Compose from position/rotation/scale/skew, matching Godot's Node2D convention.
+- `copyFrom(t: Readonly<Transform2D>): this`
+- `clone(): Transform2D`
+- `setMultiply(parent: Readonly<Transform2D>, local: Readonly<Transform2D>): this` — this = parent * local (writes into `this`; safe if `this` aliases either argument).
+- `multiply(t: Readonly<Transform2D>): Transform2D`
+- `affineInverse(): Transform2D`
+- `xform(v: Readonly<Vector2>): Vector2`
+- `xformInPlace(v: Vector2): Vector2`
+- `basisXform(v: Readonly<Vector2>): Vector2`
+- `getRotation(): number`
+- `getScale(): Vector2`
+- `getSkew(): number`
+
+## Static
+
+- `static IDENTITY: Readonly<Transform2D>` (read-only)
+
+---
+
+<!-- docs/reference/api/Color.md -->
+
+# Color
+
+RGBA color with float channels in 0..1. Serialized as "#rrggbbaa".
+
+## Constructor
+
+- `new Color(r?: number, g?: number, b?: number, a?: number)`
+
+## Methods
+
+- `toHex(): string`
+- `toRgbNumber(): number` — 0xRRGGBB, for renderers.
+- `lerp(to: Readonly<Color>, t: number): Color`
+- `clone(): Color`
+- `equals(c: Readonly<Color>): boolean`
+- `toString(): string`
+
+## Static
+
+- `static WHITE: Readonly<Color>` (read-only)
+- `static parse(input: string): Color | null` — Accepts "#rgb", "#rgba", "#rrggbb", "#rrggbbaa" or a basic color name. Returns null if invalid.
+- `static fromHex(input: string): Color`
+- `static named(): string[]`
+
+---
+
+<!-- docs/reference/api/Signal.md -->
+
+# Signal
+
+A typed signal. Declare as a field on a node: `died = signal<[cause: string]>()`.
+Emission is synchronous; the listener list is snapshotted, so connecting or
+disconnecting while emitting is safe.
+
+## Properties
+
+- `name: string` — Set by the owning node when it discovers its signals.
+- `emitter: Node | null`
+
+## Methods
+
+- `connect(callback: SignalCallback<Args>, options?: ConnectOptions): void`
+- `disconnect(callback: SignalCallback<Args>): void`
+- `isConnected(callback: SignalCallback<Args>): boolean`
+- `getConnections(): readonly Connection<Args>[]`
+- `emit(...args: Args): void`
+- `describe(): string`
+
+---
+
+<!-- docs/reference/api/SceneTree.md -->
+
+# SceneTree
+
+Owns the node hierarchy and runs the frame loop.
+
+## Constructor
+
+- `new SceneTree(options?: SceneTreeOptions)`
+
+## Properties
+
+- `root: Node` (read-only)
+- `editMode: boolean` (read-only)
+- `physics: PhysicsServer2D | null`
+- `renderer: Renderer | null`
+- `logger: Logger` (read-only)
+- `rng: RandomNumberGenerator` (read-only)
+- `viewportSize: Vector2` (read-only)
+- `physicsTicksPerSecond: number`
+- `maxPhysicsStepsPerFrame: number`
+- `paused: boolean`
+- `debugCollisions: boolean` — Draw collision shapes (renderer debug overlay).
+- `physicsFrames: number` — Physics steps run so far.
+- `processFrames: number` — Process frames run so far.
+- `time: number` — Simulated seconds elapsed.
+- `freedLog: Map<string, number>` (read-only) — Paths of nodes removed with queueFree, and the physics frame it happened (for agent-facing errors).
+- `currentScene: Node | null` (read-only)
+- `physicsDelta: number` (read-only)
+
+## Methods
+
+- `changeSceneToNode(scene: Node): void` — Replaces the current scene with `scene` (the old one is freed).
+- `getNodeById(id: string): Node | null`
+- `getNode<T extends Node = Node>(path: string): T` — Node at an absolute path like "/Level/Player".
+- `getNodeOrNull<T extends Node = Node>(path: string): T | null`
+- `getNodesInGroup<T extends Node = Node>(group: string): T[]` — Nodes in a group, in tree order.
+- `getFirstNodeInGroup<T extends Node = Node>(group: string): T | null`
+- `hasGroup(group: string): boolean`
+- `callGroup(group: string, method: string, ...args: unknown[]): void` — Calls `method(...args)` on every node in the group that has it.
+- `getNodeCount(): number`
+- `advance(elapsed: number): void` — Advance by real elapsed time (seconds). Runs as many fixed physics steps as fit (capped at maxPhysicsStepsPerFrame), then one process frame, then renders.
+- `step(frames?: number): void` — Deterministic stepping: runs exactly `frames` physics steps, each followed by a process frame with the same fixed delta. Same seed + same inputs => same result.
+- `canProcess(n: Node): boolean`
+- `setInputAsHandled(event: InputEvent): void` — Stops the current input event from reaching other nodes.
+- `callDeferred(fn: () => void): void`
+- `flushDeferred(): void` — Runs deferred calls and deletions. Called at the end of each process frame.
+- `onChange(fn: (e: TreeChangeEvent) => void): () => void`
+- `emitChange(e: TreeChangeEvent): void` — Notify listeners (editor panels) that something changed.
+- `dispose(): void` — Frees everything and detaches the physics server and renderer.
+
+---
+
+<!-- docs/reference/api/InputEvent.md -->
+
+# InputEvent
+
+An input event delivered to `input()` / `unhandledInput()` hooks.
+
+## Constructor
+
+- `new InputEvent(kind: InputEventKind, pressed: boolean, actions: readonly string[], code?: string | null, button?: number | null, position?: { x: number; y: number; } | null, echo?: boolean)`
+
+## Methods
+
+- `isAction(action: string): boolean`
+- `isActionPressed(action: string): boolean`
+- `isActionReleased(action: string): boolean`
+
+---
+
+<!-- docs/reference/api/RandomNumberGenerator.md -->
+
+# RandomNumberGenerator
+
+Seeded PRNG (sfc32). Deterministic across platforms. The scene tree owns one (`tree.rng`);
+engine code must use it instead of Math.random so `step(n)` runs are reproducible.
+
+## Constructor
+
+- `new RandomNumberGenerator(seed?: number)`
+
+## Properties
+
+- `seed: number`
+
+## Methods
+
+- `getState(): [number, number, number, number]` — Full internal state, for snapshots.
+- `setState(state: readonly [number, number, number, number]): void`
+- `nextU32(): number`
+- `randf(): number` — Float in [0, 1).
+- `randfRange(min: number, max: number): number`
+- `randiRange(min: number, max: number): number` — Integer in [min, max] inclusive.
+- `randi(): number`
+- `pick<T>(items: readonly T[]): T | undefined`
+
+---
+
+<!-- docs/reference/api/KinematicCollision2D.md -->
+
+# KinematicCollision2D
+
+One collision from the last moveAndSlide(): what was hit, where, and the contact normal. Read with getSlideCollision(i).
+
+## Members
+
+- `normal: Vector2` — Normal pointing away from the obstacle, toward this body.
+- `position: Vector2`
+- `collider: CollisionObject2D | null`
+- `getNormal(): Vector2`
+- `getCollider(): CollisionObject2D | null`
+- `getPosition(): Vector2`
+
+---
+
+<!-- docs/reference/api/Input.md -->
+
+# Input
+
+Global input singleton, like Godot's `Input`. Reads the state of the running scene tree.
+
+Actions are named in `loom.project.json` under `input` (e.g. `"jump": ["Space", "ArrowUp"]`). Keys use `KeyboardEvent.code` names. Input is only available while a scene runs.
+
+## Methods
+
+- `Input.isActionPressed(action: string): boolean`
+- `Input.isActionJustPressed(action: string): boolean`
+- `Input.isActionJustReleased(action: string): boolean`
+- `Input.getActionStrength(action: string): number`
+- `Input.getAxis(negative: string, positive: string): number`
+- `Input.getVector(negX: string, posX: string, negY: string, posY: string): Vector2`
+- `Input.isKeyPressed(code: string): boolean`
+- `Input.getMousePosition(): Vector2`
+
+---
+
+<!-- docs/reference/api/globals.md -->
+
+# Global functions
+
+Import these from `"@loom/runtime"` like everything else.
+
+## Scripting
+
+- `prop(value: undefined, ctx: FieldDecoratorContext): void` / `prop(hints: PropHints): (value: undefined, ctx: FieldDecoratorContext) => void` — Declares a prop: part of a node's configuration (as opposed to runtime state). Props are saved in scene files, can be overridden per instance, appear in the node type's schema (editor inspector, MCP `list_node_types`) and survive hot reload.
+- `signal<Args extends unknown[] = []>(): Signal<Args>` — Create a typed signal field: `died = signal<[cause: string]>()`.
+- `print(...args: unknown[]): void` — Print to the running scene's log (MCP `get_logs`) and the console.
+- `pushWarning(...args: unknown[]): void`
+- `pushError(...args: unknown[]): void`
+- `randf(): number` — Random helpers backed by the running tree's seeded RNG (deterministic).
+- `randfRange(min: number, max: number): number`
+- `randiRange(min: number, max: number): number`
+- `walk(node: Node, fn: (n: Node) => void): void`
+- `getCurrentTree(): SceneTree | null` — The tree whose hooks are running right now (used by print() and Input).
+
+## Math
+
+- `TAU: number`
+- `clamp(v: number, min: number, max: number): number`
+- `lerp(a: number, b: number, t: number): number`
+- `degToRad(deg: number): number`
+- `radToDeg(rad: number): number`
+- `moveToward(from: number, to: number, delta: number): number`
+- `isEqualApprox(a: number, b: number, eps?: number): boolean`
+- `wrapf(v: number, min: number, max: number): number`

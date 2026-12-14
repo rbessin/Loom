@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { baseClassName, classMembers, findClass, formatMembersForTool } from "./api";
 import type { Project } from "./project";
 
 /** Where @loom/runtime's types live: generated .d.ts next to the bundle, or the runtime sources in the repo. */
@@ -101,41 +102,10 @@ export class ScriptTypeChecker {
     const program = this.service?.getProgram();
     if (!program || !this.entry) return null;
     const checker = program.getTypeChecker();
-    const runtimeDir = path.dirname(this.entry);
-    let cls: ts.ClassDeclaration | undefined;
-    for (const sf of program.getSourceFiles()) {
-      if (!path.normalize(sf.fileName).startsWith(path.normalize(runtimeDir))) continue;
-      ts.forEachChild(sf, (n) => {
-        if (!cls && ts.isClassDeclaration(n) && n.name?.text === typeName) cls = n;
-      });
-      if (cls) break;
-    }
+    const cls = findClass(program, path.dirname(this.entry), typeName);
     if (!cls) return null;
-    const hooks = new Set(["enterTree", "exitTree", "ready", "process", "physicsProcess", "input", "unhandledInput"]);
-    const hidden = (m: ts.ClassElement) =>
-      !m.name ||
-      !ts.isIdentifier(m.name) ||
-      m.name.text.startsWith("_") ||
-      hooks.has(m.name.text) ||
-      (ts.getCombinedModifierFlags(m as ts.Declaration) & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected | ts.ModifierFlags.Static)) !== 0 ||
-      ts.getJSDocTags(m).some((t) => t.tagName.text === "internal");
-    const lines: string[] = [];
-    for (const m of cls.members) {
-      if (hidden(m)) continue;
-      const name = (m.name as ts.Identifier).text;
-      const sym = checker.getSymbolAtLocation(m.name!);
-      const doc = sym ? ts.displayPartsToString(sym.getDocumentationComment(checker)).split("\n")[0] : "";
-      let sig: string | null = null;
-      if (ts.isMethodDeclaration(m)) {
-        const s = checker.getSignatureFromDeclaration(m);
-        if (s) sig = `${name}${checker.signatureToString(s)}`;
-      } else if (ts.isGetAccessorDeclaration(m)) {
-        const hasSetter = cls.members.some((o) => ts.isSetAccessorDeclaration(o) && ts.isIdentifier(o.name) && o.name.text === name);
-        sig = `${name}: ${checker.typeToString(checker.getTypeAtLocation(m))}${hasSetter ? "" : " (read-only)"}`;
-      }
-      if (sig) lines.push(`    ${sig}${doc ? `  // ${doc.replace(/\.$/, "")}` : ""}`);
-    }
-    const base = cls.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression.getText();
+    const lines = formatMembersForTool(classMembers(checker, cls));
+    const base = baseClassName(cls);
     const out = lines.length ? [`  methods:`, ...lines] : [];
     if (base) out.push(`  also has everything from ${base} (list_node_types "${base}")`);
     return out.join("\n");
