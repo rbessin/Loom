@@ -4,7 +4,7 @@
 
 The `loom` MCP server (`loom-mcp`, started by `.mcp.json` or `node packages/mcp/dist/cli.js --project <dir>`) exposes these tools. Node arguments are paths (`/Level/Player`, or `Player` relative to the scene root). Errors say what exists instead and what to do next.
 
-[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [delete_file](#delete_file) · [search_assets](#search_assets) · [import_asset](#import_asset) · [create_image_from_svg](#create_image_from_svg) · [create_pixel_sprite](#create_pixel_sprite) · [create_sound](#create_sound) · [create_sprite_frames](#create_sprite_frames) · [preview_asset](#preview_asset) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
+[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [get_script_api](#get_script_api) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [delete_file](#delete_file) · [search_assets](#search_assets) · [import_asset](#import_asset) · [create_image_from_svg](#create_image_from_svg) · [create_pixel_sprite](#create_pixel_sprite) · [create_sound](#create_sound) · [create_sprite_frames](#create_sprite_frames) · [preview_asset](#preview_asset) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
 
 ## get_status
 
@@ -44,6 +44,16 @@ Without arguments: every node type with a one-line description. With type: that 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `type` | string |  | e.g. "CharacterBody2D", or a script class name |
+
+_Read-only._
+
+## get_script_api
+
+The script API beyond node types: Vector2, Rect2, Transform2D, Color, Signal, SceneTree, PackedScene, Tween, PropertyTweener, InputEvent, RandomNumberGenerator, KinematicCollision2D, Input, and the free functions ("globals": print, randf, clamp, ...). SceneTree is getTree(), RandomNumberGenerator is tree.rng. Without name: the list. With name: every constructor, method and property with its signature. Node types are in list_node_types.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string |  | e.g. "Color", "SceneTree", "Input", "globals" |
 
 _Read-only._
 
@@ -463,5 +473,5 @@ Script format (one exported class per file, extending a node type; file scripts/
     }
     onHit = (body: Node2D) => { if (body.isInGroup("enemies")) this.died.emit("enemy"); };
   }
-Lifecycle: enterTree (top-down), ready (bottom-up, children first), physicsProcess(delta) at 60 Hz, process(delta) per frame (both parents before children, in tree order), exitTree. queueFree() deletes at end of frame. print(...) writes to get_logs; import it from "@loom/runtime" like every other API. Use list_node_types for every type's props and signals.
+Lifecycle: enterTree (top-down), ready (bottom-up, children first), physicsProcess(delta) at 60 Hz, process(delta) per frame (both parents before children, in tree order), exitTree. queueFree() deletes at end of frame. print(...) writes to get_logs; import it from "@loom/runtime" like every other API. Use list_node_types for every node type's props and signals, and get_script_api for Vector2, Color, SceneTree, Input, tree.rng and the free functions: look a signature up there instead of guessing.
 ```
