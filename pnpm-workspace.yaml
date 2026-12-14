@@ -1,5 +1,6 @@
 packages:
   - packages/*
+  - bench
 
 onlyBuiltDependencies:
   - esbuild
