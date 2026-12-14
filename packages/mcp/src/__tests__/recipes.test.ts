@@ -249,3 +249,39 @@ describe("docs/recipes", () => {
     expect(crates(await gameTree())).toBe(1);
   });
 });
+
+describe("docs/tutorial", () => {
+  test("first-game: the player runs, reaches the platforms and collects every coin", async () => {
+    const t = parseMarkdown(readFileSync(path.join(DOCS_DIR, "tutorial", "first-game.md"), "utf8"));
+    expect([...t.scripts.keys()].sort()).toEqual(["res://scripts/Coin.ts", "res://scripts/Level.ts", "res://scripts/Player.ts"]);
+    for (const [p, source] of t.scripts) expect(await tool("write_script", { path: p, source }), p).toContain("Type check: OK");
+    for (const calls of t.blocks) for (const c of calls) await tool(c.tool, c.args);
+
+    await tool("play");
+    const start = await stepWatch(30, ["Player.isOnFloor", "Hud/Score.text"]);
+    expect(start).toEqual({ "Player.isOnFloor": true, "Hud/Score.text": "Coins left: 4" });
+
+    // Run right and jump from the floor onto Platform1 (x 300..500, top at y=500).
+    await tool("set_prop", { path: "Player", prop: "globalPosition", value: [230, 578], source: "game" });
+    await tool("step", { frames: 5 });
+    await tool("send_input", { action: "move_right" });
+    await tool("send_input", { action: "jump" });
+    await tool("step", { frames: 25 });
+    await tool("send_input", { action: "move_right", pressed: false });
+    await tool("send_input", { action: "jump", pressed: false });
+    expect((await stepWatch(60, ["Player.isOnFloor"]))["Player.isOnFloor"]).toBe(true);
+    expect((await gameNode("Player")).globalPosition[1]).toBeLessThan(500);
+    // Walk into the coin above Platform1.
+    await tool("send_input", { action: "move_right" });
+    await tool("step", { frames: 15 });
+    await tool("send_input", { action: "move_right", pressed: false });
+    expect((await stepWatch(1, ["Hud/Score.text"]))["Hud/Score.text"]).toBe("Coins left: 3");
+
+    for (const [x, y] of [[750, 380], [1000, 570], [300, 570]]) {
+      await tool("set_prop", { path: "Player", prop: "globalPosition", value: [x, y], source: "game" });
+      await tool("step", { frames: 3 });
+    }
+    expect((await stepWatch(1, ["Hud/Score.text"]))["Hud/Score.text"]).toBe("You win!");
+    expect(await gameTree()).not.toContain("Coin");
+  });
+});
