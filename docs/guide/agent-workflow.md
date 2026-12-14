@@ -27,7 +27,7 @@ get_tree {"source": "game"}                               -> the running game's 
 stop {}
 ```
 
-- `watch` takes node paths (a summary of the node) or `Path.member` for one value: a prop, a script field (`Player.coins`), or an `is*`/`get*`/`has*` method without arguments (`Player.isOnFloor`).
+- `watch` takes node paths (a summary of the node) or `Path.member` for one value: a prop, a script field (`Player.coins`), or an `is*`/`get*`/`has*` method without arguments (`Player.isOnFloor`). Members chain (`Main.deck.length`), and the root works by name (`Main.score`) or as `.score`.
 - 60 frames is one second. Physics, timers and `process` all advance together.
 - Set up a test situation in the running game instead of editing the scene: `set_prop` with `"source": "game"` changes the live game only (no undo, not saved). `globalPosition`, `velocity`, `linearVelocity` and script fields work too.
 - `get_node {"path": "Player", "source": "game"}` returns every prop and live state as JSON.

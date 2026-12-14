@@ -30,7 +30,7 @@ step {"frames": 45, "watch": ["Player", "Player.velocity", "Hud/Score.text"]}
 stop {}
 ```
 
-- `watch` takes node paths or `Path.member` (a prop, a script field, or an `is*`/`get*`/`has*` method with no arguments).
+- `watch` takes node paths or `Path.member` (a prop, a script field, or an `is*`/`get*`/`has*` method with no arguments). Members chain (`Main.deck.length`); the root works by its name or as `.score`.
 - Set up situations in the running game with `set_prop` plus `"source": "game"` (e.g. the player's `globalPosition` above an enemy). It doesn't touch the saved scene.
 - Write down the expected result before stepping, then check it. Test the failure case too (walking into the enemy, missing the platform).
 
@@ -73,10 +73,11 @@ Names are Godot 4's in camelCase. Everything comes from `"@loom/runtime"`. Lifec
 - Stomps: `moveAndSlide` zeroes `velocity.y` on landing before `Area2D` signals fire. Check `getSlideCollision(i)` right after `moveAndSlide()`: collider in `"enemies"` and `getNormal().y < -0.7` means a stomp.
 - Moving platforms are `AnimatableBody2D` with `position` set in `physicsProcess`; characters ride them. Conveyors: `StaticBody2D.constantLinearVelocity`.
 - HUD and menus go under a `CanvasLayer` (screen space, 0,0 = top-left, ignores the camera). `uniqueName: true` + `$("%Score")` finds a node anywhere in the scene.
+- Collision layers are symmetric (unlike Godot): two bodies collide only if each one's layer is in the other's mask. Leave both at 1 unless you need filtering.
 - Signal handlers connected in code are arrow-function fields, so `this` is bound.
 - Reuse with scenes: build a coin or enemy as its own scene, `instance_scene` it, override props per instance. Scripts can't load scene files at runtime yet: spawn by creating nodes in code (`new RigidBody2D()`, `addChild`).
 - Placeholder art: `ColorRect` (centered, `cornerRadius` for circles). Y points down; angles are radians; default display 1152×648.
-- Randomness: `randf()`, `randfRange()`, `randiRange()` (seeded). Avoid `Math.random()` so tests reproduce.
+- Randomness: `randf()`, `randfRange()`, `randiRange()` (seeded, imported from `@loom/runtime`) or `this.getTree().rng`. Avoid `Math.random()` so tests reproduce.
 - Scene edits don't change a running game: `stop` and `play` again. Script changes do hot-reload into it.
 - Paths in tools: `"Player"` (relative to the scene root), `"/Level/Player"`, `"."` (root). Error messages list what exists and what to do; read them.
 

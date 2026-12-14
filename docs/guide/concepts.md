@@ -20,7 +20,7 @@ my-game/
 
 A game is a tree of **nodes**. Each node has a type (`Sprite2D`, `CharacterBody2D`, `Timer`, ...), a name unique among its siblings, children, and props. The [reference](../reference/README.md) lists every type.
 
-Nodes are addressed by **path**: `/Level/Player/Hitbox` from the root, or relative from a node: `Hitbox`, `../Enemy`. In MCP tools, a path without a leading `/` is relative to the scene root, and `.` is the root itself. A node with `uniqueName: true` can be found from anywhere in its scene as `%Name`.
+Nodes are addressed by **path**: `/Level/Player/Hitbox` from the root, or relative from a node: `Hitbox`, `../Enemy`. In MCP tools, a path without a leading `/` is relative to the scene root, and `.` (or the root's own name, such as `Level`) is the root itself. A node with `uniqueName: true` can be found from anywhere in its scene as `%Name`.
 
 Composition means children: a player is a `CharacterBody2D` with a `CollisionShape2D` (its shape), a `Sprite2D` or `ColorRect` (its look), maybe an `Area2D` (a hurtbox) and a `Camera2D`.
 
