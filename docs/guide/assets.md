@@ -1,0 +1,90 @@
+# Art and assets
+
+How images get into a Loom game, and how agents can look at them. Assets are plain files in the project (`res://assets/...`). Nodes reference them by `res://` path.
+
+## Images
+
+A `Sprite2D` draws an image:
+
+```mcp
+add_node {"parent": ".", "type": "Sprite2D", "name": "Tree", "props": {"texture": "res://assets/tree.png", "position": [300, 400]}}
+```
+
+Pixel art: set `"display": {"pixelArt": true}` in `loom.project.json` so images scale without blurring.
+
+## Sprite sheets: SpriteFrames files
+
+Most game art comes as one image holding many frames (a sprite sheet or atlas). A **SpriteFrames file** (`*.frames.json`) says where each frame is and groups frames into animations. Make one with `create_sprite_frames`:
+
+```mcp
+create_sprite_frames {"path": "res://assets/hero.frames.json", "image": "res://assets/hero.png", "grid": {"frameSize": [16, 16]}, "animations": {"idle": {"frames": [0, 1], "fps": 4}, "run": {"frames": [4, 5, 6, 7], "fps": 10}, "die": {"frames": [8, 9, 10], "loop": false}}}
+```
+
+Ways to cut the image into frames (they can be combined):
+
+- `grid`: uniform cells. `frameSize` is required; `margin` (offset of the first cell) and `spacing` (gap between cells) default to 0. Cells are named `"0"`, `"1"`, ... row by row from the top-left. Kenney's "packed" tilesheets are grids with no spacing; the plain ones usually have `"spacing": [1, 1]`.
+- `atlas`: an atlas description next to the image, in Starling/Kenney XML (`<SubTexture name="..." x="..." .../>`) or TexturePacker JSON. Frame names come from it, without `.png`.
+- `frames`: named rectangles, `{"jump": [64, 0, 32, 32]}`.
+
+Animations list frames by name or grid index, or take every frame whose name starts with `prefix` (in natural order, so `walk2` comes before `walk10`). `fps` defaults to 8 and `loop` to true.
+
+Always look at the result: `preview_asset` returns an image, so you can check that frames line up.
+
+```mcp
+preview_asset {"path": "res://assets/hero.frames.json"}
+preview_asset {"path": "res://assets/hero.frames.json", "animation": "run"}
+```
+
+The first shows the whole sheet with every frame outlined and lists the frames and animations; the second shows the animation's frames left to right. `preview_asset` also shows plain PNGs, scaled up so small pixel art is readable. It works headless; no browser is needed.
+
+### The file format
+
+`create_sprite_frames` writes a file like this; you can also write or edit it with `write_file` (it's validated on save):
+
+```json
+{
+  "animations": {
+    "run": { "fps": 10, "frames": [4, 5, 6, 7], "loop": true }
+  },
+  "format": "loom.spriteframes",
+  "frames": { "hurt": [96, 0, 16, 20] },
+  "grid": { "columns": 4, "frameSize": [16, 16], "rows": 3 },
+  "image": "res://assets/hero.png",
+  "imageSize": [64, 48],
+  "version": 1
+}
+```
+
+A name in `frames` wins over a grid index with the same name. Unlike Godot's SpriteFrames, all frames of one file come from one image.
+
+## AnimatedSprite2D
+
+Plays animations from a SpriteFrames file:
+
+```mcp
+add_node {"parent": "Player", "type": "AnimatedSprite2D", "name": "Sprite", "props": {"spriteFrames": "res://assets/hero.frames.json", "animation": "idle", "autoplay": "idle"}}
+```
+
+From a script:
+
+```ts
+const sprite = this.$<AnimatedSprite2D>("Sprite");
+sprite.play("run");            // keeps going if "run" is already playing
+sprite.flipH = this.velocity.x < 0;
+sprite.animationFinished.connect(() => sprite.play("idle")); // non-looping animations end here
+```
+
+`play(name?, customSpeed?, fromEnd?)`, `playBackwards(name?)`, `pause()`, `stop()`, `isPlaying()`, `speedScale` (negative plays backwards), `frame`, `frameProgress`. Signals: `animationFinished`, `animationLooped`, `animationChanged`, `frameChanged`.
+
+Animations advance in `process`, so a stepped game animates deterministically, headless too: `step(frames, watch: ["Player/Sprite.frame"])` shows it.
+
+## One frame of a sheet on a Sprite2D
+
+A `Sprite2D`'s `texture` can point at a single frame: `"res://assets/tiles.frames.json#12"` (grid cell 12) or `"res://assets/items.frames.json#coin"`. Use it for tiles, props and pickups cut from a shared sheet.
+
+The old way still works: `hframes`/`vframes` split a plain image into a grid and `frame` picks the cell.
+
+## Mistakes the tools catch
+
+- A wrong animation or frame name: `set_prop` and `add_node` add a `Warning:` line with the closest name and the list of names. In a running game the error goes to `get_logs` once, with the node's path.
+- A `.frames.json` that doesn't parse or points at frames that don't exist: `write_file` refuses it and says what's wrong.

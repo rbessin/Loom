@@ -8,6 +8,7 @@ Key facts for writing Loom code:
 - Names follow Godot 4 in camelCase: `ready()`, `physicsProcess(delta)`, `moveAndSlide()`, `isOnFloor()`, `queueFree()`, `globalPosition`, `bodyEntered`, `Input.isActionJustPressed("jump")`.
 - `@prop speed = 200;` declares a prop: saved, per-instance overridable, editable (Godot's `@export`; Loom only calls it "prop"). Signals are typed fields: `died = signal<[cause: string]>();`.
 - `this.$<Area2D>("Hitbox")` gets a node by path. Groups (`addToGroup`, `getTree().getNodesInGroup`) replace a global event bus.
+- Art: `Sprite2D` (`texture`) and `AnimatedSprite2D` (`spriteFrames`, `play("run")`). Sprite sheets become `.frames.json` files with the `create_sprite_frames` tool; `preview_asset` shows any image or sheet.
 - Y points down, units are pixels, angles are radians. Bodies and areas need a `CollisionShape2D` child. `CharacterBody2D` has no built-in gravity. Moving platforms are `AnimatableBody2D`. HUDs go under a `CanvasLayer`.
 - Random numbers: `randf()`, `randfRange()`, `randiRange()` (seeded, deterministic).
 - MCP loop: `get_status` → `write_script` / `add_node` / `set_prop` / `connect_signal` → `save_scene` → `play` → `send_input` + `step(frames, watch)` → `stop` → fix → repeat.
@@ -18,6 +19,7 @@ Key facts for writing Loom code:
 - [Concepts](guide/concepts.md): project layout, nodes, scenes, props, scripts and lifecycle, signals, groups, physics, input, determinism, play mode
 - [Building games as an agent](guide/agent-workflow.md): the MCP workflow, testing mechanics with step and watch, common mistakes
 - [Godot to Loom](guide/godot-to-loom.md): GDScript-to-TypeScript name mapping, node type mapping, deliberate differences
+- [Art and assets](guide/assets.md): images, sprite sheets as SpriteFrames files, AnimatedSprite2D, previewing assets
 
 ## Recipes
 
@@ -407,7 +409,9 @@ Everything a script uses is imported from `"@loom/runtime"`.
 | `CollisionShape2D` + `RectangleShape2D` / `CircleShape2D` / `CapsuleShape2D` | `CollisionShape2D` with `shape: "rectangle" \| "circle" \| "capsule"` and `size` / `radius` / `height` | No separate shape resource. |
 | `ColorRect` (a `Control`) | `ColorRect` (a `Node2D`, centered by default, `cornerRadius`) | Placeholder art: rectangles, circles, pills. |
 | `Control`, containers, anchors | not yet | Use a `CanvasLayer` with positioned `Label`s and `ColorRect`s. |
-| `AnimatedSprite2D`, `AnimationPlayer`, `Tween`, `AudioStreamPlayer`, `TileMap`, particles | not yet | `Sprite2D` has `hframes`/`vframes`/`frame` for sprite sheets. |
+| `AnimatedSprite2D` + `SpriteFrames` | `AnimatedSprite2D` + a `.frames.json` file | See [Art and assets](assets.md). A file's frames all come from one image. |
+| `AtlasTexture` | `texture: "res://x.frames.json#frame"` on a `Sprite2D` | |
+| `AnimationPlayer`, `Tween`, `AudioStreamPlayer`, `TileMap`, particles | not yet | |
 | `PackedScene`, `preload("x.tscn").instantiate()` | not yet | Instance scenes in the editor/MCP; at runtime build nodes in code. |
 
 ## Deliberate differences
@@ -418,6 +422,7 @@ Everything a script uses is imported from `"@loom/runtime"`.
 - **A script extends the node's exact type.** Godot allows a less derived base; Loom requires `extends CharacterBody2D` for a `CharacterBody2D`, so every prop and method the script uses exists.
 - **Collision layers are 16 bits, and the check is symmetric:** two objects interact only if each one's layer is in the other's mask. In Godot, only the detecting object's mask matters.
 - **`CharacterBody2D.moveAndSlide()` uses only the first `CollisionShape2D`.**
+- **SpriteFrames and atlas regions are one file.** A `.frames.json` names regions of one image (grid cells or rectangles) and groups them into animations. `Sprite2D.texture` takes `file#frame` where Godot uses an `AtlasTexture`.
 - **No `Control` layout yet.** `ColorRect` and `Label` are `Node2D`s; HUDs are a `CanvasLayer` with positioned children.
 - **Agents step the game manually.** `play` from MCP waits for `step(frames)`, so runs are deterministic. In the editor the game runs in real time.
 - **`Math.random()` is allowed but not reproducible.** The seeded helpers (`randf`, `getTree().rng`) are.
@@ -431,6 +436,101 @@ Everything a script uses is imported from `"@loom/runtime"`.
 | `res://` | `res://` (the project folder) |
 | `.tscn` / `.gd` | `.scene.json` / `.ts` |
 | Export templates | `export_web` / the Export button: a static website |
+
+---
+
+<!-- docs/guide/assets.md -->
+
+# Art and assets
+
+How images get into a Loom game, and how agents can look at them. Assets are plain files in the project (`res://assets/...`). Nodes reference them by `res://` path.
+
+## Images
+
+A `Sprite2D` draws an image:
+
+```mcp
+add_node {"parent": ".", "type": "Sprite2D", "name": "Tree", "props": {"texture": "res://assets/tree.png", "position": [300, 400]}}
+```
+
+Pixel art: set `"display": {"pixelArt": true}` in `loom.project.json` so images scale without blurring.
+
+## Sprite sheets: SpriteFrames files
+
+Most game art comes as one image holding many frames (a sprite sheet or atlas). A **SpriteFrames file** (`*.frames.json`) says where each frame is and groups frames into animations. Make one with `create_sprite_frames`:
+
+```mcp
+create_sprite_frames {"path": "res://assets/hero.frames.json", "image": "res://assets/hero.png", "grid": {"frameSize": [16, 16]}, "animations": {"idle": {"frames": [0, 1], "fps": 4}, "run": {"frames": [4, 5, 6, 7], "fps": 10}, "die": {"frames": [8, 9, 10], "loop": false}}}
+```
+
+Ways to cut the image into frames (they can be combined):
+
+- `grid`: uniform cells. `frameSize` is required; `margin` (offset of the first cell) and `spacing` (gap between cells) default to 0. Cells are named `"0"`, `"1"`, ... row by row from the top-left. Kenney's "packed" tilesheets are grids with no spacing; the plain ones usually have `"spacing": [1, 1]`.
+- `atlas`: an atlas description next to the image, in Starling/Kenney XML (`<SubTexture name="..." x="..." .../>`) or TexturePacker JSON. Frame names come from it, without `.png`.
+- `frames`: named rectangles, `{"jump": [64, 0, 32, 32]}`.
+
+Animations list frames by name or grid index, or take every frame whose name starts with `prefix` (in natural order, so `walk2` comes before `walk10`). `fps` defaults to 8 and `loop` to true.
+
+Always look at the result: `preview_asset` returns an image, so you can check that frames line up.
+
+```mcp
+preview_asset {"path": "res://assets/hero.frames.json"}
+preview_asset {"path": "res://assets/hero.frames.json", "animation": "run"}
+```
+
+The first shows the whole sheet with every frame outlined and lists the frames and animations; the second shows the animation's frames left to right. `preview_asset` also shows plain PNGs, scaled up so small pixel art is readable. It works headless; no browser is needed.
+
+### The file format
+
+`create_sprite_frames` writes a file like this; you can also write or edit it with `write_file` (it's validated on save):
+
+```json
+{
+  "animations": {
+    "run": { "fps": 10, "frames": [4, 5, 6, 7], "loop": true }
+  },
+  "format": "loom.spriteframes",
+  "frames": { "hurt": [96, 0, 16, 20] },
+  "grid": { "columns": 4, "frameSize": [16, 16], "rows": 3 },
+  "image": "res://assets/hero.png",
+  "imageSize": [64, 48],
+  "version": 1
+}
+```
+
+A name in `frames` wins over a grid index with the same name. Unlike Godot's SpriteFrames, all frames of one file come from one image.
+
+## AnimatedSprite2D
+
+Plays animations from a SpriteFrames file:
+
+```mcp
+add_node {"parent": "Player", "type": "AnimatedSprite2D", "name": "Sprite", "props": {"spriteFrames": "res://assets/hero.frames.json", "animation": "idle", "autoplay": "idle"}}
+```
+
+From a script:
+
+```ts
+const sprite = this.$<AnimatedSprite2D>("Sprite");
+sprite.play("run");            // keeps going if "run" is already playing
+sprite.flipH = this.velocity.x < 0;
+sprite.animationFinished.connect(() => sprite.play("idle")); // non-looping animations end here
+```
+
+`play(name?, customSpeed?, fromEnd?)`, `playBackwards(name?)`, `pause()`, `stop()`, `isPlaying()`, `speedScale` (negative plays backwards), `frame`, `frameProgress`. Signals: `animationFinished`, `animationLooped`, `animationChanged`, `frameChanged`.
+
+Animations advance in `process`, so a stepped game animates deterministically, headless too: `step(frames, watch: ["Player/Sprite.frame"])` shows it.
+
+## One frame of a sheet on a Sprite2D
+
+A `Sprite2D`'s `texture` can point at a single frame: `"res://assets/tiles.frames.json#12"` (grid cell 12) or `"res://assets/items.frames.json#coin"`. Use it for tiles, props and pickups cut from a shared sheet.
+
+The old way still works: `hframes`/`vframes` split a plain image into a grid and `frame` picks the cell.
+
+## Mistakes the tools catch
+
+- A wrong animation or frame name: `set_prop` and `add_node` add a `Warning:` line with the closest name and the list of names. In a running game the error goes to `get_logs` once, with the node's path.
+- A `.frames.json` that doesn't parse or points at frames that don't exist: `write_file` refuses it and says what's wrong.
 
 ---
 
@@ -449,7 +549,9 @@ Short, complete solutions to common game mechanics. Each one has the scripts, th
 | [Scene instancing and spawning](scene-instancing.md) | Reusable scenes, per-instance overrides, spawning nodes from code with seeded randomness. |
 | [Exporting for the web](export.md) | `export_web`, testing locally, publishing to itch.io and static hosts. |
 
-Not yet possible, so no recipe: saving and loading game state, sound, tweens, animated sprites, tilemaps, loading a scene file from a script at runtime. They're on the engine roadmap.
+Animated sprites and sprite sheets are covered in the [Art and assets](../guide/assets.md) guide.
+
+Not yet possible, so no recipe: saving and loading game state, sound, tweens, tilemaps, loading a scene file from a script at runtime. They're on the engine roadmap.
 
 ---
 
@@ -1053,7 +1155,7 @@ Scripts, scenes, `.md` files, `tsconfig.json` and `package.json` aren't copied u
 
 The `loom` MCP server (`loom-mcp`, started by `.mcp.json` or `node packages/mcp/dist/cli.js --project <dir>`) exposes these tools. Node arguments are paths (`/Level/Player`, or `Player` relative to the scene root). Errors say what exists instead and what to do next.
 
-[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
+[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [create_sprite_frames](#create_sprite_frames) · [preview_asset](#preview_asset) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
 
 ## get_status
 
@@ -1142,6 +1244,32 @@ Writes any project file. .ts files are compiled and loaded like write_script; .s
 | --- | --- | --- | --- |
 | `path` | string | yes |  |
 | `content` | string | yes |  |
+
+## create_sprite_frames
+
+Makes a SpriteFrames file (.frames.json) from a PNG: cut it into frames with grid (uniform cells), atlas (a Starling/Kenney XML or TexturePacker JSON file next to the sheet) or frames (named [x, y, w, h]), and define animations. AnimatedSprite2D plays it (spriteFrames prop); Sprite2D can show one frame (texture "res://x.frames.json#name"). Check the result with preview_asset.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | File to write, e.g. "res://assets/hero.frames.json" |
+| `image` | string | yes | The PNG, e.g. "res://assets/hero.png" |
+| `grid` | object |  | Uniform cells, e.g. {"frameSize": [16, 16]} (Kenney "packed" sheets) or {"frameSize": [16, 16], "spacing": [1, 1]}. Cells are named "0", "1", ... row by row. |
+| `atlas` | string |  | Atlas description, e.g. "res://assets/sheet.xml". Frame names come from it, without ".png". |
+| `frames` | object |  | Named rectangles, e.g. {"idle": [0, 0, 32, 32]} |
+| `animations` | object |  | e.g. {"run": {"frames": [4, 5, 6, 7], "fps": 10}, "walk": {"prefix": "character_walk"}, "die": {"frames": [8, 9], "loop": false}}. fps defaults to 8, loop to true. |
+
+## preview_asset
+
+Shows an image file so you can see what an asset looks like before using it: a PNG (scaled up for pixel art), a SpriteFrames file (the sheet with every frame outlined, plus its frame names and animations), one frame, or one animation as a strip. No browser needed.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | A .png or .frames.json file, e.g. "res://assets/hero.frames.json" |
+| `frame` | string |  | SpriteFrames only: one frame by name or grid index |
+| `animation` | string |  | SpriteFrames only: an animation's frames left to right |
+| `maxSize` | integer |  | Target size of the longest side in px (default 256) |
+
+_Read-only._
 
 ## new_scene
 
@@ -1382,6 +1510,7 @@ Key facts:
 - Bouncy walls: StaticBody2D and RigidBody2D have bounce (0..1, larger of the two wins) and friction (smaller wins).
 - Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
+- Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Turn a sprite sheet into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3".
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
 - Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").
 - The human may have the Loom editor open (get_status says so): your edits show up live there, and they can edit too. When they say "this" or "the selected node", get_status shows the editor selection. Their unsaved edits are part of the scene you see.
@@ -1537,7 +1666,7 @@ Also everything from [Node](Node.md).
 
 **Inherits:** [CanvasItem](CanvasItem.md) < [Node](Node.md)
 
-**Inherited by:** [Sprite2D](Sprite2D.md), [ColorRect](ColorRect.md), [Label](Label.md), [Camera2D](Camera2D.md), [CollisionObject2D](CollisionObject2D.md), [CollisionShape2D](CollisionShape2D.md)
+**Inherited by:** [Sprite2D](Sprite2D.md), [AnimatedSprite2D](AnimatedSprite2D.md), [ColorRect](ColorRect.md), [Label](Label.md), [Camera2D](Camera2D.md), [CollisionObject2D](CollisionObject2D.md), [CollisionShape2D](CollisionShape2D.md)
 
 2D transform (position, rotation, scale). Base of all 2D nodes.
 
@@ -1585,7 +1714,7 @@ Also everything from [CanvasItem](CanvasItem.md).
 
 **Inherits:** [Node2D](Node2D.md) < [CanvasItem](CanvasItem.md) < [Node](Node.md)
 
-Draws a texture or one frame of a sprite sheet.
+Draws an image, or one frame of a SpriteFrames file (texture "res://x.frames.json#frame").
 
 Draws a texture, optionally one frame of a sprite sheet.
 
@@ -1593,7 +1722,7 @@ Draws a texture, optionally one frame of a sprite sheet.
 
 | Prop | Type | Default | Hints | Description |
 | --- | --- | --- | --- | --- |
-| `texture` | resource | `null` | Texture resource | Image to draw (`res://assets/...png`). |
+| `texture` | resource | `null` | Texture resource | Image to draw (`res://assets/hero.png`), or one frame of a SpriteFrames file (`res://assets/hero.frames.json#idle_0`). |
 | `centered` | bool | `true` |  | Draw centered on the node's position (otherwise the top-left corner is at the position). |
 | `offset` | vector2 | `[0,0]` |  | Drawing offset from the node's position, in pixels. |
 | `flipH` | bool | `false` |  | Mirror horizontally. |
@@ -1611,6 +1740,57 @@ Inherited: `treeEntered`, `treeExiting`.
 ## Methods and properties
 
 None of its own.
+
+Also everything from [Node2D](Node2D.md).
+
+---
+
+<!-- docs/reference/nodes/AnimatedSprite2D.md -->
+
+# AnimatedSprite2D
+
+**Inherits:** [Node2D](Node2D.md) < [CanvasItem](CanvasItem.md) < [Node](Node.md)
+
+Plays animations from a SpriteFrames file (.frames.json): play("run"), animationFinished. Make the file with create_sprite_frames.
+
+Plays animations from a SpriteFrames file (`*.frames.json`). Advances in process(), so a stepped game animates deterministically, headless included.
+
+## Props
+
+| Prop | Type | Default | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `spriteFrames` | resource | `null` | SpriteFrames resource | SpriteFrames file with the animations (`res://assets/hero.frames.json`). |
+| `animation` | string | `"default"` |  | Current animation name. Changing it while playing restarts at frame 0. |
+| `autoplay` | string | `""` |  | Animation to play when the game starts (empty: none). |
+| `frame` | int | `0` | min 0 | Current frame index within the animation. |
+| `speedScale` | float | `1` |  | Playback speed multiplier. Negative plays backwards. |
+| `centered` | bool | `true` |  | Draw centered on the node's position (otherwise the top-left corner is at the position). |
+| `offset` | vector2 | `[0,0]` |  | Drawing offset from the node's position, in pixels. |
+| `flipH` | bool | `false` |  | Mirror horizontally. |
+| `flipV` | bool | `false` |  | Mirror vertically. |
+
+Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md); `visible`, `modulate`, `zIndex` from [CanvasItem](CanvasItem.md); `position`, `rotation`, `scale`, `skew` from [Node2D](Node2D.md).
+
+## Signals
+
+- `animationFinished()` — A non-looping animation reached its end.
+- `animationLooped()` — A looping animation wrapped around.
+- `animationChanged()` — The current animation changed (play() with another name, or setting animation).
+- `frameChanged()` — The displayed frame changed.
+
+Inherited: `treeEntered`, `treeExiting`.
+
+## Methods and properties
+
+- `frameProgress: number` — Progress through the current frame, 0..1.
+- `play(name?: string, customSpeed?: number, fromEnd?: boolean): void` — Plays an animation (default: the current one). Playing the animation that's already playing continues it; another one starts at its first frame (or last frame with fromEnd).
+- `playBackwards(name?: string): void` — Plays an animation backwards (from its last frame when starting it).
+- `pause(): void` — Stops playing and keeps the current frame. play() resumes from it.
+- `stop(): void` — Stops playing and rewinds to frame 0.
+- `isPlaying(): boolean`
+- `getAnimationNames(): string[]` — Names of the animations in spriteFrames.
+- `getFrameCount(): number` — Number of frames in the current animation (0 if it doesn't exist).
+- `getFrameTexture(): string | null` — The frame being drawn as a texture reference (`res://x.frames.json#name`), or null when spriteFrames or the animation is missing.
 
 Also everything from [Node2D](Node2D.md).
 
@@ -2249,6 +2429,7 @@ Owns the node hierarchy and runs the frame loop.
 - `logger: Logger` (read-only)
 - `rng: RandomNumberGenerator` (read-only)
 - `viewportSize: Vector2` (read-only)
+- `resources: ResourceLibrary` (read-only) — Resource files (SpriteFrames) nodes can read synchronously.
 - `physicsTicksPerSecond: number`
 - `maxPhysicsStepsPerFrame: number`
 - `paused: boolean`

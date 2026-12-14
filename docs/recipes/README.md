@@ -11,4 +11,6 @@ Short, complete solutions to common game mechanics. Each one has the scripts, th
 | [Scene instancing and spawning](scene-instancing.md) | Reusable scenes, per-instance overrides, spawning nodes from code with seeded randomness. |
 | [Exporting for the web](export.md) | `export_web`, testing locally, publishing to itch.io and static hosts. |
 
-Not yet possible, so no recipe: saving and loading game state, sound, tweens, animated sprites, tilemaps, loading a scene file from a script at runtime. They're on the engine roadmap.
+Animated sprites and sprite sheets are covered in the [Art and assets](../guide/assets.md) guide.
+
+Not yet possible, so no recipe: saving and loading game state, sound, tweens, tilemaps, loading a scene file from a script at runtime. They're on the engine roadmap.

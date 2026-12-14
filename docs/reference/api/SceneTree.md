@@ -17,6 +17,7 @@ Owns the node hierarchy and runs the frame loop.
 - `logger: Logger` (read-only)
 - `rng: RandomNumberGenerator` (read-only)
 - `viewportSize: Vector2` (read-only)
+- `resources: ResourceLibrary` (read-only) — Resource files (SpriteFrames) nodes can read synchronously.
 - `physicsTicksPerSecond: number`
 - `maxPhysicsStepsPerFrame: number`
 - `paused: boolean`

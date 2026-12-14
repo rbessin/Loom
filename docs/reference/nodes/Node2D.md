@@ -4,7 +4,7 @@
 
 **Inherits:** [CanvasItem](CanvasItem.md) < [Node](Node.md)
 
-**Inherited by:** [Sprite2D](Sprite2D.md), [ColorRect](ColorRect.md), [Label](Label.md), [Camera2D](Camera2D.md), [CollisionObject2D](CollisionObject2D.md), [CollisionShape2D](CollisionShape2D.md)
+**Inherited by:** [Sprite2D](Sprite2D.md), [AnimatedSprite2D](AnimatedSprite2D.md), [ColorRect](ColorRect.md), [Label](Label.md), [Camera2D](Camera2D.md), [CollisionObject2D](CollisionObject2D.md), [CollisionShape2D](CollisionShape2D.md)
 
 2D transform (position, rotation, scale). Base of all 2D nodes.
 

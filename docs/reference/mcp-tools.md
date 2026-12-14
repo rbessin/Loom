@@ -4,7 +4,7 @@
 
 The `loom` MCP server (`loom-mcp`, started by `.mcp.json` or `node packages/mcp/dist/cli.js --project <dir>`) exposes these tools. Node arguments are paths (`/Level/Player`, or `Player` relative to the scene root). Errors say what exists instead and what to do next.
 
-[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
+[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [create_sprite_frames](#create_sprite_frames) · [preview_asset](#preview_asset) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
 
 ## get_status
 
@@ -93,6 +93,32 @@ Writes any project file. .ts files are compiled and loaded like write_script; .s
 | --- | --- | --- | --- |
 | `path` | string | yes |  |
 | `content` | string | yes |  |
+
+## create_sprite_frames
+
+Makes a SpriteFrames file (.frames.json) from a PNG: cut it into frames with grid (uniform cells), atlas (a Starling/Kenney XML or TexturePacker JSON file next to the sheet) or frames (named [x, y, w, h]), and define animations. AnimatedSprite2D plays it (spriteFrames prop); Sprite2D can show one frame (texture "res://x.frames.json#name"). Check the result with preview_asset.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | File to write, e.g. "res://assets/hero.frames.json" |
+| `image` | string | yes | The PNG, e.g. "res://assets/hero.png" |
+| `grid` | object |  | Uniform cells, e.g. {"frameSize": [16, 16]} (Kenney "packed" sheets) or {"frameSize": [16, 16], "spacing": [1, 1]}. Cells are named "0", "1", ... row by row. |
+| `atlas` | string |  | Atlas description, e.g. "res://assets/sheet.xml". Frame names come from it, without ".png". |
+| `frames` | object |  | Named rectangles, e.g. {"idle": [0, 0, 32, 32]} |
+| `animations` | object |  | e.g. {"run": {"frames": [4, 5, 6, 7], "fps": 10}, "walk": {"prefix": "character_walk"}, "die": {"frames": [8, 9], "loop": false}}. fps defaults to 8, loop to true. |
+
+## preview_asset
+
+Shows an image file so you can see what an asset looks like before using it: a PNG (scaled up for pixel art), a SpriteFrames file (the sheet with every frame outlined, plus its frame names and animations), one frame, or one animation as a strip. No browser needed.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | A .png or .frames.json file, e.g. "res://assets/hero.frames.json" |
+| `frame` | string |  | SpriteFrames only: one frame by name or grid index |
+| `animation` | string |  | SpriteFrames only: an animation's frames left to right |
+| `maxSize` | integer |  | Target size of the longest side in px (default 256) |
+
+_Read-only._
 
 ## new_scene
 
@@ -333,6 +359,7 @@ Key facts:
 - Bouncy walls: StaticBody2D and RigidBody2D have bounce (0..1, larger of the two wins) and friction (smaller wins).
 - Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
+- Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Turn a sprite sheet into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3".
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
 - Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").
 - The human may have the Loom editor open (get_status says so): your edits show up live there, and they can edit too. When they say "this" or "the selected node", get_status shows the editor selection. Their unsaved edits are part of the scene you see.
