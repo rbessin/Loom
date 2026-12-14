@@ -42,10 +42,12 @@ export { CanvasItem } from "./nodes/CanvasItem";
 export { CanvasLayer } from "./nodes/CanvasLayer";
 export { Node2D } from "./nodes/Node2D";
 export { Sprite2D } from "./nodes/Sprite2D";
+export { AnimatedSprite2D } from "./nodes/AnimatedSprite2D";
 export { ColorRect } from "./nodes/ColorRect";
 export { Label } from "./nodes/Label";
 export { Button } from "./nodes/Button";
 export { Timer } from "./nodes/Timer";
+export { AudioStreamPlayer } from "./nodes/AudioStreamPlayer";
 export { Camera2D, screenToWorld, worldToScreen } from "./nodes/Camera2D";
 
 export { CollisionObject2D } from "./physics/CollisionObject2D";
@@ -77,5 +79,20 @@ export { loadScriptModule } from "./scene/scripts";
 export { PackedScene, load } from "./scene/PackedScene";
 
 export * from "./project/ProjectConfig";
+export {
+  SpriteFrames,
+  parseSpriteFrames,
+  isSpriteFramesPath,
+  splitFrameRef,
+  SPRITE_FRAMES_FORMAT,
+  SPRITE_FRAMES_VERSION,
+  type SpriteFramesFile,
+  type SpriteFramesGrid,
+  type SpriteAnimation,
+  type FrameRect,
+} from "./resources/SpriteFrames";
+export { ResourceLibrary } from "./resources/ResourceLibrary";
+export { NullAudioBackend, dbToLinear, type AudioBackend, type VoiceParams, type PlayRecord } from "./audio/AudioBackend";
+export { audioLength, isAudioPath } from "./audio/audioLength";
 export { registerBuiltins, defaultRegistry } from "./builtins";
 export { describeScriptError, mapScriptPosition, registerScriptSourceMap, scriptLocation } from "./core/scriptErrors";

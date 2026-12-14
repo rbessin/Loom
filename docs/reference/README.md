@@ -11,7 +11,8 @@ Generated from the engine: prop schemas and signals come from the node registry 
 - [Node](nodes/Node.md) — Base node. No transform; use for grouping and pure logic.
   - [CanvasItem](nodes/CanvasItem.md) _(abstract)_ — Base for anything drawn in 2D (visible, modulate, zIndex).
     - [Node2D](nodes/Node2D.md) — 2D transform (position, rotation, scale). Base of all 2D nodes.
-      - [Sprite2D](nodes/Sprite2D.md) — Draws a texture or one frame of a sprite sheet.
+      - [Sprite2D](nodes/Sprite2D.md) — Draws an image, or one frame of a SpriteFrames file (texture "res://x.frames.json#frame").
+      - [AnimatedSprite2D](nodes/AnimatedSprite2D.md) — Plays animations from a SpriteFrames file (.frames.json): play("run"), animationFinished. Make the file with create_sprite_frames.
       - [ColorRect](nodes/ColorRect.md) — Solid-color rectangle, centered by default; cornerRadius rounds it (half the size = circle). Good for prototyping without art.
       - [Label](nodes/Label.md) — Draws text.
       - [Button](nodes/Button.md) — Clickable rectangle with text; emits pressed on click. Centered by default. Put it under a CanvasLayer for menus.
@@ -24,6 +25,7 @@ Generated from the engine: prop schemas and signals come from the node registry 
         - [Area2D](nodes/Area2D.md) — Detects overlapping bodies/areas (bodyEntered, areaEntered). Doesn't block movement.
       - [CollisionShape2D](nodes/CollisionShape2D.md) — Gives its parent body/area a rectangle, circle or capsule shape.
   - [CanvasLayer](nodes/CanvasLayer.md) — Draws its children in screen space, ignoring the camera. Use for HUDs and menus.
+  - [AudioStreamPlayer](nodes/AudioStreamPlayer.md) — Plays a sound (WAV, OGG, MP3): play(), stop(), finished. One sound at a time; loop for music.
   - [Timer](nodes/Timer.md) — Emits timeout after waitTime seconds (optionally repeating).
 
 ## Script API

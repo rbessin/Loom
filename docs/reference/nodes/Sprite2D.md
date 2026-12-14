@@ -4,7 +4,7 @@
 
 **Inherits:** [Node2D](Node2D.md) < [CanvasItem](CanvasItem.md) < [Node](Node.md)
 
-Draws a texture or one frame of a sprite sheet.
+Draws an image, or one frame of a SpriteFrames file (texture "res://x.frames.json#frame").
 
 Draws a texture, optionally one frame of a sprite sheet.
 
@@ -12,7 +12,7 @@ Draws a texture, optionally one frame of a sprite sheet.
 
 | Prop | Type | Default | Hints | Description |
 | --- | --- | --- | --- | --- |
-| `texture` | resource | `null` | Texture resource | Image to draw (`res://assets/...png`). |
+| `texture` | resource | `null` | Texture resource | Image to draw (`res://assets/hero.png`), or one frame of a SpriteFrames file (`res://assets/hero.frames.json#idle_0`). |
 | `centered` | bool | `true` |  | Draw centered on the node's position (otherwise the top-left corner is at the position). |
 | `offset` | vector2 | `[0,0]` |  | Drawing offset from the node's position, in pixels. |
 | `flipH` | bool | `false` |  | Mirror horizontally. |
