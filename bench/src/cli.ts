@@ -20,7 +20,7 @@ import { renderReport, summarize } from "./report.ts";
 import { type RunRecord, runTask } from "./run.ts";
 import { ScriptedModel } from "./scripted.ts";
 import { grade, prepare, readManifest, serve } from "./session.ts";
-import { TASKS } from "./tasks/index.ts";
+import { ALL_TASKS as TASKS } from "./tasks/index.ts";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,

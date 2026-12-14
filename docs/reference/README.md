@@ -15,6 +15,7 @@ Generated from the engine: prop schemas and signals come from the node registry 
       - [AnimatedSprite2D](nodes/AnimatedSprite2D.md) — Plays animations from a SpriteFrames file (.frames.json): play("run"), animationFinished. Make the file with create_sprite_frames.
       - [ColorRect](nodes/ColorRect.md) — Solid-color rectangle, centered by default; cornerRadius rounds it (half the size = circle). Good for prototyping without art.
       - [Label](nodes/Label.md) — Draws text.
+      - [Button](nodes/Button.md) — Clickable rectangle with text; emits pressed on click. Centered by default. Put it under a CanvasLayer for menus.
       - [Camera2D](nodes/Camera2D.md) — Current camera's position is the screen center. Supports zoom, limits, smoothing.
       - [CollisionObject2D](nodes/CollisionObject2D.md) _(abstract)_ — Base of physics bodies and areas.
         - [StaticBody2D](nodes/StaticBody2D.md) — Physics body that doesn't move by itself (floors, walls). friction/bounce set its surface; constantLinearVelocity makes a conveyor.
@@ -36,8 +37,11 @@ Generated from the engine: prop schemas and signals come from the node registry 
 - [Signal](api/Signal.md) — A typed signal.
 - [SceneTree](api/SceneTree.md) — Owns the node hierarchy and runs the frame loop.
 - [PackedScene](api/PackedScene.md) — A scene file that can be turned into nodes at runtime, as many times as needed (Godot's PackedScene).
+- [Tween](api/Tween.md) — Animates values over time (Godot's Tween).
+- [PropertyTweener](api/PropertyTweener.md) — Animates a property from its value when the step starts (or `from()`) to a final value.
 - [InputEvent](api/InputEvent.md) — An input event delivered to `input()` / `unhandledInput()` hooks.
 - [RandomNumberGenerator](api/RandomNumberGenerator.md) — Seeded PRNG (sfc32).
-- [KinematicCollision2D](api/KinematicCollision2D.md) — One collision from the last moveAndSlide(): what was hit, where, and the contact normal.
+- [KinematicCollision2D](api/KinematicCollision2D.md) — One collision: what was hit, where, and the contact normal.
+- [UserStorage](api/UserStorage.md) — Where a game's user:// files live (saves, settings).
 - [Input](api/Input.md) — Global input singleton: actions, axes, mouse position.
 - [Global functions](api/globals.md) — `prop`, `signal`, `print`, random numbers, math helpers.

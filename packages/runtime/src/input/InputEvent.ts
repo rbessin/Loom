@@ -15,6 +15,8 @@ export class InputEvent {
     /** Pointer position in viewport pixels, for mouse events. */
     public readonly position: { x: number; y: number } | null = null,
     public readonly echo = false,
+    /** Movement since the previous pointer position, for mouseMotion events. */
+    public readonly relative: { x: number; y: number } | null = null,
   ) {}
 
   isAction(action: string): boolean {

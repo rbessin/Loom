@@ -1,6 +1,7 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -122,7 +123,10 @@ afterEach(async () => {
 test("every recipe with runnable blocks has a test here", () => {
   const files = readdirSync(path.join(DOCS_DIR, "recipes")).filter((f) => f.endsWith(".md"));
   const runnable = files.filter((f) => parseRecipe(f).blocks.length > 0);
-  expect(runnable.sort()).toEqual(["character-movement.md", "hud.md", "library-art.md", "moving-platforms.md", "scene-instancing.md", "stomp.md"]);
+  // Tests below are named "<recipe file without .md>: what it checks".
+  const tested = new Set([...readFileSync(fileURLToPath(import.meta.url), "utf8").matchAll(/^ {2}test\("([\w-]+):/gm)].map((m) => `${m[1]}.md`));
+  expect(runnable.filter((f) => !tested.has(f)), "Recipes without a test case here").toEqual([]);
+  expect(runnable.length).toBeGreaterThanOrEqual(5);
 });
 
 test("scripts in the guides and the Claude skill compile and type-check", async () => {
@@ -141,6 +145,46 @@ test("scripts in the guides and the Claude skill compile and type-check", async 
 });
 
 describe("docs/recipes", () => {
+  test("save-load: first run has no save, a staged save loads, checkpoints and high scores save", async () => {
+    await runRecipe("save-load.md");
+    await tool("user_data", { action: "clear" });
+    await tool("play");
+    await tool("step", { frames: 1 });
+    expect(await tool("get_logs")).toContain("no save yet");
+    await tool("stop");
+    await tool("user_data", { action: "write", path: "user://save.json", content: '{"version": 1, "level": 3, "checkpoint": [640, 200], "highScore": 900}' });
+    await tool("play");
+    const w = await stepWatch(1, [".level", ".highScore"]);
+    expect(w).toEqual({ ".level": 3, ".highScore": 900 });
+    await tool("stop");
+    // A script calling addPoints past the high score saves it.
+    await tool("write_script", {
+      path: "res://scripts/Scorer.ts",
+      source: `import { Node2D, Vector2 } from "@loom/runtime";\nimport type { Progress } from "./Progress";\nexport class Scorer extends Node2D {\n  ready() { const p = this.getParent() as Progress; p.addPoints(1000); p.reachCheckpoint(new Vector2(10, 20), 4); }\n}\n`,
+    });
+    await tool("add_node", { parent: ".", type: "Node2D", name: "Scorer", script: "res://scripts/Scorer.ts" });
+    await tool("play");
+    await tool("step", { frames: 1 });
+    await tool("stop");
+    expect(JSON.parse(await tool("user_data", { action: "read", path: "user://save.json" }))).toEqual({ version: 1, level: 4, checkpoint: [10, 20], highScore: 1000 });
+  });
+
+  test("bouncing-ball: the ball breaks bricks and stays in the box, the crate reports contacts", async () => {
+    await runRecipe("bouncing-ball.md");
+    await tool("play");
+    const w = await stepWatch(600, ["Ball.score", "Crate.hits"]);
+    expect(w["Ball.score"]).toBeGreaterThanOrEqual(1);
+    expect(w["Crate.hits"]).toBeGreaterThanOrEqual(1);
+    expect(await tool("get_logs")).toContain("thud: Bottom");
+    const tree = await gameTree();
+    expect(["Brick1", "Brick2", "Brick3"].filter((b) => tree.includes(b)).length).toBe(3 - (w["Ball.score"] as number));
+    const [x, y] = (await gameNode("Ball")).globalPosition;
+    expect(x).toBeGreaterThan(20);
+    expect(x).toBeLessThan(1132);
+    expect(y).toBeGreaterThan(20);
+    expect(y).toBeLessThan(628);
+  });
+
   test("character-movement: platformer runs and jumps", async () => {
     await runRecipe("character-movement.md", [0]);
     await tool("play");
@@ -247,6 +291,33 @@ describe("docs/recipes", () => {
     expect(await tool("get_logs")).toMatch(/Scene changed: \/Level -> res:\/\/scenes\/Coins\.scene\.json/);
     await tool("step", { frames: 31 });
     expect(crates(await gameTree())).toBe(1);
+  });
+
+  test("tweens: the piece slides one tile per press and the gem pulses", async () => {
+    await runRecipe("tweens.md");
+    const after = await stepWatch(1, ["Piece.position", "Piece.moving"]);
+    expect(after["Piece.position"]).toEqual([160, 96]);
+    expect(after["Piece.moving"]).toBe(false);
+    // The gem loops forever: at 0.4 s it's at full size, at 0.8 s it's back.
+    await tool("stop");
+    await tool("play");
+    expect((await stepWatch(24, ["Gem.scale"]))["Gem.scale"]).toEqual([1.3, 1.3]);
+    expect((await stepWatch(24, ["Gem.scale"]))["Gem.scale"]).toEqual([1, 1]);
+  });
+
+  test("mouse-and-buttons: clicking the button and dragging the card over MCP", async () => {
+    await runRecipe("mouse-and-buttons.md");
+    expect((await stepWatch(1, ["Hud/Status.text"]))["Hud/Status.text"]).toBe("Deals: 1");
+    expect((await gameNode("Card")).globalPosition).toEqual([700, 250]);
+    // A click beside the button does nothing; replies say how long to step.
+    expect(await tool("send_input", { pointer: "click", at: [100, 600], space: "screen" })).toBe(
+      "Clicked left at screen (100, 600) (press on the next frame, release on the one after). Step at least 2 frames to apply it.",
+    );
+    expect((await stepWatch(2, ["Hud/Status.text"]))["Hud/Status.text"]).toBe("Deals: 1");
+    await expect(tool("send_input", { pointer: "click", at: "Hud/Dael" })).rejects.toThrow(/Did you mean "Hud\/Deal"\?/);
+    await expect(tool("send_input", { pointer: "drag", at: "Card" })).rejects.toThrow(/A drag needs "to"/);
+    await expect(tool("send_input", { pointer: "click", at: "Hud" })).rejects.toThrow(/Hud is a CanvasLayer, which has no position/);
+    await expect(tool("send_input", {})).rejects.toThrow(/needs either action .* or pointer/);
   });
 });
 
