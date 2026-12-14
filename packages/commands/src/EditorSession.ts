@@ -76,7 +76,19 @@ export interface NodeSpec {
   name?: string;
   props?: Record<string, unknown>;
   script?: string;
+  groups?: string[];
   children?: NodeSpec[];
+}
+
+const NODE_SPEC_KEYS = ["type", "name", "props", "script", "groups", "children"];
+
+/** Checks a list of group names from an agent or the editor; returns it sorted and deduplicated. */
+export function checkGroups(groups: unknown, where: string): string[] {
+  if (groups === undefined) return [];
+  if (!Array.isArray(groups) || groups.some((g) => typeof g !== "string" || g.trim() === "")) {
+    throw new LoomError(`"groups" of ${where} must be a list of group names, e.g. ["enemies"], got ${JSON.stringify(groups)}.`);
+  }
+  return [...new Set(groups as string[])].sort();
 }
 
 export class EditorSession {
@@ -456,7 +468,7 @@ export class EditorSession {
     type: string,
     name: string | undefined,
     props: Record<string, unknown> = {},
-    options: { index?: number; script?: string; children?: NodeSpec[] } = {},
+    options: { index?: number; script?: string; groups?: string[]; children?: NodeSpec[] } = {},
   ): Node {
     const parent = this.resolve(parentPath);
     this.assertEditable(parent, "add children to");
@@ -464,7 +476,7 @@ export class EditorSession {
       throw new LoomError(`Can't add children to instance ${parent.getPath()} (${parent._instanceOf}). Add them in ${parent._instanceOf} instead.`);
     }
     const nodes: SceneNodeData[] = [];
-    const rootSpec: NodeSpec = { type, props, ...(name === undefined ? {} : { name }), ...(options.script ? { script: options.script } : {}), ...(options.children ? { children: options.children } : {}) };
+    const rootSpec: NodeSpec = { type, props, ...(name === undefined ? {} : { name }), ...(options.script ? { script: options.script } : {}), ...(options.groups ? { groups: options.groups } : {}), ...(options.children ? { children: options.children } : {}) };
     const id = this.buildNodeData(rootSpec, null, parent.getPath(), nodes);
     const snapshot: SceneFile = { format: SCENE_FORMAT, version: SCENE_VERSION, nodes, connections: [] };
     const label = nodes.length > 1 ? `Add ${nodes[0]!.name} (${type}) with ${nodes.length - 1} child node(s)` : `Add ${nodes[0]!.name} (${type})`;
@@ -476,6 +488,15 @@ export class EditorSession {
   private buildNodeData(spec: NodeSpec, parentId: string | null, parentPath: string, out: SceneNodeData[], siblingNames?: Set<string>): string {
     if (!spec || typeof spec !== "object" || typeof spec.type !== "string") {
       throw new LoomError(`Each child needs a "type" (e.g. {"type": "CollisionShape2D", "props": {"size": [32, 32]}}) under ${parentPath}.`);
+    }
+    for (const key of Object.keys(spec)) {
+      if (NODE_SPEC_KEYS.includes(key)) continue;
+      const where = `the node spec for ${spec.name ?? spec.type} under ${parentPath}`;
+      const isProp = this.registry.has(spec.type) && this.registry.info(spec.type).props.some((d) => d.name === key);
+      const hint = isProp
+        ? ` "${key}" is a prop of ${spec.type}: put it inside "props", e.g. "props": {"${key}": ...}.`
+        : didYouMean(key, NODE_SPEC_KEYS);
+      throw new LoomError(`Unknown key "${key}" in ${where}.${hint} A node spec takes: ${NODE_SPEC_KEYS.join(", ")}.`);
     }
     const native = this.checkType(spec.type);
     const probe = spec.script ? this.registry.createScripted(spec.script) : this.registry.create(native);
@@ -497,6 +518,7 @@ export class EditorSession {
       siblingNames.add(nodeName);
     }
     const path = `${parentPath}/${nodeName}`;
+    const groups = checkGroups(spec.groups, path);
     let encoded: Record<string, unknown>;
     try {
       encoded = this.validateProps(probe, spec.props ?? {}, path);
@@ -510,6 +532,7 @@ export class EditorSession {
       type: native,
       ...(parentId ? { parent: parentId } : {}),
       ...(spec.script ? { script: spec.script } : {}),
+      ...(groups.length ? { groups } : {}),
       ...(Object.keys(encoded).length ? { props: encoded } : {}),
     });
     if (spec.children !== undefined && !Array.isArray(spec.children)) throw new LoomError(`"children" of ${path} must be a list of node specs.`);
@@ -518,7 +541,7 @@ export class EditorSession {
     return id;
   }
 
-  instanceScene(parentPath: string, scenePath: string, name?: string, overrides: Record<string, unknown> = {}, index?: number): Node {
+  instanceScene(parentPath: string, scenePath: string, name?: string, overrides: Record<string, unknown> = {}, index?: number, groups?: string[]): Node {
     const parent = this.resolve(parentPath);
     this.assertEditable(parent, "add children to");
     const file = this.sceneContext(true).loadScene(scenePath);
@@ -526,13 +549,22 @@ export class EditorSession {
     const id = newId();
     const nodeName = name ?? file.nodes[0]!.name;
     validateName(nodeName);
+    const extraGroups = checkGroups(groups, `${parent.getPath()}/${nodeName}`);
     const probe = instantiateScene(file, this.sceneContext(true), scenePath).root;
     const encoded = this.validateProps(probe, overrides, `${parent.getPath()}/${nodeName}`);
     probe.free();
     const snapshot: SceneFile = {
       format: SCENE_FORMAT,
       version: SCENE_VERSION,
-      nodes: [{ id, name: nodeName, instance: scenePath, ...(Object.keys(encoded).length ? { overrides: { ".": encoded } } : {}) }],
+      nodes: [
+        {
+          id,
+          name: nodeName,
+          instance: scenePath,
+          ...(extraGroups.length ? { groups: extraGroups } : {}),
+          ...(Object.keys(encoded).length ? { overrides: { ".": encoded } } : {}),
+        },
+      ],
       connections: [],
     };
     this.execute(new AddNodeCommand(parent.id, snapshot, index, `Instance ${scenePath}`));

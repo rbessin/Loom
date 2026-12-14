@@ -108,7 +108,7 @@ Built-in signals: `Area2D.bodyEntered` / `bodyExited` / `areaEntered` / `areaExi
 
 ## Groups
 
-A **group** is a tag. `addToGroup("enemies")` in code or `add_to_group` / the Inspector in the editor (saved with the scene). Then `isInGroup("enemies")`, `getTree().getNodesInGroup("enemies")`, or `getTree().callGroup("enemies", "freeze")` to call a method on all of them. Groups replace a global event bus: there isn't one.
+A **group** is a tag. `addToGroup("enemies")` in code, or `groups` in `add_node` / `instance_scene`, `add_to_group`, or the Inspector in the editor (saved with the scene). Then `isInGroup("enemies")`, `getTree().getNodesInGroup("enemies")`, or `getTree().callGroup("enemies", "freeze")` to call a method on all of them. Groups replace a global event bus: there isn't one.
 
 ## Physics
 
