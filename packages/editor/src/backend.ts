@@ -15,7 +15,7 @@ export type ConnectionState = "connecting" | "connected" | "reconnecting" | "sup
 export class BridgeConnection {
   state: ConnectionState = "connecting";
   onState: ((s: ConnectionState) => void) | null = null;
-  onFilesChanged: (() => void) | null = null;
+  onFilesChanged: ((paths: string[]) => void) | null = null;
   private socket: WebSocket | null = null;
   private everConnected = false;
   private nextId = 1;
@@ -71,7 +71,7 @@ export class BridgeConnection {
 
   private onMessage(msg: BridgeMessage): void {
     if (msg.type === "superseded") this.setState("superseded");
-    else if (msg.type === "files_changed") this.onFilesChanged?.();
+    else if (msg.type === "files_changed") this.onFilesChanged?.(msg.paths ?? []);
     else if (msg.type === "response" && typeof msg.id === "number") {
       const p = this.pending.get(msg.id);
       if (!p) return;
@@ -131,4 +131,5 @@ interface BridgeMessage {
   ok?: boolean;
   result?: unknown;
   error?: string;
+  paths?: string[];
 }

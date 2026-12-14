@@ -13,6 +13,7 @@ import {
 import { createRpcHandler, EditorSession, type RpcRequest } from "@loom/commands";
 import type { LocalBounds, PixiRenderer } from "@loom/render-pixi";
 import { BridgeConnection, type ConnectionState, type ProjectFile } from "./backend";
+import { BridgeProject, FolderProject, rememberFolder, type ProjectBackend } from "./project";
 
 export type Tool = "select" | "move" | "rotate" | "scale";
 
@@ -53,7 +54,12 @@ type Listener = () => void;
  */
 export class EditorApp {
   readonly session: EditorSession;
-  readonly bridge: BridgeConnection;
+  /** The bridge connection (null when editing a local folder without the bridge). */
+  bridge: BridgeConnection | null = null;
+  project: ProjectBackend | null = null;
+  /** Problems found while loading a folder project (shown once). */
+  loadProblems: string[] = [];
+  private rpc: ReturnType<typeof createRpcHandler>;
   version = 0;
   logVersion = 0;
   selectedId: string | null = null;
@@ -83,10 +89,7 @@ export class EditorApp {
   /** Called after the scene is drawn each frame (the viewport draws its overlay). */
   onFrame: (() => void) | null = null;
 
-  constructor(
-    readonly renderer: PixiRenderer,
-    wsUrl: string,
-  ) {
+  constructor(readonly renderer: PixiRenderer) {
     this.session = new EditorSession({
       modules: { "@loom/runtime": Loom },
       createPhysics: (g) => RapierPhysicsServer2D.create(g),
@@ -101,7 +104,7 @@ export class EditorApp {
       if (this.rpcDepth === 0) this.notifyEdited();
       this.bump();
     });
-    const rpc = createRpcHandler(this.session, {
+    this.rpc = createRpcHandler(this.session, {
       kind: "browser editor",
       // So the agent can act on "this" / "the selected node" when the human refers to it.
       describeHost: () => {
@@ -114,33 +117,163 @@ export class EditorApp {
         return renderer.screenshot({ width: d.width, height: d.height });
       },
     });
-    this.bridge = new BridgeConnection(wsUrl, async (req: RpcRequest) => {
+  }
+
+  /** Bridge mode: the bridge owns the folder and drives the engine; agents' edits show live. */
+  connectBridge(wsUrl: string, resBase: string): void {
+    const bridge = new BridgeConnection(wsUrl, async (req: RpcRequest) => {
       this.rpcDepth++;
       try {
-        return await rpc(req);
+        return await this.rpc(req);
       } finally {
         this.rpcDepth--;
         this.bump();
       }
     });
-    this.bridge.onState = (s) => {
+    this.bridge = bridge;
+    this.project = new BridgeProject(bridge, resBase);
+    bridge.onState = (s) => {
       if (s === "connected") void this.refreshFiles();
       this.bump();
     };
-    this.bridge.onFilesChanged = () => void this.refreshFiles();
+    bridge.onFilesChanged = (paths) => {
+      for (const p of paths) if (/\.(png|jpe?g|gif|webp|svg)$/i.test(p)) this.renderer.invalidateTexture(p);
+      void this.refreshFiles();
+      this.onFilesChanged?.();
+    };
+    bridge.connect();
+    window.addEventListener("pagehide", () => bridge.flushEdited());
+    this.bump();
+  }
+
+  /** Folder mode: edit a project folder directly in the browser (File System Access API). */
+  async openFolder(handle: FileSystemDirectoryHandle): Promise<boolean> {
+    const perm = handle as unknown as { requestPermission?: (o: { mode: string }) => Promise<string> };
+    if (perm.requestPermission && (await perm.requestPermission({ mode: "readwrite" })) !== "granted") {
+      this.toast(`Loom needs read and write access to ${handle.name}.`, "error");
+      return false;
+    }
+    const folder = new FolderProject(handle, this.session);
+    try {
+      this.loadProblems = await folder.load();
+    } catch (e) {
+      folder.close();
+      this.toast((e as Error).message, "error");
+      return false;
+    }
+    (this.project as FolderProject | null)?.close?.();
+    this.project = folder;
+    folder.onChange = () => {
+      void this.refreshFiles();
+      this.onFilesChanged?.();
+    };
+    folder.onTextureChanged = (p) => this.renderer.invalidateTexture(p);
+    await rememberFolder(handle).catch(() => {});
+    for (const p of this.loadProblems) this.session.logger.error(p, "project");
+    await this.refreshFiles();
+    this.selectedId = null;
+    this.frameGame();
+    return true;
+  }
+
+  /** Called when project files change (the script editor reloads open files). */
+  readonly fileListeners = new Set<() => void>();
+  private onFilesChanged = (): void => {
+    for (const l of this.fileListeners) l();
+  };
+
+  // ------------------------------------------------------------------ script tabs
+
+  openScripts: string[] = [];
+  activeTab: string = "scene";
+  private dirtyScripts = new Set<string>();
+
+  openScript(path: string): void {
+    if (!this.openScripts.includes(path)) this.openScripts = [...this.openScripts, path];
+    this.activeTab = path;
+    this.bump();
+  }
+  showTab(tab: string): void {
+    this.activeTab = tab;
+    this.bump();
+  }
+  async closeScript(path: string): Promise<void> {
+    if (this.dirtyScripts.has(path)) {
+      const r = await this.ask({
+        title: "Unsaved script",
+        message: `${path} has unsaved changes. Close it anyway?`,
+        buttons: [
+          { label: "Cancel", value: "cancel" },
+          { label: "Discard changes", value: "discard", primary: true },
+        ],
+      });
+      if (r.button !== "discard") return;
+    }
+    this.dirtyScripts.delete(path);
+    const i = this.openScripts.indexOf(path);
+    this.openScripts = this.openScripts.filter((p) => p !== path);
+    if (this.activeTab === path) this.activeTab = this.openScripts[Math.max(0, i - 1)] ?? "scene";
+    this.bump();
+  }
+  isScriptDirty(path: string): boolean {
+    return this.dirtyScripts.has(path);
+  }
+  setScriptDirty(path: string, dirty: boolean): void {
+    if (dirty === this.dirtyScripts.has(path)) return;
+    if (dirty) this.dirtyScripts.add(path);
+    else this.dirtyScripts.delete(path);
+    this.bump();
+  }
+
+  /** Creates a script for a node (extending its type) and attaches it. */
+  async newScriptFor(node: Node): Promise<void> {
+    const type = node.nativeTypeName;
+    const className = node.name.replace(/[^A-Za-z0-9_]/g, "") || type;
+    const r = await this.ask({
+      title: "New script",
+      fields: [{ key: "path", label: "Path", value: `res://scripts/${className}.ts` }],
+      buttons: [
+        { label: "Cancel", value: "cancel" },
+        { label: "Create and attach", value: "create", primary: true },
+      ],
+    });
+    if (r.button !== "create" || !this.project) return;
+    const path = r.values.path!.trim();
+    const cls = path.split("/").pop()!.replace(/\.ts$/, "").replace(/[^A-Za-z0-9_]/g, "");
+    if (this.files.some((f) => f.path === path)) {
+      this.toast(`${path} already exists. Pick it in the script list instead.`, "error");
+      return;
+    }
+    const source = `import { ${type}, prop } from "@loom/runtime";
+
+export class ${cls} extends ${type} {
+  @prop speed = 100;
+
+  override ready(): void {}
+
+  override process(delta: number): void {}
+}
+`;
+    try {
+      const w = await this.project.write(path, source);
+      if (w.compileError) throw new Error(w.compileError.message);
+      this.edit(() => this.session.attachScript(this.pathOf(node), path));
+      await this.refreshFiles();
+      this.openScript(path);
+    } catch (e) {
+      this.toast((e as Error).message, "error");
+    }
   }
 
   /** Lets the bridge know about UI edits (it keeps a copy of the scene for handoffs). */
   notifyEdited(): void {
-    this.bridge.edited(() => {
+    this.bridge?.edited(() => {
       const s = this.session;
       return s.hasScene ? { path: s.scenePath, file: s.serialize(), dirty: s.isDirty } : null;
     });
   }
 
   start(): void {
-    this.bridge.connect();
-    window.addEventListener("pagehide", () => this.bridge.flushEdited());
     requestAnimationFrame(this.frame);
   }
 
@@ -166,8 +299,13 @@ export class EditorApp {
     for (const l of this.logListeners) l();
   }
 
-  get connection(): ConnectionState {
-    return this.bridge.state;
+  get connection(): ConnectionState | "folder" | "none" {
+    return this.bridge ? this.bridge.state : this.project ? "folder" : "none";
+  }
+
+  /** Whether files can be read and saved right now. */
+  get canSave(): boolean {
+    return this.project?.ready ?? false;
   }
 
   // ------------------------------------------------------------------ frame loop
@@ -424,12 +562,12 @@ export class EditorApp {
     return sibling ?? chain[0]!;
   }
 
-  // ------------------------------------------------------------------ project files (via the bridge)
+  // ------------------------------------------------------------------ project files
 
   async refreshFiles(): Promise<void> {
-    if (!this.bridge.connected) return;
+    if (!this.project?.ready) return;
     try {
-      this.files = await this.bridge.request<ProjectFile[]>("list_files");
+      this.files = await this.project.list();
       this.bump();
     } catch (e) {
       this.toast(`Couldn't list project files: ${(e as Error).message}`, "error");
@@ -453,8 +591,9 @@ export class EditorApp {
       path = r.values.path!.trim();
     }
     try {
-      const msg = await this.bridge.request<string>("save_scene", { path });
-      this.toast(msg);
+      if (!this.project) throw new Error("No project is open.");
+      this.toast(await this.project.saveScene(path));
+      this.bump();
       return true;
     } catch (e) {
       this.toast((e as Error).message, "error");
@@ -484,7 +623,8 @@ export class EditorApp {
     if (path === this.session.scenePath) return;
     if (!(await this.confirmDiscard("open another scene"))) return;
     try {
-      await this.bridge.request("open_scene", { path, discardChanges: true });
+      if (!this.project) throw new Error("No project is open.");
+      await this.project.openScene(path);
       this.selectedId = null;
       this.frameGame();
     } catch (e) {
@@ -509,7 +649,8 @@ export class EditorApp {
     const path = r.values.path!.trim();
     const rootName = path.split("/").pop()!.replace(/\.scene\.json$/, "") || "Root";
     try {
-      this.toast(await this.bridge.request<string>("new_scene", { path, rootType: r.values.rootType, rootName, discardChanges: true }));
+      if (!this.project) throw new Error("No project is open.");
+      this.toast(await this.project.newScene(path, r.values.rootType!, rootName));
       this.selectedId = null;
       this.frameGame();
     } catch (e) {

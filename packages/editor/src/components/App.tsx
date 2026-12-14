@@ -8,11 +8,21 @@ import { Output } from "./Output";
 import { ModalHost, Toasts } from "./Overlays";
 import { Toolbar } from "./Toolbar";
 import { Viewport } from "./Viewport";
+import { Welcome } from "./Welcome";
+import { CenterTabs, ScriptEditor } from "./ScriptEditor";
 
 export function App() {
   const app = useApp();
   useShortcuts(app);
   const [sizes, setSizes] = useState({ left: 260, right: 320, bottom: 160, files: 220 });
+  if (!app.project) {
+    return (
+      <>
+        <Welcome />
+        <Toasts />
+      </>
+    );
+  }
   return (
     <div
       className="app"
@@ -30,7 +40,15 @@ export function App() {
       </div>
       <Splitter dir="col" onDrag={(d) => setSizes((s) => ({ ...s, left: clamp(s.left + d, 160, 600) }))} />
       <div className="center">
-        <Viewport />
+        <CenterTabs app={app} />
+        <div className="center-body">
+          <div className="center-pane" style={{ display: app.activeTab === "scene" ? "block" : "none" }}>
+            <Viewport />
+          </div>
+          {app.openScripts.map((p) => (
+            <ScriptEditor key={p} path={p} active={app.activeTab === p} />
+          ))}
+        </div>
       </div>
       <Splitter dir="col" onDrag={(d) => setSizes((s) => ({ ...s, right: clamp(s.right - d, 220, 700) }))} />
       <div className="col right">
@@ -87,13 +105,13 @@ function useShortcuts(app: EditorApp) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t.closest("input, textarea, select") || app.modal) return;
+      if (t.closest("input, textarea, select, .cm-editor") || app.modal) return;
       const s = app.session;
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
       if (e.key === "F5" && !e.shiftKey) return e.preventDefault(), void app.play();
       if (e.key === "F8" || (e.key === "F5" && e.shiftKey)) return e.preventDefault(), app.stop();
-      if (mod && k === "s") return e.preventDefault(), void app.save(e.shiftKey);
+      if (mod && k === "s") return e.preventDefault(), app.activeTab === "scene" ? void app.save(e.shiftKey) : undefined;
       if (s.isPlaying && t.closest(".viewport")) return;
       if (mod && k === "z" && !e.shiftKey) return e.preventDefault(), app.undo();
       if (mod && (k === "y" || (k === "z" && e.shiftKey))) return e.preventDefault(), app.redo();

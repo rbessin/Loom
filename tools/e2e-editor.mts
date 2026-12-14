@@ -4,7 +4,8 @@
  * handoff to the headless engine when the tab closes.
  * Usage: pnpm test:editor [chromePath]  (or set CHROME_PATH)
  */
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -157,6 +158,30 @@ await page.keyboard.press("Control+s");
 await until(async () => (await tool("read_file", { path: "res://scenes/Main.scene.json" })).includes('"Gem2"'), "Ctrl+S writes the scene file");
 check(true, "Ctrl+S saves through the bridge");
 
+// Script editor (bridge mode): edit Player.ts, save with Ctrl+S, the bridge compiles and reloads it.
+await page.getByTestId("file-res://scripts/Player.ts").dblclick();
+const ed = page.getByTestId("script-editor-res://scripts/Player.ts");
+await ed.locator(".cm-content").waitFor();
+const playerSource = await tool("read_file", { path: "res://scripts/Player.ts" });
+await ed.locator(".cm-content").click();
+await page.keyboard.press("Control+a");
+await page.keyboard.insertText(playerSource.replace("@prop speed = 220;", "@prop speed = 220;\n  @prop dash = 3;\n  oops("));
+await page.keyboard.press("Control+s");
+await ed.getByTestId("script-error").waitFor({ timeout: 5000 });
+check((await ed.getByTestId("script-error").innerText()).includes("Player.ts:6:"), "a compile error shows in the script editor with its line");
+await ed.locator(".cm-content").click();
+await page.keyboard.press("Control+a");
+await page.keyboard.insertText(playerSource.replace("@prop speed = 220;", "@prop speed = 220;\n  @prop dash = 3;"));
+await page.keyboard.press("Control+s");
+await until(async () => (await ed.getByTestId("script-error").count()) === 0, "error clears after fixing");
+await until(async () => "dash" in (await props("Player")), "the edited script hot-reloads (new prop appears)");
+check(true, "saving a script in the editor compiles and hot-reloads it");
+// An agent edits the same file on disk: the open editor follows.
+await tool("edit_file", { path: "res://scripts/Player.ts", edits: [{ find: "@prop dash = 3;", replace: "@prop dash = 4;" }] });
+await until(async () => (await ed.locator(".cm-content").innerText()).includes("dash = 4"), "editor reloads the agent's change");
+check(true, "the script editor picks up an agent's edit to the open file");
+await page.getByTestId("tab-scene").click();
+
 // Play, send keys to the game, stop.
 await page.getByTestId("play").click();
 await until(async () => (s = await tool("get_status")).includes("running"), "game starts");
@@ -208,6 +233,100 @@ const handoff = await tool("get_tree");
 check(handoff.includes("Gem (Area2D) pos=(640,500)") && handoff.includes("Gem2"), "unsaved UI edits survive the handoff", handoff);
 
 check(errors.length === 0, "no console errors", errors.join("\n"));
-await browser.close();
 await client.close();
+
+// ---------------------------------------------------------------- folder mode (no bridge)
+// The editor served as static files opens a project folder itself. Tests use the origin-private
+// file system, which gives the same kind of directory handle as the folder picker.
+const editorDist = path.resolve("packages/editor/dist");
+const types: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
+const server = createServer((req, res) => {
+  const rel = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname).slice(1) || "index.html";
+  const file = path.join(editorDist, rel);
+  if (!file.startsWith(editorDist) || !existsSync(file)) return void res.writeHead(404).end();
+  res.writeHead(200, { "Content-Type": types[path.extname(file)] ?? "application/octet-stream" }).end(readFileSync(file));
+});
+await new Promise<void>((r) => server.listen(port + 1, "127.0.0.1", r));
+const fpage = await browser.newPage({ viewport: { width: 1400, height: 860 } });
+const ferrors: string[] = [];
+fpage.on("console", (m) => m.type() === "error" && ferrors.push(m.text()));
+fpage.on("pageerror", (e) => ferrors.push(String(e)));
+await fpage.goto(`http://127.0.0.1:${port + 1}/`);
+await fpage.getByTestId("open-folder").waitFor();
+check(true, "without a bridge the editor offers to open a folder");
+const project = {
+  "loom.project.json": JSON.stringify({ name: "folder-game", mainScene: "res://scenes/Main.scene.json" }),
+  "scripts/Spinner.ts": `import { Node2D, prop } from "@loom/runtime";\nexport class Spinner extends Node2D {\n  @prop rate = 2;\n  override process(delta: number) { this.rotation += this.rate * delta; }\n}\n`,
+  "scenes/Main.scene.json": JSON.stringify({ format: "loom.scene", version: 1, connections: [], nodes: [
+    { id: "a", name: "Main", type: "Node2D" },
+    { id: "b", name: "Spin", type: "Node2D", parent: "a", script: "res://scripts/Spinner.ts", props: { position: [300, 200] } },
+    { id: "c", name: "Box", type: "ColorRect", parent: "b", props: { size: [80, 80], color: "#88c0d0" } },
+  ] }),
+};
+const opened = await fpage.evaluate(async (files) => {
+  const root = await navigator.storage.getDirectory();
+  const dir = await root.getDirectoryHandle("game", { create: true });
+  for (const [p, text] of Object.entries(files)) {
+    const parts = p.split("/");
+    let d = dir;
+    for (const part of parts.slice(0, -1)) d = await d.getDirectoryHandle(part, { create: true });
+    const w = await (await d.getFileHandle(parts[parts.length - 1]!, { create: true })).createWritable();
+    await w.write(text);
+    await w.close();
+  }
+  return (window as unknown as { loomEditor: { openFolder(h: FileSystemDirectoryHandle): Promise<boolean> } }).loomEditor.openFolder(dir);
+}, project);
+check(opened, "the folder opens");
+const frow = (p: string) => fpage.getByTestId(`tree-${p}`);
+await frow("Spin/Box").waitFor({ timeout: 10000 });
+check(await fpage.getByText("Spinner", { exact: true }).count(), "scripts compile in the browser (esbuild-wasm) and the main scene opens");
+// Edit the script in the editor and save: compiled and hot-reloaded in the browser.
+await fpage.getByTestId("file-res://scripts/Spinner.ts").dblclick();
+const fed = fpage.getByTestId("script-editor-res://scripts/Spinner.ts");
+await fed.locator(".cm-content").waitFor();
+await fed.locator(".cm-content").click();
+await fpage.keyboard.press("Control+a");
+await fpage.keyboard.insertText(project["scripts/Spinner.ts"].replace("@prop rate = 2;", "@prop rate = 2;\n  @prop wobble = 1;"));
+await fpage.keyboard.press("Control+s");
+await until(() => fpage.evaluate(() => {
+  const app = (window as unknown as { loomEditor: { session: { resolve(p: string): Record<string, unknown> } } }).loomEditor;
+  return "wobble" in app.session.resolve("Spin");
+}), "folder-mode script save hot-reloads");
+check(true, "script edits save to the folder and hot-reload");
+// Scene edit + save writes the file into the folder.
+await fpage.getByTestId("tab-scene").click();
+await frow("Spin").click();
+await fpage.getByTestId("prop-position-x").fill("410");
+await fpage.getByTestId("prop-position-x").press("Enter");
+await fpage.keyboard.press("Control+s");
+const savedScene = await fpage.evaluate(async () => {
+  await new Promise((r) => setTimeout(r, 300));
+  const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("game");
+  const f = await (await (await dir.getDirectoryHandle("scenes")).getFileHandle("Main.scene.json")).getFile();
+  return f.text();
+});
+check(savedScene.includes("410"), "Ctrl+S writes the scene into the folder");
+// Asset import by dropping a file onto the file panel.
+await fpage.evaluate(async () => {
+  const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+  const dt = new DataTransfer();
+  dt.items.add(new File([png], "dot.png", { type: "image/png" }));
+  const el = document.querySelector('[data-testid="files-panel"]')!;
+  el.dispatchEvent(new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true }));
+  el.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+});
+await fpage.getByTestId("file-res://assets/dot.png").waitFor({ timeout: 5000 });
+check(true, "dropping a file on the file panel imports it into res://assets/");
+// Play works without the bridge.
+await fpage.getByTestId("play").click();
+await fpage.waitForTimeout(500);
+const rot = await fpage.evaluate(() => {
+  const app = (window as unknown as { loomEditor: { session: { gameTree: { root: { getNode(p: string): { rotation: number } } } | null } } }).loomEditor;
+  return app.session.gameTree?.root.getNode("Main/Spin").rotation ?? 0;
+});
+check(rot > 0.2, `the game runs in folder mode (rotation ${rot.toFixed(2)})`);
+await fpage.screenshot({ path: "/tmp/loom-editor-folder.png" });
+check(ferrors.length === 0, "no console errors in folder mode", ferrors.join("\n"));
+server.close();
+await browser.close();
 console.log("OK");

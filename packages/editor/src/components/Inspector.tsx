@@ -97,6 +97,15 @@ function ScriptRow({ app, node }: { app: EditorApp; node: Node }) {
             </option>
           ))}
         </select>
+        {current ? (
+          <button onClick={() => app.openScript(current)} title="Open the script" data-testid="edit-script">
+            Edit
+          </button>
+        ) : (
+          <button onClick={() => void app.newScriptFor(node)} title="Create a script for this node and attach it" data-testid="new-script">
+            New
+          </button>
+        )}
       </div>
     </div>
   );

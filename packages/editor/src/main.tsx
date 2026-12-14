@@ -7,8 +7,17 @@ import { AppContext } from "./hooks";
 import "./styles.css";
 
 const params = new URLSearchParams(location.search);
-const wsUrl = `${params.get("ws") ?? `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`}?client=editor`;
-const resBase = params.get("res") ?? new URL("/res/", wsUrl.replace(/^ws/, "http")).toString();
+
+/** Served by a Loom bridge (or pointed at one with ?ws=)? Otherwise the editor opens local folders. */
+async function findBridge(): Promise<{ ws: string; res: string } | null> {
+  const ws = params.get("ws");
+  if (ws) return { ws: `${ws}?client=editor`, res: params.get("res") ?? new URL("/res/", ws.replace(/^ws/, "http")).toString() };
+  // The bridge marks the page it serves.
+  if ((window as unknown as { __LOOM_BRIDGE__?: boolean }).__LOOM_BRIDGE__) {
+    return { ws: `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?client=editor`, res: new URL("/res/", location.href).toString() };
+  }
+  return null;
+}
 
 await initRapier();
 const ref: { app?: EditorApp } = {};
@@ -18,12 +27,14 @@ const renderer = await PixiRenderer.create({
   height: 600,
   background: "#1d1f27",
   transparent: true,
-  resolveUrl: (res) => resBase + res.slice("res://".length),
+  resolveUrl: (res) => ref.app?.project?.resUrl(res) ?? null,
   onError: (m) => ref.app?.session.logger.error(m, "renderer"),
 });
-const app = (ref.app = new EditorApp(renderer, wsUrl));
+const app = (ref.app = new EditorApp(renderer));
 // For debugging and browser tests.
 (window as unknown as { loomEditor: EditorApp }).loomEditor = app;
+const bridge = await findBridge();
+if (bridge) app.connectBridge(bridge.ws, bridge.res);
 createRoot(document.getElementById("root")!).render(
   <AppContext.Provider value={app}>
     <App />

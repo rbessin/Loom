@@ -34,7 +34,7 @@ function fileIcon(name: string): string {
 export function FileSystem() {
   const app = useApp();
   const [closed, setClosed] = useState<Set<string>>(() => new Set());
-  if (!app.bridge.connected && !app.files.length) return <div className="panel-body muted pad">Connect to the bridge to browse project files.</div>;
+  if (!app.project?.ready && !app.files.length) return <div className="panel-body muted pad">No project files yet.</div>;
   const tree = buildTree(app.files.map((f) => f.path));
   const scenePath = app.session.scenePath;
   const render = (d: Dir, depth: number): React.ReactNode => (
@@ -69,7 +69,8 @@ export function FileSystem() {
                 e.dataTransfer.effectAllowed = "copy";
               }}
               onDoubleClick={() => {
-                if (f.path.endsWith(".scene.json")) void app.openScene(f.path);
+                if (f.path.endsWith(".scene.json")) void app.openScene(f.path).then(() => app.showTab("scene"));
+                else if (/\.(ts|json|md|txt)$/.test(f.path)) app.openScript(f.path);
                 else void navigator.clipboard?.writeText(f.path).then(() => app.toast(`Copied ${f.path}`));
               }}
               data-testid={`file-${f.path}`}
@@ -81,10 +82,35 @@ export function FileSystem() {
       )}
     </div>
   );
+  // Asset import: drop files from the desktop to copy them into res://assets/.
+  const importFiles = async (files: FileList) => {
+    if (!app.project) return;
+    for (const f of [...files]) {
+      const name = f.name.replace(/[^A-Za-z0-9._-]/g, "_");
+      const dir = /\.ts$/.test(name) ? "scripts" : name.endsWith(".scene.json") ? "scenes" : "assets";
+      try {
+        app.toast(await app.project.writeBinary(`res://${dir}/${name}`, new Uint8Array(await f.arrayBuffer())));
+      } catch (e) {
+        app.toast(`Couldn't import ${f.name}: ${(e as Error).message}`, "error");
+      }
+    }
+    await app.refreshFiles();
+  };
   return (
-    <div className="panel-body files">
+    <div
+      className="panel-body files"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        void importFiles(e.dataTransfer.files);
+      }}
+      data-testid="files-panel"
+    >
       {render(tree, 0)}
-      <div className="muted small pad">Double-click a scene to open it. Drag scenes and images into the scene tree or viewport.</div>
+      <div className="muted small pad">Double-click a scene to open it, a script to edit it. Drag scenes and images into the scene; drop files from your desktop here to import them.</div>
     </div>
   );
 }

@@ -13,6 +13,8 @@ const CONNECTION_TEXT = {
   connected: "Agent bridge connected: MCP edits show up live",
   reconnecting: "Bridge disconnected. Reloading when it's back…",
   superseded: "Another Loom tab took over the bridge. Reload this tab to take it back.",
+  folder: "Editing a local folder in the browser (no agent bridge)",
+  none: "No project open",
 };
 
 export function Toolbar() {
@@ -26,10 +28,10 @@ export function Toolbar() {
       <span className="brand">Loom</span>
       <span className="project">{s.project.name}</span>
       <span className="sep" />
-      <button onClick={() => void app.newScene()} disabled={!app.bridge.connected} title="New scene">
+      <button onClick={() => void app.newScene()} disabled={!app.canSave} title="New scene">
         New
       </button>
-      <button onClick={() => void app.save()} disabled={!s.hasScene || !app.bridge.connected} title="Save scene (Ctrl+S)" data-testid="save">
+      <button onClick={() => void app.save()} disabled={!s.hasScene || !app.canSave} title="Save scene (Ctrl+S)" data-testid="save">
         Save
       </button>
       <span className="scene-name" title={s.scenePath ?? "Not saved yet"}>
