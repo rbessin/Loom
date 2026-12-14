@@ -7,7 +7,7 @@ import { LoomError } from "./errors";
 
 export type PropType = "float" | "int" | "bool" | "string" | "vector2" | "color" | "resource" | "enum";
 
-export type ResourceKind = "Texture" | "Scene" | "Audio" | "Font" | "Any";
+export type ResourceKind = "Texture" | "SpriteFrames" | "Scene" | "Audio" | "Font" | "Any";
 
 export interface PropHints {
   /** Override the inferred type (only "int" is useful in practice: numbers default to "float"). */

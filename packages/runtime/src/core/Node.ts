@@ -71,6 +71,7 @@ export class Node {
   /** @internal Engine-side hooks for built-in node types; run before the user hook. */
   _internalEnterTree?(): void;
   _internalExitTree?(): void;
+  _internalReady?(): void;
   _internalProcess?(delta: number): void;
   _internalPhysicsProcess?(delta: number): void;
 
@@ -481,6 +482,7 @@ export class Node {
     if (this._readyRequested && this._tree && !this._freed) {
       this._readyRequested = false;
       this._readyCalled = true;
+      if (!this._tree.editMode) this._tree._invoke(this, "_internalReady");
       this._tree._invoke(this, "ready");
     }
   }

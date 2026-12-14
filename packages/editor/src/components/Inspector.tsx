@@ -6,6 +6,7 @@ import { Icon, TypeIcon } from "./icons";
 
 const RESOURCE_EXT: Record<string, RegExp> = {
   Texture: /\.(png|jpe?g|gif|webp|svg)$/i,
+  SpriteFrames: /\.frames\.json$/,
   Scene: /\.scene\.json$/,
   Audio: /\.(mp3|ogg|wav)$/i,
   Font: /\.(ttf|otf|woff2?)$/i,
@@ -197,6 +198,8 @@ function PropRow({ app, node, def }: { app: EditorApp; node: Node; def: PropDef 
       const kind = def.hints.resource ?? "Any";
       const listId = `res-${kind}`;
       const options = app.files.map((f) => f.path).filter((p) => (RESOURCE_EXT[kind] ?? /./).test(p));
+      // Frames of SpriteFrames files work as textures too ("res://x.frames.json#name").
+      if (kind === "Texture") for (const sf of app.session.resources.paths()) options.push(...app.session.resources.getSpriteFrames(sf).frameNames.slice(0, 200).map((f) => `${sf}#${f}`));
       editor = (
         <div
           className="vec"

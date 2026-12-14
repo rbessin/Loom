@@ -1,6 +1,6 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { parseSceneFile } from "@loom/runtime";
+import { parseSceneFile, parseSpriteFrames } from "@loom/runtime";
 import { isExportedAsset, type GameManifest } from "@loom/commands";
 import { compileScript, EXPORT_DIR, Project, ProjectError } from "./project";
 
@@ -34,8 +34,17 @@ export async function exportWeb(project: Project, gameDir: string, outDirIn?: st
 
   const scenes: Record<string, unknown> = {};
   for (const p of project.scenes()) scenes[p] = parseSceneFile(project.read(p), p);
-  const scripts: Record<string, string> = {};
+  const resources: Record<string, unknown> = {};
   const errors: string[] = [];
+  for (const p of project.resourceFiles()) {
+    try {
+      resources[p] = parseSpriteFrames(project.read(p), p).file;
+    } catch (e) {
+      errors.push(`${p}: ${(e as Error).message}`);
+    }
+  }
+  if (errors.length) throw new ProjectError(`Can't export because resource files are invalid:\n${errors.join("\n")}`);
+  const scripts: Record<string, string> = {};
   for (const p of project.scripts()) {
     try {
       scripts[p] = (await compileScript(p, project.read(p))).code;
@@ -64,7 +73,7 @@ export async function exportWeb(project: Project, gameDir: string, outDirIn?: st
     bytes += f.size;
   }
 
-  const manifest: GameManifest = { format: "loom.game", version: 1, project: config, scenes, scripts };
+  const manifest: GameManifest = { format: "loom.game", version: 1, project: config, scenes, scripts, resources, audio: project.audioLengths() };
   const json = JSON.stringify(manifest);
   writeFileSync(path.join(outDir, "game.json"), json);
   bytes += json.length;
