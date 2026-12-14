@@ -83,6 +83,12 @@ test("editor tab: file requests, saving, UI edits and handoff to headless on clo
   for (let i = 0; i < 20 && !tab.notices.includes("files_changed"); i++) await new Promise((r) => setTimeout(r, 50));
   expect(tab.notices).toContain("files_changed");
 
+  // Asset import: binary files written into the project.
+  const imported = await tab.request("write_binary", { path: "res://assets/a.bin", base64: Buffer.from([0, 255, 7]).toString("base64") });
+  expect(imported.ok).toBe(true);
+  expect([...readFileSync(path.join(dir, "project/assets/a.bin"))]).toEqual([0, 255, 7]);
+  expect((await tab.request("write_binary", { path: "../escape.bin", base64: "AA==" })).ok).toBe(false);
+
   // Bad requests come back as errors.
   const bad = await tab.request("open_scene", { path: "res://nope.scene.json" });
   expect(bad.ok).toBe(false);

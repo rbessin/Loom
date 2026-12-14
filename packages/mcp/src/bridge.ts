@@ -74,7 +74,7 @@ export class Bridge {
 
   constructor(private readonly options: BridgeOptions) {
     this.project = new Project(options.projectDir);
-    this.project.onWrite = () => this.notifyFilesChanged();
+    this.project.onWrite = (p) => this.notifyFilesChanged(p);
     this.ready = this.init();
   }
 
@@ -102,7 +102,7 @@ export class Bridge {
     if (this.options.serve !== false) await this.listen(this.options.port ?? 7357);
     if (this.options.watch !== false) {
       this.project.watch((p, deleted) => {
-        this.notifyFilesChanged();
+        this.notifyFilesChanged(p);
         void (deleted ? this.onFileDeleted(p) : this.onFileChanged(p));
       });
     }
@@ -285,6 +285,11 @@ export class Bridge {
       return;
     }
     res.writeHead(200, { "Content-Type": MIME[path.extname(file).toLowerCase()] ?? "application/octet-stream" });
+    if (this.hasEditor && file === path.join(editorDir, "index.html")) {
+      // Tells the editor it's served by a bridge (without it, the editor opens local folders).
+      res.end(readFileSync(file, "utf8").replace("</head>", "<script>window.__LOOM_BRIDGE__ = true;</script></head>"));
+      return;
+    }
     res.end(readFileSync(file));
   }
 
@@ -600,6 +605,13 @@ export class Bridge {
         return this.project.read(str("path"));
       case "write_file":
         return this.writeFile(str("path"), str("content"));
+      case "write_binary": {
+        const resPath = this.project.toRes(str("path"));
+        const bytes = Buffer.from(str("base64"), "base64");
+        if (bytes.length > 50 * 1024 * 1024) throw new ProjectError("Files over 50 MB can't be imported through the editor.");
+        this.project.write(resPath, bytes);
+        return `Imported ${resPath} (${Math.ceil(bytes.length / 1024)} KB).`;
+      }
       case "save_scene":
         return this.saveScene(typeof params.path === "string" ? params.path : undefined);
       case "open_scene":
@@ -619,11 +631,15 @@ export class Bridge {
     }
   }
 
-  private notifyFilesChanged(): void {
+  private changedPaths = new Set<string>();
+  private notifyFilesChanged(resPath: string): void {
+    this.changedPaths.add(resPath);
     if (this.filesTimer) return;
     this.filesTimer = setTimeout(() => {
       this.filesTimer = null;
-      this.browser?.notify({ type: "files_changed" });
+      const paths = [...this.changedPaths];
+      this.changedPaths.clear();
+      this.browser?.notify({ type: "files_changed", paths });
     }, 150);
   }
 
