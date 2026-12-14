@@ -86,4 +86,4 @@ Saving/loading game state, audio, tweens, `AnimatedSprite2D`, tilemaps, `Control
 
 ## Recipes
 
-Tested, complete examples (scripts + tool calls) in `docs/recipes/`: character movement (coyote time, jump buffer, top-down), stomping enemies, moving platforms and conveyors, HUD with CanvasLayer, scene instancing and spawning, web export.
+Tested, complete examples (scripts + tool calls) are in `docs/recipes/`; `docs/recipes/README.md` lists them.
