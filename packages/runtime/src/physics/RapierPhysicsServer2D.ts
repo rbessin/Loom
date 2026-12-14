@@ -2,7 +2,7 @@ import RAPIER from "@dimforge/rapier2d-compat";
 import { LoomError } from "../core/errors";
 import type { SceneTree } from "../core/SceneTree";
 import { Vector2 } from "../math/Vector2";
-import { Area2D } from "./bodies";
+import { Area2D, RigidBody2D } from "./bodies";
 import type { CollisionObject2D } from "./CollisionObject2D";
 import type {
   BodyKind,
@@ -13,6 +13,7 @@ import type {
   ShapeInstance,
   StaticParams,
   CharacterCollision,
+  MotionHit,
 } from "./PhysicsServer2D";
 
 /** Pixels per Rapier unit. Rapier is tuned for meter-scale objects. */
@@ -32,13 +33,14 @@ interface BodyRecord {
   sensor: boolean;
   rb: RAPIER.RigidBody;
   colliders: RAPIER.Collider[];
+  /** Sensors: what overlaps them. Rigid bodies: the solid bodies touching them. */
   overlaps: Set<CollisionObject2D>;
   controller: RAPIER.KinematicCharacterController | null;
   rigid: RigidParams | null;
   material: StaticParams | null;
 }
 
-type PendingSignal = { area: Area2D; other: CollisionObject2D; entered: boolean };
+type PendingSignal = { target: Area2D | RigidBody2D; other: CollisionObject2D; entered: boolean };
 
 /** PhysicsServer2D backed by Rapier 2D (wasm). Create with `await RapierPhysicsServer2D.create()`. */
 export class RapierPhysicsServer2D implements PhysicsServer2D {
@@ -111,7 +113,9 @@ export class RapierPhysicsServer2D implements PhysicsServer2D {
     for (const other of this.bodies.values()) {
       if (other === rec || !other.overlaps.has(rec.owner)) continue;
       other.overlaps.delete(rec.owner);
-      if (other.owner instanceof Area2D) this.pending.push({ area: other.owner, other: rec.owner, entered: false });
+      if (other.owner instanceof Area2D || other.owner instanceof RigidBody2D) {
+        this.pending.push({ target: other.owner, other: rec.owner, entered: false });
+      }
     }
     for (const c of rec.colliders) this.byCollider.delete(c.handle);
     if (rec.controller) this.world.removeCharacterController(rec.controller);
@@ -313,6 +317,44 @@ export class RapierPhysicsServer2D implements PhysicsServer2D {
     };
   }
 
+  castMotion(body: number, motion: Vector2, margin: number): MotionHit | null {
+    const rec = this.rec(body);
+    const collider = rec.colliders[0];
+    if (!collider || (motion.x === 0 && motion.y === 0)) return null;
+    // The collider's own pose lags until the next step after a teleport; derive it from the body.
+    const t = rec.rb.translation();
+    const r = rec.rb.rotation();
+    const local = collider.translationWrtParent() ?? { x: 0, y: 0 };
+    const cos = Math.cos(r);
+    const sin = Math.sin(r);
+    const hit = this.world.castShape(
+      { x: t.x + local.x * cos - local.y * sin, y: t.y + local.x * sin + local.y * cos },
+      r + (collider.rotationWrtParent() ?? 0),
+      { x: motion.x / SCALE, y: motion.y / SCALE },
+      collider.shape,
+      margin / SCALE,
+      1,
+      false,
+      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+      collider.collisionGroups(),
+      collider,
+      rec.rb,
+    );
+    if (!hit) return null;
+    // World queries report the hit collider's side as "1", in world space.
+    return {
+      fraction: Math.min(1, Math.max(0, hit.time_of_impact)),
+      normal: new Vector2(hit.normal1.x, hit.normal1.y).normalized(),
+      position: new Vector2(hit.witness1.x * SCALE, hit.witness1.y * SCALE),
+      collider: this.byCollider.get(hit.collider.handle)?.owner ?? null,
+    };
+  }
+
+  getContacts(rigidBody: number): CollisionObject2D[] {
+    const rec = this.bodies.get(rigidBody);
+    return rec && rec.kind === "rigid" ? [...rec.overlaps].filter((o) => !o._freed) : [];
+  }
+
   getOverlaps(sensorBody: number): CollisionObject2D[] {
     const rec = this.bodies.get(sensorBody);
     return rec ? [...rec.overlaps].filter((o) => !o._freed) : [];
@@ -336,18 +378,24 @@ export class RapierPhysicsServer2D implements PhysicsServer2D {
     const pending = this.pending;
     this.pending = [];
     for (const p of pending) {
-      if (p.area._freed || !p.area.monitoring) continue;
-      if (p.other instanceof Area2D) {
+      const t = p.target;
+      if (t._freed) continue;
+      if (t instanceof RigidBody2D) {
+        if (t.contactMonitor) (p.entered ? t.bodyEntered : t.bodyExited).emit(p.other);
+      } else if (!t.monitoring) {
+        continue;
+      } else if (p.other instanceof Area2D) {
         if (!p.other.monitorable) continue;
-        (p.entered ? p.area.areaEntered : p.area.areaExited).emit(p.other);
+        (p.entered ? t.areaEntered : t.areaExited).emit(p.other);
       } else {
-        (p.entered ? p.area.bodyEntered : p.area.bodyExited).emit(p.other);
+        (p.entered ? t.bodyEntered : t.bodyExited).emit(p.other);
       }
     }
   }
 
   private overlapEvent(self: BodyRecord, other: BodyRecord, started: boolean): void {
-    if (!self.sensor) return;
+    // Sensors track overlaps; rigid bodies track solid contacts (areas never "touch" them).
+    if (!self.sensor && (self.kind !== "rigid" || other.sensor)) return;
     // Rapier reports per collider pair; keep a set per body so multi-shape bodies fire once.
     if (started) {
       if (self.overlaps.has(other.owner)) return;
@@ -357,11 +405,25 @@ export class RapierPhysicsServer2D implements PhysicsServer2D {
       if (this.stillTouching(self, other)) return;
       self.overlaps.delete(other.owner);
     }
-    if (self.owner instanceof Area2D) this.pending.push({ area: self.owner, other: other.owner, entered: started });
+    if (self.owner instanceof Area2D || self.owner instanceof RigidBody2D) {
+      this.pending.push({ target: self.owner, other: other.owner, entered: started });
+    }
   }
 
   private stillTouching(a: BodyRecord, b: BodyRecord): boolean {
-    for (const ca of a.colliders) for (const cb of b.colliders) if (this.world.intersectionPair(ca, cb)) return true;
+    for (const ca of a.colliders) {
+      for (const cb of b.colliders) {
+        if (a.sensor || b.sensor) {
+          if (this.world.intersectionPair(ca, cb)) return true;
+          continue;
+        }
+        let touching = false;
+        this.world.contactPair(ca, cb, (m) => {
+          if (m.numContacts() > 0) touching = true;
+        });
+        if (touching) return true;
+      }
+    }
     return false;
   }
 }

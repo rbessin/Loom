@@ -26,6 +26,7 @@ The game only advances on `step`, 60 frames per second of game time, so runs are
 play {}
 step {"frames": 30, "watch": ["Player.isOnFloor"]}
 send_input {"action": "move_right"}              (held until {"pressed": false})
+send_input {"pointer": "click", "at": "Hud/Start"} (mouse: click a node's center, or "at": [x, y] world; then step 2+)
 step {"frames": 45, "watch": ["Player", "Player.velocity", "Hud/Score.text"]}
 stop {}
 ```
@@ -71,11 +72,13 @@ Names are Godot 4's in camelCase. Everything comes from `"@loom/runtime"`. Lifec
 - Every physics body and `Area2D` needs a `CollisionShape2D` child (`shape`: `"rectangle"` with `size`, `"circle"` with `radius`, `"capsule"` with `radius` + `height`).
 - `CharacterBody2D` has no gravity of its own. `velocity` is pixels/second; don't multiply it by `delta` before `moveAndSlide()`.
 - Stomps: `moveAndSlide` zeroes `velocity.y` on landing before `Area2D` signals fire. Check `getSlideCollision(i)` right after `moveAndSlide()`: collider in `"enemies"` and `getNormal().y < -0.7` means a stomp.
+- Bouncing balls and ricochets: a `CharacterBody2D` with `const c = this.moveAndCollide(this.velocity.mul(delta))`, then `if (c) this.velocity = this.velocity.bounce(c.getNormal())`. To know what hit a `RigidBody2D`, set `contactMonitor: true` and connect `bodyEntered`.
 - Moving platforms are `AnimatableBody2D` with `position` set in `physicsProcess`; characters ride them. Conveyors: `StaticBody2D.constantLinearVelocity`.
 - HUD and menus go under a `CanvasLayer` (screen space, 0,0 = top-left, ignores the camera). `uniqueName: true` + `$("%Score")` finds a node anywhere in the scene.
 - Collision layers are symmetric (unlike Godot): two bodies collide only if each one's layer is in the other's mask. Leave both at 1 unless you need filtering.
 - Signal handlers connected in code are arrow-function fields, so `this` is bound.
 - Reuse with scenes: build a coin or enemy as its own scene, `instance_scene` it, override props per instance. Spawn at runtime with `const Bullet = load("res://scenes/Bullet.scene.json")` (module top level is fine) and `Bullet.instantiate<Area2D>()` + `addChild`. Restart with `getTree().reloadCurrentScene()`, switch with `getTree().changeSceneToFile(path)` (both at end of frame). They read saved scene files: `save_scene` first.
+- Animation without `process` code: `this.createTween().tweenProperty(this, "position", target, 0.3).setTrans("quad").setEase("out")`; chain more tweeners, `parallel()`, `setLoops()`, `tweenCallback(fn)`. Grid games move pieces this way.
 - Don't settle for ColorRects when the user wants a real-looking game: `search_assets` finds free CC0 Kenney art (look at the numbered thumbnails, keep one style/pack), `import_asset` copies it in, or packs animation frames into a `.frames.json` with `name` + `animations`. Recipe: `docs/recipes/library-art.md`.
 - No library art that fits? Make it: `create_pixel_sprite` (text rows, `.` transparent, palette pico8/sweetie16/endesga32/gameboy or your own; several frames + `animations` give a `.frames.json`), `create_image_from_svg` (clean shapes, UI, icons), `create_sound` (preset pickup/laser/explosion/powerup/hit/jump/blip/click, `seed` for variations). Look at what they return.
 - Art: `Sprite2D` (`texture`) and `AnimatedSprite2D` (`spriteFrames` + `animation`/`autoplay`, `play("run")`, `animationFinished`). Turn a sprite sheet PNG into a `.frames.json` with `create_sprite_frames` (grid, Kenney XML atlas or named rects, plus animations), and look at it with `preview_asset` before using it. One frame on a `Sprite2D`: `texture: "res://x.frames.json#3"`. Details: `docs/guide/assets.md`.
@@ -87,8 +90,8 @@ Names are Godot 4's in camelCase. Everything comes from `"@loom/runtime"`. Lifec
 
 ## Not available yet
 
-Saving/loading game state, positional audio, tweens, tilemaps, `Control` layout. Say so and propose a workaround rather than inventing an API.
+Saving/loading game state, positional audio, tilemaps, `Control` layout. Say so and propose a workaround rather than inventing an API.
 
 ## Recipes
 
-Tested, complete examples (scripts + tool calls) in `docs/recipes/`: art from the asset library, character movement (coyote time, jump buffer, top-down), stomping enemies, moving platforms and conveyors, HUD with CanvasLayer, scene instancing and spawning, web export.
+Tested, complete examples (scripts + tool calls) in `docs/recipes/`: art from the asset library, character movement (coyote time, jump buffer, top-down), stomping enemies, moving platforms and conveyors, HUD with CanvasLayer, scene instancing and spawning, tweens, web export.
