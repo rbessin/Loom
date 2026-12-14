@@ -107,6 +107,14 @@ function connect(): void {
 }
 connect();
 
+// Saves (saveData) go to the project's .loom/user folder through the bridge, like the headless engine's.
+let userWriteId = 1;
+session.userStorage.onChange((path, text) => {
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: "request", id: userWriteId++, method: "write_user_file", params: { path, text } }));
+  }
+});
+
 // ------------------------------------------------------------ input
 attachInput(canvas, session);
 

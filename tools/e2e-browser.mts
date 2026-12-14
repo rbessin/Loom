@@ -90,6 +90,12 @@ console.log((await tool("step", { frames: 90, watch: ["Player"] })).text);
 const shot2 = await tool("screenshot", { collisions: false });
 writeFileSync("/tmp/loom-play.png", Buffer.from(shot2.image!, "base64"));
 await tool("stop");
+// Saves made in the browser tab reach the project's .loom/user folder through the bridge.
+await tool("user_data", { action: "write", path: "user://e2e.json", content: '{"ok":true}' });
+const savedOnDisk = path.join(dir, ".loom", "user", "e2e.json");
+for (let i = 0; i < 50 && !existsSync(savedOnDisk); i++) await new Promise((r) => setTimeout(r, 100));
+if (!existsSync(savedOnDisk) || readFileSync(savedOnDisk, "utf8") !== '{"ok":true}') throw new Error("A user:// save in the browser tab didn't reach .loom/user.");
+console.log("browser save persisted to .loom/user");
 await page.screenshot({ path: "/tmp/loom-page.png" });
 console.log("console errors:", consoleErrors.length ? consoleErrors : "none");
 

@@ -96,6 +96,9 @@ export class EditorApp {
       renderer,
     });
     renderer.useEditorView = (tree) => tree === this.session.editTree;
+    this.session.userStorage.onChange((p, t) => {
+      if (this.bridge) this.persistToBridge(p, t);
+    });
     renderer.shapeFillAlpha = 0.08;
     this.session.logger.echo = true;
     this.session.logger.onEntry(() => this.bumpLogs());
@@ -117,6 +120,14 @@ export class EditorApp {
         return renderer.screenshot({ width: d.width, height: d.height });
       },
     });
+  }
+
+  /** Stops syncing the folder project's user:// files with localStorage. */
+  private detachUserFiles: (() => void) | null = null;
+
+  /** With the bridge, saves (saveData) go to the project's .loom/user folder, so headless runs see them too. */
+  private persistToBridge(path: string, text: string | null): void {
+    this.bridge?.request("write_user_file", { path, text }).catch((e: Error) => this.session.logger.error(`Couldn't save ${path}: ${e.message}`, "storage"));
   }
 
   /** Bridge mode: the bridge owns the folder and drives the engine; agents' edits show live. */
@@ -163,6 +174,9 @@ export class EditorApp {
     }
     (this.project as FolderProject | null)?.close?.();
     this.project = folder;
+    // Folder mode has no bridge: the game's saves live in this browser's localStorage.
+    this.detachUserFiles?.();
+    this.detachUserFiles = this.session.userStorage.attachKeyValue(localStorage, `loom:user:${handle.name}:`);
     folder.onChange = () => {
       void this.refreshFiles();
       this.onFilesChanged?.();
