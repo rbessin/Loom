@@ -155,7 +155,7 @@ export function createMcpServer(bridge: Bridge): McpServer {
   tool(
     "export_web",
     "Exports the game as a static website: the player, saved scenes, precompiled scripts and assets, starting at the main scene. Default folder is export/web in the project. Save the open scene first; unsaved edits aren't exported.",
-    { outDir: z.string().optional().describe("Absolute folder to write to (default <project>/export/web). It is replaced.") },
+    { outDir: z.string().optional().describe("Absolute folder to write to (default: export/web in the project). It is replaced.") },
     (a) => bridge.exportWeb(a.outDir as string | undefined),
   );
   tool("open_scene", "Opens a scene file for editing (refuses if the open scene has unsaved changes unless discardChanges is true).", { path: z.string(), discardChanges: z.boolean().optional() }, (a) =>
