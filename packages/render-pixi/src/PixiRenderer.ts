@@ -299,14 +299,22 @@ export class PixiRenderer implements Renderer {
         e.root.addChild(text);
         e.child = text;
       }
-      const key = `${n.text}|${n.fontSize}|${n.color.toHex()}|${n.horizontalAlignment}`;
+      const key = `${n.text}|${n.fontSize}|${n.color.toHex()}|${n.horizontalAlignment}|${n.outlineSize}|${n.outlineColor.toHex()}`;
       if (key !== e.key) {
         text.text = n.text;
-        text.style = { fontSize: n.fontSize, fill: n.color.toHex().slice(0, 7), fontFamily: "system-ui, sans-serif", align: n.horizontalAlignment };
+        const c = n.color;
+        const o = n.outlineColor;
+        text.style = {
+          fontSize: n.fontSize,
+          fill: { color: rgb(c.r, c.g, c.b), alpha: c.a },
+          fontFamily: "system-ui, sans-serif",
+          align: n.horizontalAlignment,
+          ...(n.outlineSize > 0 ? { stroke: { color: rgb(o.r, o.g, o.b), alpha: o.a, width: n.outlineSize, join: "round" as const } } : {}),
+        };
         text.anchor.set(n.horizontalAlignment === "left" ? 0 : n.horizontalAlignment === "center" ? 0.5 : 1, 0);
         e.key = key;
       }
-      text.alpha = mod.a * n.color.a;
+      text.alpha = mod.a;
       return;
     }
     if (n instanceof CollisionShape2D) {

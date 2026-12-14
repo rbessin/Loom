@@ -17,6 +17,8 @@ Draws text. The node's position is the text's top-left corner, or its anchor per
 | `color` | color | `"#ffffffff"` |  |  |
 | `horizontalAlignment` | enum | `"left"` | "left" \| "center" \| "right" |  |
 | `font` | resource | `null` | Font resource |  |
+| `outlineSize` | int | `0` | min 0 | Width in pixels of an outline around the glyphs (Godot's outline_size); 0 draws none. Keeps text readable on busy backgrounds. |
+| `outlineColor` | color | `"#000000ff"` |  | Color of the outline (Godot's font_outline_color). |
 
 Inherited: `processMode`, `processPriority`, `processPhysicsPriority`, `uniqueName` from [Node](Node.md); `visible`, `modulate`, `zIndex` from [CanvasItem](CanvasItem.md); `position`, `rotation`, `scale`, `skew` from [Node2D](Node2D.md).
 
