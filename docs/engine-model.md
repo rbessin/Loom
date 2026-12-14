@@ -337,6 +337,8 @@ An Electron main process that embeds the `Bridge` (from `@loom/mcp/dist`, the bu
 
 3D, tilemap editor, animation timeline, particle editor, shader editor, audio buses, networking/multiplayer, plugin system, collaborative editing, mobile/touch editor, scene inheritance and editable instance children, render interpolation, script sandboxing, single-file HTML export.
 
+Loom 1.0 (see `ROADMAP.md` at the repository root) promotes three of these in a reduced form: tilemaps (a `TileMapLayer` node, agent painting tools and a basic paint brush, without a terrain editor), particles (an emitter node configured by props, without a particle editor) and single-file HTML export.
+
 ### Seams that keep them possible
 
 - `Node` has no transform and no 2D assumptions. `Node2D`/`CanvasItem` hold the 2D parts, so a `Node3D` branch can be added beside them.

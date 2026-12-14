@@ -2,6 +2,8 @@
 
 Loom is a browser-based 2D game engine built to be driven by AI agents (over MCP) as well as humans (web editor). The architecture is defined in `docs/engine-model.md`. Read it before any design or structural change; it wins over anything you infer from the code.
 
+**Read [`ROADMAP.md`](ROADMAP.md) first.** It defines Loom 1.0 (the finish line), what is done and what is left, and it is where you pick work from.
+
 ## Rules that are not negotiable
 
 1. **Godot as reference, not template.** Default to Godot 4 semantics and names in camelCase (lifecycle order, signals, groups, `moveAndSlide`); if unsure how something should behave, start from what Godot does. Diverge when a different design is clearer for agents and humans, deliberately, and list it in `docs/engine-model.md` §13. One name per concept everywhere.
@@ -12,7 +14,7 @@ Loom is a browser-based 2D game engine built to be driven by AI agents (over MCP
 6. **Errors are UX.** Every thrown or returned error says what failed, what exists instead (closest match by edit distance, sibling list, valid values) and what to do. Example: `No node at "/Level/Plyer". Did you mean "/Level/Player"?`
 7. **No allocation in the hot loop.** Frame-loop, transform propagation and physics sync code use in-place math and pooled temporaries.
 8. **Determinism.** Engine code uses `tree.rng`, never `Math.random`. `step(n)` must give identical results for identical seed and inputs. There must be a test for this.
-9. **Scope.** Do not start anything on the MVP deferral list in `docs/engine-model.md` §12 unless asked. If a task seems to need one, stop and say so. Do keep the seams listed there intact.
+9. **Scope.** Do not start anything on the MVP deferral list in `docs/engine-model.md` §12 unless asked or promoted in `ROADMAP.md`. If a task seems to need one, stop and say so. Do keep the seams listed there intact.
 10. **Git.** Never push to `main`. Work on a branch, commit in small conventional commits (`feat(editor): ...`), and open a PR into `main`; merge only with green CI and Raphael's OK. Never rewrite history that is already pushed.
 
 ## Stack
@@ -78,11 +80,6 @@ Docs: `docs/reference/` and `docs/llms-full.txt` are generated (`packages/mcp/sr
 
 `examples/platformer` is generated through MCP by `tools/make-example.mts`; regenerate it rather than hand-editing when the API changes.
 
-## Milestones
+## Roadmap
 
-- **M0:** this file and `docs/engine-model.md`.
-- **M1:** runtime, null + Pixi renderers, Rapier physics, scene I/O, commands, player page, MCP bridge with headless mode. Done when an agent can build a small platformer through MCP alone.
-- **M2:** React editor (hierarchy, inspector from schemas, viewport + gizmos, undo/redo). MCP edits show live. Done 2026-12-13; File System Access folders moved to M3, where in-browser compiling makes a bridge-less editor complete.
-- **M3:** in-browser esbuild-wasm scripting with hot reload and a script editor, File System Access project folders (editor without the bridge), asset import, static export, Electron wrapper. Done 2026-12-14. Not done: desktop installers (electron-builder), single-file HTML export.
-
-Work on the current milestone only. When a milestone's done-check passes, stop and report.
+Milestones M0 to M3 are done; their history is in `ROADMAP.md`. The current goal is Loom 1.0 as defined there. Work only on items listed in `ROADMAP.md` (items it promotes from the §12 deferral list count as asked for). Tick an item's box in the PR that finishes it. When the 1.0 exit criteria pass, stop and report.
