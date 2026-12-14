@@ -108,7 +108,7 @@ await tool("add_node", { parent: "Player", type: "ColorRect", props: { size: [28
 await tool("add_node", { parent: ".", type: "Label", props: { text: "Built by an agent over MCP", position: [40, 40], fontSize: 28 } });
 await tool("save_scene");
 
-const browser = await chromium.launch({ executablePath: chrome, args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"] });
+const browser = await chromium.launch({ executablePath: chrome, args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--autoplay-policy=no-user-gesture-required"] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 760 } });
 const consoleErrors: string[] = [];
 page.on("console", (m) => {
@@ -157,6 +157,34 @@ if (!(frame1[1]! > 200 && frame1[0]! < 50)) throw new Error(`AnimatedSprite2D fr
 if (!(cell[1]! > 200 && cell[0]! < 50)) throw new Error(`Sprite2D with a frame reference should be green, got ${cell.join(",")}`);
 await tool("delete_node", { path: "Blinker" });
 await tool("delete_node", { path: "Cell" });
+
+// Sound: an AudioStreamPlayer loads and plays its WAV in the browser without errors.
+const n = 2000;
+const wav = Buffer.alloc(44 + n, 128);
+wav.write("RIFF", 0);
+wav.writeUInt32LE(36 + n, 4);
+wav.write("WAVEfmt ", 8);
+wav.writeUInt32LE(16, 16);
+wav.writeUInt16LE(1, 20);
+wav.writeUInt16LE(1, 22);
+wav.writeUInt32LE(8000, 24);
+wav.writeUInt32LE(8000, 28);
+wav.writeUInt16LE(1, 32);
+wav.writeUInt16LE(8, 34);
+wav.write("data", 36);
+wav.writeUInt32LE(n, 40);
+writeFileSync(path.join(dir, "assets", "beep.wav"), wav);
+await new Promise((r) => setTimeout(r, 300));
+await tool("add_node", { parent: ".", type: "AudioStreamPlayer", name: "Beep", props: { stream: "res://assets/beep.wav", autoplay: true } });
+await tool("play");
+const soundStep = (await tool("step", { frames: 20, watch: ["Beep.playing"] })).text;
+await new Promise((r) => setTimeout(r, 500));
+await tool("stop");
+await tool("delete_node", { path: "Beep" });
+const soundErrors = consoleErrors.filter((e) => /sound|audio/i.test(e));
+console.log("sound step:", soundStep.split("\n").find((l) => l.startsWith("Beep")));
+if (!soundStep.includes("Beep.playing = false")) throw new Error(`the 0.25 s beep should have finished after 20 frames:\n${soundStep}`);
+if (soundErrors.length) throw new Error(`sound errors in the browser:\n${soundErrors.join("\n")}`);
 
 await page.screenshot({ path: "/tmp/loom-page.png" });
 console.log("console errors:", consoleErrors.length ? consoleErrors : "none");

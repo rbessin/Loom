@@ -120,6 +120,11 @@ export class PixiRenderer implements Renderer {
     return new PixiRenderer(app, options);
   }
 
+  /** URL of a res:// file for this host (null when it isn't available yet). Sound backends share it. */
+  resolveUrl(resPath: string): string | null {
+    return this.options.resolveUrl(resPath);
+  }
+
   get canvas(): HTMLCanvasElement {
     return this.app.canvas as HTMLCanvasElement;
   }
