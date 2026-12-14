@@ -62,12 +62,12 @@ pnpm lint
 pnpm dev           # editor dev server (Vite; pass ?ws=ws://localhost:7357/ws to reach a running bridge)
 pnpm mcp           # MCP bridge on stdio for examples/platformer; editor at http://localhost:7357, player at /play/
 pnpm export        # static web export of examples/platformer (loom-mcp export --project <dir> [--out <dir>])
-pnpm bench         # agent benchmark (needs pnpm build and ANTHROPIC_API_KEY; --dry-run replays reference solutions). See bench/README.md
+pnpm bench         # agent benchmark, run by a Claude Code thread (no API key): see bench/RUNBOOK.md; `pnpm bench dry-run` replays reference solutions
 pnpm desktop       # Electron app
 pnpm test:desktop  # Electron smoke test (xvfb-run on Linux)
 ```
 
-CI (`.github/workflows/ci.yml`) has one job per slice: Typecheck, Lint, Unit (runtime / commands / mcp), Build, and E2E (player / editor / desktop) on Build's output. A new package with tests gets its own Unit slice. Work happens on branches with PRs into `main`; CI must be green before merging. Every feature or fix comes with a test that would have caught it (unit test first, e2e check when it's UI or browser-only), but keep tests fast and focused: no sleeps where a wait-for works, no snapshotting large outputs.
+CI (`.github/workflows/ci.yml`) has one job per slice: Typecheck, Lint, Unit (runtime / commands / mcp / bench), Build, and E2E (player / editor / desktop) on Build's output. A new package with tests gets its own Unit slice. Work happens on branches with PRs into `main`; CI must be green before merging. Every feature or fix comes with a test that would have caught it (unit test first, e2e check when it's UI or browser-only), but keep tests fast and focused: no sleeps where a wait-for works, no snapshotting large outputs.
 
 Decorators: Vite 8/Vitest use Oxc, which only lowers legacy decorators, so `tools/esbuild-decorators.ts` pre-transforms files that use `@prop` with esbuild. Keep it in any new Vite/Vitest config.
 
