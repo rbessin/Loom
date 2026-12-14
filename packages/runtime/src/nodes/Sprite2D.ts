@@ -6,7 +6,7 @@ import { Node2D } from "./Node2D";
 export class Sprite2D extends Node2D {
   static override readonly typeName: string = "Sprite2D";
 
-  /** Image to draw (`res://assets/...png`). */
+  /** Image to draw (`res://assets/hero.png`), or one frame of a SpriteFrames file (`res://assets/hero.frames.json#idle_0`). */
   @prop({ resource: "Texture" }) texture: string | null = null;
   /** Draw centered on the node's position (otherwise the top-left corner is at the position). */
   @prop centered = true;

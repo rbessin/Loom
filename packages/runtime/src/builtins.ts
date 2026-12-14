@@ -1,5 +1,6 @@
 import { Node } from "./core/Node";
 import { NodeRegistry } from "./core/NodeRegistry";
+import { AnimatedSprite2D } from "./nodes/AnimatedSprite2D";
 import { Camera2D } from "./nodes/Camera2D";
 import { CanvasItem } from "./nodes/CanvasItem";
 import { CanvasLayer } from "./nodes/CanvasLayer";
@@ -17,7 +18,8 @@ export function registerBuiltins(registry: NodeRegistry): NodeRegistry {
   registry.register(Node, { description: "Base node. No transform; use for grouping and pure logic." });
   registry.register(CanvasItem, { abstract: true, description: "Base for anything drawn in 2D (visible, modulate, zIndex)." });
   registry.register(Node2D, { description: "2D transform (position, rotation, scale). Base of all 2D nodes." });
-  registry.register(Sprite2D, { description: "Draws a texture or one frame of a sprite sheet." });
+  registry.register(Sprite2D, { description: "Draws an image, or one frame of a SpriteFrames file (texture \"res://x.frames.json#frame\")." });
+  registry.register(AnimatedSprite2D, { description: "Plays animations from a SpriteFrames file (.frames.json): play(\"run\"), animationFinished. Make the file with create_sprite_frames." });
   registry.register(ColorRect, { description: "Solid-color rectangle, centered by default; cornerRadius rounds it (half the size = circle). Good for prototyping without art." });
   registry.register(Label, { description: "Draws text." });
   registry.register(Camera2D, { description: "Current camera's position is the screen center. Supports zoom, limits, smoothing." });

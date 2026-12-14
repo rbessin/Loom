@@ -41,6 +41,7 @@ export { CanvasItem } from "./nodes/CanvasItem";
 export { CanvasLayer } from "./nodes/CanvasLayer";
 export { Node2D } from "./nodes/Node2D";
 export { Sprite2D } from "./nodes/Sprite2D";
+export { AnimatedSprite2D } from "./nodes/AnimatedSprite2D";
 export { ColorRect } from "./nodes/ColorRect";
 export { Label } from "./nodes/Label";
 export { Timer } from "./nodes/Timer";
@@ -74,5 +75,18 @@ export {
 export { loadScriptModule } from "./scene/scripts";
 
 export * from "./project/ProjectConfig";
+export {
+  SpriteFrames,
+  parseSpriteFrames,
+  isSpriteFramesPath,
+  splitFrameRef,
+  SPRITE_FRAMES_FORMAT,
+  SPRITE_FRAMES_VERSION,
+  type SpriteFramesFile,
+  type SpriteFramesGrid,
+  type SpriteAnimation,
+  type FrameRect,
+} from "./resources/SpriteFrames";
+export { ResourceLibrary } from "./resources/ResourceLibrary";
 export { registerBuiltins, defaultRegistry } from "./builtins";
 export { describeScriptError, mapScriptPosition, registerScriptSourceMap, scriptLocation } from "./core/scriptErrors";

@@ -1,3 +1,4 @@
+import { ResourceLibrary } from "../resources/ResourceLibrary";
 import { describeScriptError } from "./scriptErrors";
 import { RandomNumberGenerator } from "../math/RandomNumberGenerator";
 import { Vector2 } from "../math/Vector2";
@@ -22,6 +23,8 @@ export interface SceneTreeOptions {
   maxPhysicsStepsPerFrame?: number;
   /** Viewport size in pixels (used by cameras and the renderer). */
   viewportSize?: Vector2;
+  /** Loaded resource files (SpriteFrames). Shared between the edited scene and the game. */
+  resources?: ResourceLibrary;
 }
 
 let currentTree: SceneTree | null = null;
@@ -41,6 +44,8 @@ export class SceneTree {
   readonly logger: Logger;
   readonly rng: RandomNumberGenerator;
   readonly viewportSize: Vector2;
+  /** Resource files (SpriteFrames) nodes can read synchronously. */
+  readonly resources: ResourceLibrary;
 
   physicsTicksPerSecond: number;
   maxPhysicsStepsPerFrame: number;
@@ -75,6 +80,7 @@ export class SceneTree {
     this.physicsTicksPerSecond = options.physicsTicksPerSecond ?? 60;
     this.maxPhysicsStepsPerFrame = options.maxPhysicsStepsPerFrame ?? 8;
     this.viewportSize = options.viewportSize?.clone() ?? new Vector2(1152, 648);
+    this.resources = options.resources ?? new ResourceLibrary();
     this.root = new Node("root");
     this.root._tree = this;
     this.byId.set(this.root.id, this.root);
