@@ -13,7 +13,7 @@ Full docs: https://github.com/rbessin/loom/tree/main/docs (one-file version for 
 
 1. `get_status` first: project, open scene, loaded scripts and script errors, whether the editor is open and what the human selected.
 2. Write scripts with `write_script` (whole file) or `edit_file` (find/replace). Read the result: it must say "Type check: OK". Fix errors before going on.
-3. Build the scene: `new_scene` (or `open_scene`), `add_node` with `children` to create a body + shape + look in one call, `instance_scene` for reusable scenes, `set_prop`, `attach_script`, `connect_signal`, `add_to_group`. Then `save_scene`.
+3. Build the scene: `new_scene` (or `open_scene`), `add_node` with `children` to create a body + shape + look in one call (and `groups: ["bricks"]` on any node spec), `instance_scene` for reusable scenes, `set_prop`, `attach_script`, `connect_signal`, `add_to_group`. Then `save_scene`.
 4. Test every mechanic by running it, not by reading code: `play`, `send_input`, `step` with `watch`, `get_logs`, `get_tree {"source": "game"}`, `stop`. Fix and repeat.
 5. `screenshot` (needs the editor or player tab open) to check the look; `collisions: true` shows shapes.
 6. `save_scene` when done. Mention to the human how to play it (F5 in the editor, or `export_web`).
