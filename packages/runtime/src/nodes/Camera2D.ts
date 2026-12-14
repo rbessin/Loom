@@ -95,4 +95,16 @@ export function screenToWorld(tree: SceneTree, p: Vector2): Vector2 {
   );
 }
 
+/** Inverse of screenToWorld: world position to viewport pixels through the current camera. */
+export function worldToScreen(tree: SceneTree, p: Vector2): Vector2 {
+  const cam = Camera2D.getCurrent(tree);
+  if (!cam) return p.clone();
+  const center = cam.getScreenCenterPosition();
+  return new Vector2(
+    (p.x - center.x) * cam.zoom.x + tree.viewportSize.x / 2,
+    (p.y - center.y) * cam.zoom.y + tree.viewportSize.y / 2,
+  );
+}
+
 canvasHooks.screenToWorld = screenToWorld;
+canvasHooks.worldToScreen = worldToScreen;

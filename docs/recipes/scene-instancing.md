@@ -1,4 +1,7 @@
 # Scene instancing and spawning
+<!-- summary: Reusable scenes, per-instance overrides, spawning scenes from scripts, restarting and switching scenes. -->
+<!-- agent: Spawning: build the prefab as its own saved scene, then in a script: const Bullet = load("res://scenes/Bullet.scene.json") (top level is fine); const b = Bullet.instantiate<Area2D>(); b.position = ...; this.addChild(b). Restart: this.getTree().reloadCurrentScene(). Switch: this.getTree().changeSceneToFile(path). Scene changes happen at the end of the frame. -->
+<!-- order: 50 -->
 
 Make something once as its own scene (a coin, an enemy, a door), then place copies of it. Each copy is an **instance**: it stays linked to the scene file, and only the props you change on it (overrides) are saved in the level. Editing the coin scene later updates every coin.
 

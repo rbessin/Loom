@@ -46,6 +46,8 @@ const session = new EditorSession({
 session.logger.echo = true;
 
 const problems = loadGameManifest(session, manifest);
+// Each exported game keeps its saves (saveData) in this browser's localStorage, under its name.
+session.userStorage.attachKeyValue(localStorage, `loom:user:${session.project.name}:`);
 const d = session.project.display;
 renderer.resize(d.width, d.height);
 renderer.setBackground(d.clearColor);

@@ -1,31 +1,32 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { didYouMean, LoomError } from "@loom/runtime";
+import { defaultRegistry, didYouMean, LoomError } from "@loom/runtime";
 import type { Bridge } from "./bridge";
 import { SFX_PRESETS } from "./procedural";
+import { SCRIPT_API } from "./script-api.generated";
+import { RECIPE_HINTS } from "./recipe-hints.generated";
 
 export const SERVER_INSTRUCTIONS = `Loom is a 2D game engine. Games are trees of nodes (Godot-style) saved as .scene.json files, with behavior in TypeScript scripts.
 
 Workflow: get_status -> new_scene/open_scene -> add_node/set_prop/write_script/attach_script/connect_signal -> save_scene -> play -> send_input/step(frames, watch) -> get_tree(source:"game") / screenshot -> stop -> fix -> repeat.
 
 Key facts:
-- Paths: "/Level/Player" (absolute, starts with the scene root's name) or "Player" (relative to the scene root). "." is the root.
+- Paths: "/Level/Player" (absolute, starts with the scene root's name) or "Player" (relative to the scene root). "." or the root's name ("Level") is the root.
 - Y points down, units are pixels, rotation is radians. Gravity defaults to (0, 980).
 - Props are a node's saved configuration. JSON values: numbers, strings, booleans, vectors as [x, y], colors as "#rrggbb".
 - Physics bodies need CollisionShape2D children (shape "rectangle" | "circle" | "capsule", size/radius/height).
+- collisionLayer/collisionMask differ from Godot: two objects collide only if EACH one's layer is in the other's mask. Leave both at 1 unless you need filtering.
 - CharacterBody2D: set velocity, call this.moveAndSlide() in physicsProcess; isOnFloor(), getFloorCollider(), getPlatformVelocity(), getRealVelocity(), getSlideCollision(i).
-- Moving platforms: AnimatableBody2D, moved by setting position in its physicsProcess; characters standing on it ride along. Conveyors: StaticBody2D.constantLinearVelocity.
 - Bouncy walls: StaticBody2D and RigidBody2D have bounce (0..1, larger of the two wins) and friction (smaller wins).
-- Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
 - Groups tag nodes: pass groups: ["enemies"] to add_node (also on each children entry) or instance_scene. Tools reject arguments they don't take, and the error lists the valid ones.
-- Spawning: build the prefab as its own saved scene, then in a script: const Bullet = load("res://scenes/Bullet.scene.json") (top level is fine); const b = Bullet.instantiate<Area2D>(); b.position = ...; this.addChild(b). Restart: this.getTree().reloadCurrentScene(). Switch: this.getTree().changeSceneToFile(path). Scene changes happen at the end of the frame.
+${RECIPE_HINTS.join("\n")}
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
 - Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Find free art with search_assets (look at the numbered thumbnails, keep one style), copy it in with import_asset (it packs animation frames into a .frames.json). Turn other sprite sheets into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3". Nothing in the library fits? create_pixel_sprite (palette-constrained pixel art), create_image_from_svg (vector shapes) and create_sound (retro sfx presets) make assets.
 - Sound: AudioStreamPlayer (stream "res://assets/jump.ogg", play(), volumeDb, loop, finished). Headless runs are silent; step lists "Sounds played:" so you can check a sound fires.
-- HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
-- Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").
+- Without a Camera2D the view's top-left is world (0,0); the display is 1152x648 by default. Later siblings draw on top; set zIndex (higher on top) to put the player above spawned enemies.
+- Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition, or a script field holding an array/object like a deck) instead of editing the scene. delete_file removes probe scripts afterwards. step's watch takes "Path.member" too ("Hud/Score.text", "Main.deck.length", ".score" for the root).
 - The human may have the Loom editor open (get_status says so): your edits show up live there, and they can edit too. When they say "this" or "the selected node", get_status shows the editor selection. Their unsaved edits are part of the scene you see.
-- The game only advances when you call step (play defaults to manual stepping), so runs are deterministic.
+- The game only advances when you call step (play defaults to manual stepping), so runs are deterministic. Randomness: randf(), randfRange(a, b), randiRange(a, b) (import them) or this.getTree().rng; never Math.random.
 - Input actions come from loom.project.json: move_left, move_right, move_up, move_down, jump, ui_accept, ...
 
 Script format (one exported class per file, extending a node type; file scripts/Player.ts -> class Player):
@@ -43,7 +44,7 @@ Script format (one exported class per file, extending a node type; file scripts/
     }
     onHit = (body: Node2D) => { if (body.isInGroup("enemies")) this.died.emit("enemy"); };
   }
-Lifecycle: enterTree (top-down), ready (bottom-up, children first), physicsProcess(delta) at 60 Hz, process(delta) per frame, exitTree. queueFree() deletes at end of frame. print(...) writes to get_logs. Use list_node_types for every type's props and signals.`;
+Lifecycle: enterTree (top-down), ready (bottom-up, children first), physicsProcess(delta) at 60 Hz, process(delta) per frame (both parents before children, in tree order), exitTree. queueFree() deletes at end of frame. print(...) writes to get_logs; import it from "@loom/runtime" like every other API. Use list_node_types for every node type's props and signals, and get_script_api for Vector2, Color, SceneTree, Input, tree.rng and the free functions: look a signature up there instead of guessing.`;
 
 /** Rejects arguments a tool doesn't take, instead of silently dropping them (rule 6: say what exists). */
 export function checkArgs(tool: string, shape: z.ZodRawShape, args: Record<string, unknown>): void {
@@ -109,6 +110,13 @@ export function createMcpServer(bridge: Bridge): McpServer {
     },
     true,
   );
+  tool(
+    "get_script_api",
+    `The script API beyond node types: ${Object.keys(SCRIPT_API).filter((n) => n !== "globals").join(", ")}, and the free functions ("globals": print, randf, clamp, ...). SceneTree is getTree(), RandomNumberGenerator is tree.rng. Without name: the list. With name: every constructor, method and property with its signature. Node types are in list_node_types.`,
+    { name: z.string().optional().describe('e.g. "Color", "SceneTree", "Input", "globals"') },
+    async (a) => scriptApi(a.name as string | undefined),
+    true,
+  );
   tool("list_files", "Lists project files (res:// paths).", { dir: z.string().optional().describe('Folder, default "res://"') }, async (a) => {
     const files = bridge.project.list((a.dir as string | undefined) ?? "res://");
     return files.length ? files.map((f) => `${f.path}${f.size ? `  (${f.size} B)` : ""}`).join("\n") : "(empty)";
@@ -136,6 +144,12 @@ export function createMcpServer(bridge: Bridge): McpServer {
     "Writes any project file. .ts files are compiled and loaded like write_script; .scene.json files are validated; loom.project.json is applied (e.g. to add input actions).",
     { path: z.string(), content: z.string() },
     (a) => bridge.writeFile(a.path as string, a.content as string),
+  );
+  tool(
+    "delete_file",
+    "Deletes a project file (a probe script, an unused scene or asset). Scripts are unloaded; nodes still using one are listed. Can't delete loom.project.json or the main scene.",
+    { path: z.string().describe('e.g. "res://scripts/Probe.ts"') },
+    (a) => bridge.deleteFile(a.path as string),
   );
   tool(
     "search_assets",
@@ -275,7 +289,7 @@ export function createMcpServer(bridge: Bridge): McpServer {
   );
   tool(
     "set_prop",
-    'Sets one prop (prop + value) or several at once (props). On nodes inside an instance this stores an override. With source "game" it changes the running game instead (no undo, not saved): props, script fields like coins, globalPosition or linearVelocity. Use that to set up test situations (e.g. put the player above an enemy) without editing the scene.',
+    'Sets one prop (prop + value) or several at once (props). On nodes inside an instance this stores an override. With source "game" it changes the running game instead (no undo, not saved): props, script fields like coins (JSON arrays/objects for array/object fields, e.g. a deck), globalPosition or linearVelocity. Use that to set up test situations (e.g. put the player above an enemy) without editing the scene.',
     { path: pathArg, prop: z.string().optional(), value: z.any().optional(), props: z.record(z.any()).optional(), source: sourceArg },
     (a) => call("set_prop", strip(a), a.source !== "game"),
   );
@@ -333,8 +347,17 @@ export function createMcpServer(bridge: Bridge): McpServer {
   );
   tool(
     "send_input",
-    "Presses (pressed: true, default) or releases an input action in the running game. It stays held until released. Takes effect on the next step.",
-    { action: z.string().describe('e.g. "jump", "move_right"'), pressed: z.boolean().optional() },
+    'Input for the running game, applied on the next step. Actions: {"action": "jump"} presses (held until {"action": "jump", "pressed": false}). Pointer (mouse): {"pointer": "click", "at": "Hud/Start"} clicks a node\'s center; "at" can also be [x, y] in world coordinates (or screen pixels with space "screen"). pointer is click (press, release next frame), press, release, move or drag (with "to" and frames). The reply says how many frames to step.',
+    {
+      action: z.string().optional().describe('e.g. "jump", "move_right"'),
+      pressed: z.boolean().optional().describe("For action: true (default) presses, false releases"),
+      pointer: z.enum(["click", "press", "release", "move", "drag"]).optional(),
+      at: z.union([z.string(), z.tuple([z.number(), z.number()])]).optional().describe('Node path (its center) or [x, y]'),
+      to: z.union([z.string(), z.tuple([z.number(), z.number()])]).optional().describe("Where a drag ends"),
+      space: z.enum(["world", "screen"]).optional().describe('How to read [x, y]: "world" (default, through the camera) or "screen" (viewport pixels, e.g. for CanvasLayer UI)'),
+      button: z.enum(["left", "middle", "right"]).optional().describe('Default "left"'),
+      frames: z.number().int().min(1).optional().describe("Frames a drag takes (default 10)"),
+    },
     (a) => call("send_input", strip(a)),
   );
   tool(
@@ -343,6 +366,17 @@ export function createMcpServer(bridge: Bridge): McpServer {
     { since: z.number().int().optional(), level: z.enum(["info", "warn", "error"]).optional() },
     (a) => call("get_logs", strip(a)),
     true,
+  );
+  tool(
+    "user_data",
+    'The game\'s saved user:// files (what scripts write with saveData). action "list" (default), "read" or "delete" a path, "write" content to a path (stage a save to test loading), or "clear" everything to test a first run. Kept across play/stop; stored in the project\'s .loom/user folder.',
+    {
+      action: z.enum(["list", "read", "write", "delete", "clear"]).optional(),
+      path: z.string().optional().describe('e.g. "user://save.json"'),
+      content: z.string().optional().describe("For write: the file's text (JSON for saveData files)"),
+    },
+    (a) => call("user_data", strip(a)),
+    false,
   );
   tool(
     "screenshot",
@@ -358,3 +392,20 @@ export function createMcpServer(bridge: Bridge): McpServer {
 
   return server;
 }
+
+/** get_script_api: the index, or one page of the generated script API reference. */
+export function scriptApi(name?: string): string {
+  const names = Object.keys(SCRIPT_API);
+  if (!name) {
+    return [
+      'Script API (everything is imported from "@loom/runtime"). Call get_script_api with a name for the full page:',
+      ...names.map((n) => `- ${n}: ${SCRIPT_API[n]!.summary}`),
+      'Node types (Node2D, CharacterBody2D, ...): list_node_types {"type": "..."}.',
+    ].join("\n");
+  }
+  const key = names.find((n) => n.toLowerCase() === name.trim().toLowerCase());
+  if (key) return SCRIPT_API[key]!.page;
+  if (defaultRegistry.typeNames(true).includes(name)) return `${name} is a node type: use list_node_types {"type": "${name}"} for its props, signals and methods.`;
+  throw new Error(`No script API page "${name}".${didYouMean(name, names)} Pages: ${names.join(", ")}. Node types are in list_node_types.`);
+}
+

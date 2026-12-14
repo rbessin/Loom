@@ -194,4 +194,32 @@ describe("M1 done-check: an agent builds a platformer through MCP alone", () => 
     expect(await toolError("edit_file", { path: "res://scripts/Typo.ts", edits: [{ find: "nope()", replace: "x" }] })).toContain("isn't in res://scripts/Typo.ts");
     expect(await toolError("edit_file", { path: "res://scripts/Typo.ts", edits: [{ find: "n", replace: "x" }] })).toMatch(/appears \d+ times/);
   });
+
+  test("delete_file removes probes and unloads scripts; set_prop on the game takes arrays and objects", async () => {
+    await tool("new_scene", { path: "res://scenes/Cards.scene.json", rootName: "Table" });
+    await tool("write_script", {
+      path: "res://scripts/Table.ts",
+      source: `import { Node2D, Vector2 } from "@loom/runtime";\nexport class Table extends Node2D {\n  deck: number[] = [1, 2, 3];\n  hand = { cards: ["A"] };\n  path: Vector2[] = [new Vector2(0, 0)];\n}\n`,
+    });
+    await tool("attach_script", { path: ".", script: "res://scripts/Table.ts" });
+    await tool("play");
+    expect(await tool("set_prop", { path: ".", props: { deck: [10, 11], hand: { cards: ["K", "Q"] }, path: [[1, 2], [3, 4]] }, source: "game" })).toContain("deck=[10,11]");
+    const w = await tool("step", { frames: 1, watch: ["/Table.deck", "/Table.hand", "/Table.path"] });
+    expect(w).toContain("/Table.deck = [10,11]");
+    expect(w).toContain('/Table.hand = {"cards":["K","Q"]}');
+    expect(w).toContain('/Table.path = [{"x":1,"y":2},{"x":3,"y":4}]');
+    expect(await toolError("set_prop", { path: ".", prop: "deck", value: { a: 1 }, source: "game" })).toContain("/Table.deck holds an array; pass JSON of the same kind");
+    expect(await toolError("set_prop", { path: ".", prop: "path", value: [[1]], source: "game" })).toContain("/Table.path[0] is a Vector2; pass [x, y]");
+    await tool("stop");
+
+    await tool("write_script", { path: "res://scripts/Probe.ts", source: `import { Node2D } from "@loom/runtime";\nexport class Probe extends Node2D {}\n` });
+    expect(await tool("delete_file", { path: "res://scripts/Probe.ts" })).toBe("Deleted res://scripts/Probe.ts. Unloaded res://scripts/Probe.ts.");
+    expect(await tool("list_files", { dir: "res://scripts" })).not.toContain("Probe.ts");
+    expect(await tool("get_status")).not.toContain("Probe.ts");
+    expect(await toolError("delete_file", { path: "res://scripts/Probe.ts" })).toMatch(/File res:\/\/scripts\/Probe.ts doesn't exist. Files in res:\/\/scripts\/: .*Table.ts/);
+    expect(await toolError("delete_file", { path: "res://loom.project.json" })).toContain("can't be deleted");
+    expect(await toolError("delete_file", { path: "res://scripts" })).toContain("is a folder");
+    const main = JSON.parse(await tool("read_file", { path: "res://loom.project.json" })) as { mainScene: string };
+    expect(await toolError("delete_file", { path: main.mainScene })).toContain("is the project's main scene");
+  });
 });

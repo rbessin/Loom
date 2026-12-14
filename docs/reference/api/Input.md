@@ -15,4 +15,5 @@ Actions are named in `loom.project.json` under `input` (e.g. `"jump": ["Space", 
 - `Input.getAxis(negative: string, positive: string): number`
 - `Input.getVector(negX: string, posX: string, negY: string, posY: string): Vector2`
 - `Input.isKeyPressed(code: string): boolean`
+- `Input.isMouseButtonPressed(button: number): boolean`
 - `Input.getMousePosition(): Vector2`
