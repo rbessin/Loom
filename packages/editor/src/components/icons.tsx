@@ -257,15 +257,14 @@ export function fileIcon(name: string): IconName {
   return "file";
 }
 
-/** The Loom mark: two warp threads and two weft threads, woven over-under. */
+/** The Loom mark: two warp and two weft threads, woven over-under. */
 export function LoomMark({ size = 18 }: { size?: number }) {
-  const t = { stroke: "var(--accent-ink)", strokeWidth: 2, strokeLinecap: "round" } as const;
+  const t = { stroke: "var(--accent-ink)", strokeWidth: 2, strokeLinecap: "butt", fill: "none" } as const;
   return (
     <svg className="loom-mark" width={size} height={size} viewBox="0 0 18 18" aria-hidden>
       <rect x="0.5" y="0.5" width="17" height="17" rx="5" fill="var(--accent)" />
-      <path d="M6.5 4v10M11.5 4v10" {...t} />
-      <path d="M4 7h1M8 7h6" {...t} />
-      <path d="M4 11h6M13 11h1" {...t} />
+      <path d="M6.5 3.5v2.25M6.5 8.25v6.25M11.5 3.5v6.25M11.5 12.25v2.25" {...t} />
+      <path d="M3.5 7h6.75M12.75 7h1.75M3.5 11h1.75M7.75 11h6.75" {...t} />
     </svg>
   );
 }
