@@ -8,6 +8,7 @@ Short, complete solutions to common game mechanics. Each one has the scripts, th
 | [Stomping enemies](stomp.md) | Defeating enemies by landing on them, side hits that hurt, respawning via a signal. |
 | [Moving platforms and conveyors](moving-platforms.md) | `AnimatableBody2D` platforms characters ride; conveyor belts. |
 | [HUD](hud.md) | Score display with `CanvasLayer` and `Label`; signals, groups and unique names. |
+| [Mouse input and buttons](mouse-and-buttons.md) | A clickable `Button`, dragging a node with the mouse, and driving both over MCP with `send_input` pointer input. |
 | [Scene instancing and spawning](scene-instancing.md) | Reusable scenes, per-instance overrides, spawning scenes from scripts, restarting and switching scenes. |
 | [Art from the asset library](library-art.md) | `search_assets` and `import_asset`: an animated player and enemy, tiles, a coin and a background from Kenney's CC0 packs. |
 | [Exporting for the web](export.md) | `export_web`, testing locally, publishing to itch.io and static hosts. |

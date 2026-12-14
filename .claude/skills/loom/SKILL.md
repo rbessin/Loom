@@ -26,6 +26,7 @@ The game only advances on `step`, 60 frames per second of game time, so runs are
 play {}
 step {"frames": 30, "watch": ["Player.isOnFloor"]}
 send_input {"action": "move_right"}              (held until {"pressed": false})
+send_input {"pointer": "click", "at": "Hud/Start"} (mouse: click a node's center, or "at": [x, y] world; then step 2+)
 step {"frames": 45, "watch": ["Player", "Player.velocity", "Hud/Score.text"]}
 stop {}
 ```

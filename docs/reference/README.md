@@ -15,6 +15,7 @@ Generated from the engine: prop schemas and signals come from the node registry 
       - [AnimatedSprite2D](nodes/AnimatedSprite2D.md) — Plays animations from a SpriteFrames file (.frames.json): play("run"), animationFinished. Make the file with create_sprite_frames.
       - [ColorRect](nodes/ColorRect.md) — Solid-color rectangle, centered by default; cornerRadius rounds it (half the size = circle). Good for prototyping without art.
       - [Label](nodes/Label.md) — Draws text.
+      - [Button](nodes/Button.md) — Clickable rectangle with text; emits pressed on click. Centered by default. Put it under a CanvasLayer for menus.
       - [Camera2D](nodes/Camera2D.md) — Current camera's position is the screen center. Supports zoom, limits, smoothing.
       - [CollisionObject2D](nodes/CollisionObject2D.md) _(abstract)_ — Base of physics bodies and areas.
         - [StaticBody2D](nodes/StaticBody2D.md) — Physics body that doesn't move by itself (floors, walls). friction/bounce set its surface; constantLinearVelocity makes a conveyor.

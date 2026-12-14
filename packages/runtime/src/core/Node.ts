@@ -74,6 +74,8 @@ export class Node {
   _internalReady?(): void;
   _internalProcess?(delta: number): void;
   _internalPhysicsProcess?(delta: number): void;
+  /** @internal Pointer handling of UI nodes (Button); runs between input() and unhandledInput(). */
+  _internalGuiInput?(event: InputEvent): void;
 
   constructor(name?: string) {
     this._name = name ?? (this.constructor as typeof Node).typeName;
