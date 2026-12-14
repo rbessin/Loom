@@ -3,12 +3,13 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { audioLength, isAudioPath, isSpriteFramesPath, listOrNone, parseSceneFile, parseSpriteFrames, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
+import { audioLength, didYouMean, isAudioPath, isSpriteFramesPath, listOrNone, parseSceneFile, parseSpriteFrames, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
 import type { RpcResult } from "@loom/commands";
 import { WebSocketServer } from "ws";
 import { BrowserHost, HeadlessHost, type Host } from "./hosts";
 import { exportWeb } from "./export";
 import { AssetLibrary, packStrip, type AssetFetcher } from "./library";
+import { peak, pixelSprite, renderSfx, SFX_DEFAULTS, SFX_PRESETS, sfxPreset, svgToPng, wavFile, type SfxParams, type SfxPreset } from "./procedural";
 import { buildSpriteFrames, decodePng, encodePng, parseAtlas, pngSize, previewImage, previewSpriteFrames, type AnimationSpec } from "./assets";
 import { compileScript, Project, ProjectError } from "./project";
 
@@ -759,6 +760,52 @@ export class Bridge {
       }
     }
     if (changed) this.project.write(file, text);
+  }
+
+  /** create_image_from_svg: rasterizes SVG markup to a PNG in the project. */
+  async createImageFromSvg(args: { path: string; svg: string; width?: number }): Promise<{ text: string; image: string }> {
+    const resPath = this.project.toRes(args.path);
+    if (!/\.png$/i.test(resPath)) throw new ProjectError(`The image is written as PNG: use a path ending in .png (got ${resPath}).`);
+    const r = await svgToPng(args.svg, args.width);
+    this.project.write(resPath, r.png);
+    const p = previewImage(decodePng(r.png, resPath), resPath, 256);
+    return { text: `Saved ${resPath} (${r.width}x${r.height} px). Use it as a Sprite2D texture. The image shows it.`, image: p.png.toString("base64") };
+  }
+
+  /** create_pixel_sprite: palette-constrained pixel art from character grids, optionally animated. */
+  async createPixelSprite(args: { path: string; frames: string[][]; palette: string | Record<string, string>; scale?: number; animations?: Record<string, AnimationSpec> }): Promise<{ text: string; image: string }> {
+    const resPath = this.project.toRes(args.path);
+    if (!/\.png$/i.test(resPath)) throw new ProjectError(`Pixel sprites are written as PNG: use a path ending in .png (got ${resPath}).`);
+    const r = pixelSprite({ frames: args.frames, palette: args.palette, ...(args.scale ? { scale: args.scale } : {}) });
+    this.project.write(resPath, r.png);
+    const lines = [`Saved ${resPath}: ${args.frames.length} frame(s) of ${r.frameSize[0]}x${r.frameSize[1]} px, ${r.colors} color(s).`];
+    if (args.frames.length > 1 || args.animations) {
+      const framesPath = resPath.replace(/\.png$/i, ".frames.json");
+      lines.push(await this.createSpriteFrames({ path: framesPath, image: resPath, grid: { frameSize: r.frameSize }, ...(args.animations ? { animations: args.animations } : {}) }));
+    } else lines.push(`Use it as a Sprite2D texture. Set "pixelArt": true under display in loom.project.json so it scales without blurring.`);
+    const p = previewImage(decodePng(r.png, resPath), resPath, 256);
+    return { text: lines.join("\n"), image: p.png.toString("base64") };
+  }
+
+  /** create_sound: an sfxr-style sound effect as a WAV file. */
+  async createSound(args: { path: string; preset?: SfxPreset; seed?: number; params?: Partial<SfxParams> }): Promise<string> {
+    const resPath = this.project.toRes(args.path);
+    if (!/\.wav$/i.test(resPath)) throw new ProjectError(`Sounds are written as WAV: use a path ending in .wav (got ${resPath}).`);
+    if (!args.preset && !args.params) throw new ProjectError(`Give a preset (${SFX_PRESETS.join(", ")}) and/or params.`);
+    const seed = args.seed ?? 1;
+    const base = args.preset ? sfxPreset(args.preset, seed) : { ...SFX_DEFAULTS };
+    for (const k of Object.keys(args.params ?? {})) {
+      if (!(k in SFX_DEFAULTS)) throw new ProjectError(`Unknown sound param "${k}".${didYouMean(k, Object.keys(SFX_DEFAULTS))} Params: ${Object.keys(SFX_DEFAULTS).join(", ")}.`);
+    }
+    const params = { ...base, ...args.params } as SfxParams;
+    const samples = renderSfx(params, seed);
+    const level = peak(samples);
+    this.project.write(resPath, wavFile(samples));
+    await this.registerSound(resPath);
+    return [
+      `Saved ${resPath}: ${(samples.length / 44100).toFixed(2)} s, peak ${(level * 100).toFixed(0)}%${level < 0.05 ? " (nearly silent: raise volume or sustain)" : ""}.`,
+      `Play it with an AudioStreamPlayer (stream "${resPath}"). Other seeds give variations of the same preset; params used: ${JSON.stringify(params)}`,
+    ].join("\n");
   }
 
   /** Exports the saved project as a static web game (see exportWeb). */
