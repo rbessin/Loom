@@ -1,4 +1,5 @@
 import { ResourceLibrary } from "../resources/ResourceLibrary";
+import { NullAudioBackend, type AudioBackend } from "../audio/AudioBackend";
 import { describeScriptError } from "./scriptErrors";
 import { RandomNumberGenerator } from "../math/RandomNumberGenerator";
 import { Vector2 } from "../math/Vector2";
@@ -25,6 +26,8 @@ export interface SceneTreeOptions {
   viewportSize?: Vector2;
   /** Loaded resource files (SpriteFrames). Shared between the edited scene and the game. */
   resources?: ResourceLibrary;
+  /** Plays sounds (default: NullAudioBackend, which plays nothing). */
+  audio?: AudioBackend;
 }
 
 let currentTree: SceneTree | null = null;
@@ -46,6 +49,17 @@ export class SceneTree {
   readonly viewportSize: Vector2;
   /** Resource files (SpriteFrames) nodes can read synchronously. */
   readonly resources: ResourceLibrary;
+  /** Sound output (Web Audio in the browser, NullAudioBackend headless). */
+  readonly audio: AudioBackend;
+  /** The last 100 sounds started (by any host), so tools can report what played. */
+  readonly soundsPlayed: { seq: number; frame: number; node: string; stream: string }[] = [];
+  private soundSeq = 0;
+
+  /** @internal Called by AudioStreamPlayer.play(). */
+  _recordSound(node: string, stream: string): void {
+    this.soundsPlayed.push({ seq: ++this.soundSeq, frame: this.physicsFrames, node, stream });
+    if (this.soundsPlayed.length > 100) this.soundsPlayed.shift();
+  }
 
   physicsTicksPerSecond: number;
   maxPhysicsStepsPerFrame: number;
@@ -81,6 +95,7 @@ export class SceneTree {
     this.maxPhysicsStepsPerFrame = options.maxPhysicsStepsPerFrame ?? 8;
     this.viewportSize = options.viewportSize?.clone() ?? new Vector2(1152, 648);
     this.resources = options.resources ?? new ResourceLibrary();
+    this.audio = options.audio ?? new NullAudioBackend();
     this.root = new Node("root");
     this.root._tree = this;
     this.byId.set(this.root.id, this.root);
@@ -420,6 +435,7 @@ export class SceneTree {
     for (const c of [...this.root.getChildren()]) c.free();
     this.physics?.detach();
     this.renderer?.detach?.(this);
+    this.audio.stopAll();
   }
 }
 

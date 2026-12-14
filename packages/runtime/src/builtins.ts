@@ -1,6 +1,7 @@
 import { Node } from "./core/Node";
 import { NodeRegistry } from "./core/NodeRegistry";
 import { AnimatedSprite2D } from "./nodes/AnimatedSprite2D";
+import { AudioStreamPlayer } from "./nodes/AudioStreamPlayer";
 import { Camera2D } from "./nodes/Camera2D";
 import { CanvasItem } from "./nodes/CanvasItem";
 import { CanvasLayer } from "./nodes/CanvasLayer";
@@ -24,6 +25,7 @@ export function registerBuiltins(registry: NodeRegistry): NodeRegistry {
   registry.register(Label, { description: "Draws text." });
   registry.register(Camera2D, { description: "Current camera's position is the screen center. Supports zoom, limits, smoothing." });
   registry.register(CanvasLayer, { description: "Draws its children in screen space, ignoring the camera. Use for HUDs and menus." });
+  registry.register(AudioStreamPlayer, { description: "Plays a sound (WAV, OGG, MP3): play(), stop(), finished. One sound at a time; loop for music." });
   registry.register(Timer, { description: "Emits timeout after waitTime seconds (optionally repeating)." });
   registry.register(CollisionObject2D, { abstract: true, description: "Base of physics bodies and areas." });
   registry.register(CollisionShape2D, { description: "Gives its parent body/area a rectangle, circle or capsule shape." });

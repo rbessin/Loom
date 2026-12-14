@@ -45,6 +45,7 @@ export { AnimatedSprite2D } from "./nodes/AnimatedSprite2D";
 export { ColorRect } from "./nodes/ColorRect";
 export { Label } from "./nodes/Label";
 export { Timer } from "./nodes/Timer";
+export { AudioStreamPlayer } from "./nodes/AudioStreamPlayer";
 export { Camera2D, screenToWorld } from "./nodes/Camera2D";
 
 export { CollisionObject2D } from "./physics/CollisionObject2D";
@@ -88,5 +89,7 @@ export {
   type FrameRect,
 } from "./resources/SpriteFrames";
 export { ResourceLibrary } from "./resources/ResourceLibrary";
+export { NullAudioBackend, dbToLinear, type AudioBackend, type VoiceParams, type PlayRecord } from "./audio/AudioBackend";
+export { audioLength, isAudioPath } from "./audio/audioLength";
 export { registerBuiltins, defaultRegistry } from "./builtins";
 export { describeScriptError, mapScriptPosition, registerScriptSourceMap, scriptLocation } from "./core/scriptErrors";
