@@ -1,4 +1,6 @@
 # Art from the asset library
+<!-- summary: `search_assets` and `import_asset`: an animated player and enemy, tiles, a coin and a background from Kenney's CC0 packs. -->
+<!-- order: 60 -->
 
 Loom ships an index of free Kenney packs (CC0: use them in any game, no credit required). An agent can find art with `search_assets`, look at numbered thumbnails, and copy what it picks into the project with `import_asset`. This recipe builds a small platformer screen with an animated player, an animated enemy, tiles, a coin and a background, all from the library.
 

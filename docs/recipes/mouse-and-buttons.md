@@ -1,4 +1,7 @@
 # Mouse input and buttons
+<!-- summary: A clickable `Button`, dragging a node with the mouse, and driving both over MCP with `send_input` pointer input. -->
+<!-- agent: Mouse: Button nodes (under a CanvasLayer for menus) emit pressed on click. Scripts read getGlobalMousePosition()/getLocalMousePosition(), Input.isMouseButtonPressed(0), or mouse events in input(event). Test with send_input {"pointer": "click", "at": "Hud/Start"} then step 2 frames. -->
+<!-- order: 45 -->
 
 Click-driven games (cards, puzzles, menus) use the pointer. This recipe builds a menu `Button` and a card you drag with the mouse, then drives both over MCP with `send_input`.
 

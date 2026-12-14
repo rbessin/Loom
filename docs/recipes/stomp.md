@@ -1,4 +1,7 @@
 # Stomping enemies
+<!-- summary: Defeating enemies by landing on them, side hits that hurt, respawning via a signal. -->
+<!-- agent: Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top). -->
+<!-- order: 20 -->
 
 Landing on an enemy defeats it and bounces the player; touching it from the side hurts the player. Uses slide collisions for the stomp and an `Area2D` hurtbox for damage.
 

@@ -94,4 +94,4 @@ Saving/loading game state, positional audio, tilemaps, `Control` layout. Say so 
 
 ## Recipes
 
-Tested, complete examples (scripts + tool calls) in `docs/recipes/`: art from the asset library, character movement (coyote time, jump buffer, top-down), stomping enemies, moving platforms and conveyors, HUD with CanvasLayer, scene instancing and spawning, tweens, web export.
+Tested, complete examples (scripts + tool calls) are in `docs/recipes/`; `docs/recipes/README.md` lists them.
