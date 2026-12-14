@@ -76,6 +76,7 @@ Names are Godot 4's in camelCase. Everything comes from `"@loom/runtime"`. Lifec
 - Signal handlers connected in code are arrow-function fields, so `this` is bound.
 - Reuse with scenes: build a coin or enemy as its own scene, `instance_scene` it, override props per instance. Scripts can't load scene files at runtime yet: spawn by creating nodes in code (`new RigidBody2D()`, `addChild`).
 - Placeholder art: `ColorRect` (centered, `cornerRadius` for circles). Y points down; angles are radians; default display 1152×648.
+- Saving: `saveData("user://save.json", data)` and `loadData<T>("user://save.json")` (null on first run), plain JSON only. Test a first run with `user_data {"action": "clear"}` and a returning player by writing a save with `user_data {"action": "write", ...}`.
 - Randomness: `randf()`, `randfRange()`, `randiRange()` (seeded). Avoid `Math.random()` so tests reproduce.
 - Scene edits don't change a running game: `stop` and `play` again. Script changes do hot-reload into it.
 - Paths in tools: `"Player"` (relative to the scene root), `"/Level/Player"`, `"."` (root). Error messages list what exists and what to do; read them.

@@ -27,6 +27,7 @@ Key facts for writing Loom code:
 - [Moving platforms and conveyors](recipes/moving-platforms.md): AnimatableBody2D platforms, constantLinearVelocity conveyors
 - [HUD](recipes/hud.md): CanvasLayer, Label, unique names, coins and score
 - [Scene instancing and spawning](recipes/scene-instancing.md): reusable scenes, overrides, spawning nodes from code
+- [Saving and loading](recipes/save-load.md): saveData/loadData to user:// files, user_data for testing
 - [Exporting for the web](recipes/export.md): export_web and publishing
 
 ## Reference
@@ -390,6 +391,7 @@ Godot's `snake_case` becomes `camelCase`; class names are the same.
 | `Input.get_axis("left", "right")` | `Input.getAxis("move_left", "move_right")` |
 | `Input.get_vector(...)` | `Input.getVector(...)` |
 | `print(...)`, `push_error(...)` | `print(...)`, `pushError(...)` (import them) |
+| `FileAccess.open("user://save.json", ...)` + `JSON.stringify` | `saveData("user://save.json", data)`, `loadData("user://save.json")` (plain data; import them) |
 | `randf()`, `randf_range()`, `randi_range()` | `randf()`, `randfRange()`, `randiRange()` (seeded) |
 | `clamp`, `lerp`, `move_toward`, `deg_to_rad` | `clamp`, `lerp`, `moveToward`, `degToRad` |
 | `Vector2(1, 2)`, `.length()`, `.normalized()` | `new Vector2(1, 2)`, `.length()`, `.normalized()` |
@@ -447,9 +449,10 @@ Short, complete solutions to common game mechanics. Each one has the scripts, th
 | [Moving platforms and conveyors](moving-platforms.md) | `AnimatableBody2D` platforms characters ride; conveyor belts. |
 | [HUD](hud.md) | Score display with `CanvasLayer` and `Label`; signals, groups and unique names. |
 | [Scene instancing and spawning](scene-instancing.md) | Reusable scenes, per-instance overrides, spawning nodes from code with seeded randomness. |
+| [Saving and loading](save-load.md) | High score and progress in `user://` files with `saveData`/`loadData`; testing with `user_data`. |
 | [Exporting for the web](export.md) | `export_web`, testing locally, publishing to itch.io and static hosts. |
 
-Not yet possible, so no recipe: saving and loading game state, sound, tweens, animated sprites, tilemaps, loading a scene file from a script at runtime. They're on the engine roadmap.
+Not yet possible, so no recipe: sound, tweens, animated sprites, tilemaps, loading a scene file from a script at runtime. They're on the engine roadmap.
 
 ---
 
@@ -1001,6 +1004,105 @@ Nodes added while the game runs are runtime state: they're never saved into the 
 
 ---
 
+<!-- docs/recipes/save-load.md -->
+
+# Saving and loading
+
+Keep a high score and the player's progress between runs. `saveData(path, data)` writes plain data as JSON to a `user://` file; `loadData(path)` reads it back, or returns `null` the first time.
+
+## Where saves live
+
+`user://` files belong to the game, not the project: they survive stopping the game, restarting the bridge and reloading the page, and they're never exported. With the MCP bridge they're in the project's `.loom/user/` folder. An exported game keeps them in the browser's localStorage, under the game's name.
+
+Saves hold plain data only: numbers, strings, booleans, `null`, arrays and plain objects. Store a `Vector2` as `[v.x, v.y]` and a `Color` as `color.toHex()`, and rebuild them after loading. `saveData` throws and says where if it meets anything else.
+
+## Scripts
+
+```ts
+// res://scripts/Progress.ts
+import { Node2D, Vector2, loadData, print, saveData } from "@loom/runtime";
+
+interface SaveFile {
+  version: 1;
+  level: number;
+  checkpoint: [number, number];
+  highScore: number;
+}
+
+/** Loads progress on start and saves it at checkpoints and on a new high score. */
+export class Progress extends Node2D {
+  level = 1;
+  checkpoint = new Vector2(100, 500);
+  highScore = 0;
+  score = 0;
+
+  ready() {
+    const save = loadData<SaveFile>("user://save.json");
+    if (save?.version === 1) {
+      this.level = save.level;
+      this.checkpoint = new Vector2(save.checkpoint[0], save.checkpoint[1]);
+      this.highScore = save.highScore;
+      print("loaded level", this.level, "high score", this.highScore);
+    } else {
+      print("no save yet");
+    }
+  }
+
+  addPoints(n: number) {
+    this.score += n;
+    if (this.score > this.highScore) {
+      this.highScore = this.score;
+      this.save();
+    }
+  }
+
+  reachCheckpoint(at: Vector2, level: number) {
+    this.checkpoint = at.clone();
+    this.level = level;
+    this.save();
+  }
+
+  save() {
+    const file: SaveFile = {
+      version: 1,
+      level: this.level,
+      checkpoint: [this.checkpoint.x, this.checkpoint.y],
+      highScore: this.highScore,
+    };
+    saveData("user://save.json", file);
+  }
+}
+```
+
+A `version` field lets a later build of the game recognize (and migrate or ignore) old saves.
+
+## Scene
+
+```mcp
+new_scene {"path": "res://scenes/Progress.scene.json", "rootName": "Game"}
+attach_script {"path": ".", "script": "res://scripts/Progress.ts"}
+save_scene {}
+```
+
+## Testing it
+
+The `user_data` tool shows and edits the saves, so you can test a first run, a returning player, or a broken save without playing through:
+
+```text
+user_data {"action": "clear"}                                  -> start from no save
+play {}
+step {"frames": 1}                                             -> logs "no save yet"
+stop {}
+user_data {"action": "write", "path": "user://save.json", "content": "{\"version\": 1, \"level\": 3, \"checkpoint\": [640, 200], \"highScore\": 900}"}
+play {}
+step {"frames": 1, "watch": [".level", ".highScore"]}           -> 3 and 900
+user_data {"action": "read", "path": "user://save.json"}
+```
+
+Other helpers: `hasData(path)`, `deleteData(path)` and `listData()` (for save slots such as `user://slots/1.json`). The raw text store is `this.getTree().storage`.
+
+---
+
 <!-- docs/recipes/export.md -->
 
 # Exporting a game for the web
@@ -1053,7 +1155,7 @@ Scripts, scenes, `.md` files, `tsconfig.json` and `package.json` aren't copied u
 
 The `loom` MCP server (`loom-mcp`, started by `.mcp.json` or `node packages/mcp/dist/cli.js --project <dir>`) exposes these tools. Node arguments are paths (`/Level/Player`, or `Player` relative to the scene root). Errors say what exists instead and what to do next.
 
-[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
+[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [user_data](#user_data) · [screenshot](#screenshot)
 
 ## get_status
 
@@ -1353,6 +1455,16 @@ Log entries (print output, warnings, script errors with node paths). Each entry 
 
 _Read-only._
 
+## user_data
+
+The game's saved user:// files (what scripts write with saveData). action "list" (default), "read" or "delete" a path, "write" content to a path (stage a save to test loading), or "clear" everything to test a first run. Kept across play/stop; stored in the project's .loom/user folder.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `action` | "list" \| "read" \| "write" \| "delete" \| "clear" |  |  |
+| `path` | string |  | e.g. "user://save.json" |
+| `content` | string |  | For write: the file's text (JSON for saveData files) |
+
 ## screenshot
 
 PNG of the running game, or of the edited scene as the game camera sees it. Needs a browser tab (the editor or the player) to be open. collisions: true outlines collision shapes.
@@ -1381,6 +1493,7 @@ Key facts:
 - Moving platforms: AnimatableBody2D, moved by setting position in its physicsProcess; characters standing on it ride along. Conveyors: StaticBody2D.constantLinearVelocity.
 - Bouncy walls: StaticBody2D and RigidBody2D have bounce (0..1, larger of the two wins) and friction (smaller wins).
 - Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
+- Saving: saveData("user://save.json", plainData) / loadData<T>(path) (null if none), imported from "@loom/runtime". Plain JSON only (store a Vector2 as [x, y]). Saves survive stop/play; inspect or stage them with user_data.
 - ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
 - Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").
@@ -2248,6 +2361,7 @@ Owns the node hierarchy and runs the frame loop.
 - `renderer: Renderer | null`
 - `logger: Logger` (read-only)
 - `rng: RandomNumberGenerator` (read-only)
+- `storage: UserStorage` (read-only) — The game's user:// files. Scripts use saveData/loadData; this is the raw text store.
 - `viewportSize: Vector2` (read-only)
 - `physicsTicksPerSecond: number`
 - `maxPhysicsStepsPerFrame: number`
@@ -2329,6 +2443,32 @@ engine code must use it instead of Math.random so `step(n)` runs are reproducibl
 
 ---
 
+<!-- docs/reference/api/UserStorage.md -->
+
+# UserStorage
+
+Where a game's user:// files live (saves, settings). Synchronous, like Godot's FileAccess: the
+whole store is in memory and hosts persist changes (a folder for the MCP bridge, localStorage in
+browsers) through `onChange`.
+
+## Constructor
+
+- `new UserStorage(initial?: Record<string, string>)`
+
+## Methods
+
+- `read(path: string): string | null` — Text of a user:// file, or null if it doesn't exist.
+- `write(path: string, text: string): void`
+- `remove(path: string): boolean` — Deletes a file; returns whether it existed.
+- `has(path: string): boolean`
+- `list(): string[]` — Every user:// path, sorted.
+- `replaceAll(files: Record<string, string>): void` — Replaces every file without notifying listeners (hosts loading their persisted copy).
+- `toJSON(): Record<string, string>`
+- `onChange(fn: (path: string, text: string | null) => void): () => void` — Called after every write (text) and delete (null). Returns a function that unsubscribes.
+- `attachKeyValue(store: KeyValueStore, prefix: string): () => void` — Loads this storage from a key-value store such as `window.localStorage` (one key per file, under `prefix`) and writes every later change back. Returns a function that stops syncing. Structural type, so the runtime stays DOM-free.
+
+---
+
 <!-- docs/reference/api/KinematicCollision2D.md -->
 
 # KinematicCollision2D
@@ -2383,6 +2523,11 @@ Import these from `"@loom/runtime"` like everything else.
 - `randf(): number` — Random helpers backed by the running tree's seeded RNG (deterministic).
 - `randfRange(min: number, max: number): number`
 - `randiRange(min: number, max: number): number`
+- `saveData(path: string, data: unknown): void` — Saves plain data (numbers, strings, booleans, null, arrays, plain objects) as JSON to a user:// file. Survives stopping the game and reloading the page; each game export has its own storage.
+- `loadData<T = unknown>(path: string): T | null` — Loads what saveData wrote, or null if there's no such file.
+- `hasData(path: string): boolean` — Whether a user:// file exists.
+- `deleteData(path: string): boolean` — Deletes a user:// file; returns whether it existed.
+- `listData(): string[]` — Every user:// path this game has saved.
 - `walk(node: Node, fn: (n: Node) => void): void`
 - `getCurrentTree(): SceneTree | null` — The tree whose hooks are running right now (used by print() and Input).
 

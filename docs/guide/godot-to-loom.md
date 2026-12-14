@@ -37,6 +37,7 @@ Godot's `snake_case` becomes `camelCase`; class names are the same.
 | `Input.get_axis("left", "right")` | `Input.getAxis("move_left", "move_right")` |
 | `Input.get_vector(...)` | `Input.getVector(...)` |
 | `print(...)`, `push_error(...)` | `print(...)`, `pushError(...)` (import them) |
+| `FileAccess.open("user://save.json", ...)` + `JSON.stringify` | `saveData("user://save.json", data)`, `loadData("user://save.json")` (plain data; import them) |
 | `randf()`, `randf_range()`, `randi_range()` | `randf()`, `randfRange()`, `randiRange()` (seeded) |
 | `clamp`, `lerp`, `move_toward`, `deg_to_rad` | `clamp`, `lerp`, `moveToward`, `degToRad` |
 | `Vector2(1, 2)`, `.length()`, `.normalized()` | `new Vector2(1, 2)`, `.length()`, `.normalized()` |
