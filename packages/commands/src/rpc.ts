@@ -1,4 +1,5 @@
 import { didYouMean, LoomError, parseSceneFile, type LogLevel, type ProjectConfig } from "@loom/runtime";
+import type { EditOp } from "./Command";
 import type { EditorSession, NodeSpec, Source } from "./EditorSession";
 import { formatTree } from "./format";
 
@@ -17,7 +18,8 @@ export interface RpcResult {
   image?: string;
 }
 
-export type RpcResponse = { id: number; ok: true; result: RpcResult } | { id: number; ok: false; error: string };
+/** `ops`: changes the call made to the undo history (even if it then failed), for mirrors of this session. */
+export type RpcResponse = { id: number; ok: true; result: RpcResult; ops?: EditOp[] } | { id: number; ok: false; error: string; ops?: EditOp[] };
 
 export interface HostExtras {
   /** Host kind shown in status ("browser" or "headless"). */
@@ -78,7 +80,8 @@ export const HOST_METHODS = {
   open_scene: "open",
   new_scene: "open",
   serialize_scene: "read",
-  mark_saved: "edit",
+  mark_saved: "setup",
+  apply_ops: "edit",
   get_tree: "read",
   get_node: "read",
   list_node_types: "read",
@@ -174,6 +177,11 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       return { text: `New scene${session.scenePath ? ` ${session.scenePath}` : ""} with root ${session.sceneRoot.getPath()} (${str(p, "rootType")}). Save it with save_scene.` };
     },
     serialize_scene: () => ({ text: "ok", data: session.serialize() }),
+    apply_ops: (p) => {
+      if (!Array.isArray(p.ops)) throw new LoomError(`"ops" must be an array of edit ops, got ${JSON.stringify(p.ops)}.`);
+      for (const op of p.ops as EditOp[]) session.applyEditOp(op);
+      return { text: `Applied ${p.ops.length} edit(s).` };
+    },
     mark_saved: (p) => {
       const path = str(p, "path");
       session.markSaved(path, parseSceneFile(p.file, path));
@@ -350,10 +358,22 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       return { id: req.id, ok: false, error: `Unknown host method "${req.method}".${didYouMean(req.method, Object.keys(HOST_METHODS))}` };
     }
     const h = handlers[req.method];
+    // Collect the ops this call makes (handlers that edit do so before their first await).
+    const ops: EditOp[] = [];
+    const off = session.onEditOp((op) => ops.push(op));
+    let pending: Promise<RpcResult> | RpcResult;
     try {
-      return { id: req.id, ok: true, result: await h(req.params ?? {}) };
+      pending = h(req.params ?? {});
     } catch (e) {
-      return { id: req.id, ok: false, error: e instanceof Error ? e.message : String(e) };
+      pending = Promise.reject(e);
+    } finally {
+      off();
+    }
+    try {
+      const result = await pending;
+      return { id: req.id, ok: true, result, ...(ops.length ? { ops } : {}) };
+    } catch (e) {
+      return { id: req.id, ok: false, error: e instanceof Error ? e.message : String(e), ...(ops.length ? { ops } : {}) };
     }
   };
 }
