@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import path from "node:path";
 import { transform } from "esbuild";
+import { compileScriptWith, ScriptCompileError, type TransformFn } from "@loom/commands";
 import { defaultProjectConfig, normalizeProjectConfig, PROJECT_FILE, stableStringify, type ProjectConfig } from "@loom/runtime";
 
 /** Thrown for bad paths and file problems; messages are shown to agents as-is. */
@@ -76,7 +77,7 @@ export class Project {
     return readFileSync(fsPath, "utf8");
   }
 
-  write(resPath: string, content: string): void {
+  write(resPath: string, content: string | Uint8Array): void {
     const fsPath = this.toFs(resPath);
     mkdirSync(path.dirname(fsPath), { recursive: true });
     writeFileSync(fsPath, content);
@@ -150,7 +151,7 @@ export class Project {
   }
 }
 
-function hash(s: string): string {
+function hash(s: string | Uint8Array): string {
   return createHash("sha1").update(s).digest("hex");
 }
 
@@ -162,28 +163,9 @@ export interface CompileResult {
 /** Compiles a TypeScript script to CommonJS for loadScriptModule. Errors include line:column. */
 export async function compileScript(resPath: string, source: string): Promise<CompileResult> {
   try {
-    const out = await transform(source, {
-      loader: "ts",
-      format: "cjs",
-      target: "es2022",
-      sourcefile: resPath,
-      sourcemap: "inline",
-      tsconfigRaw: { compilerOptions: { useDefineForClassFields: true, verbatimModuleSyntax: false } },
-    });
-    return { code: out.code, warnings: out.warnings.map((w) => formatMessage(resPath, w)) };
+    return await compileScriptWith(transform as unknown as TransformFn, resPath, source);
   } catch (e) {
-    const err = e as { errors?: EsbuildMessage[] };
-    if (err.errors?.length) throw new ProjectError(err.errors.map((m) => formatMessage(resPath, m)).join("\n"));
+    if (e instanceof ScriptCompileError) throw new ProjectError(e.message);
     throw e;
   }
-}
-
-interface EsbuildMessage {
-  text: string;
-  location: { line: number; column: number; lineText: string } | null;
-}
-
-function formatMessage(resPath: string, m: EsbuildMessage): string {
-  if (!m.location) return `${resPath}: ${m.text}`;
-  return `${resPath}:${m.location.line}:${m.location.column + 1}: ${m.text}\n  ${m.location.lineText}\n  ${" ".repeat(m.location.column)}^`;
 }
