@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSceneFile, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
-import type { RpcResult } from "@loom/commands";
+import { methodEffect, type HostMethod, type RpcResult } from "@loom/commands";
 import { WebSocketServer } from "ws";
 import { BrowserHost, HeadlessHost, type Host } from "./hosts";
 import { exportWeb } from "./export";
@@ -61,7 +61,7 @@ export class Bridge {
   private ready: Promise<void>;
   private portWarnings: string[] = [];
   /** Host calls since the scene was opened, replayed when the active host changes (keeps undo + running game). */
-  private journal: { method: string; params: Record<string, unknown> }[] = [];
+  private journal: { method: HostMethod; params: Record<string, unknown> }[] = [];
   private notices: string[] = [];
   /** The editor UI changed the scene itself, so replaying the journal wouldn't reproduce it. */
   private journalStale = false;
@@ -358,18 +358,22 @@ export class Bridge {
 
   // ------------------------------------------------------------------ operations used by tools
 
-  /** Forwards an engine call to the active host and keeps the scene snapshot fresh after edits. */
-  async call(method: string, params: Record<string, unknown> = {}, mutates = false): Promise<RpcResult> {
+  /**
+   * Forwards an engine call to the active host. What the call does (HOST_METHODS) decides whether
+   * it is journaled for handoffs and whether the scene snapshot is refreshed afterwards.
+   */
+  async call(method: HostMethod, params: Record<string, unknown> = {}): Promise<RpcResult> {
     await this.ready;
     if (this.switching) await this.switching;
     const r = await this.callActive(method, params);
     this.record(method, params);
-    if (mutates) await this.refreshSnapshot();
+    const effect = methodEffect(method, params);
+    if (effect === "edit" || effect === "open") await this.refreshSnapshot();
     return r;
   }
 
   /** Calls the active host; if a browser tab closes mid-call, retries once on the engine that takes over. */
-  private async callActive(method: string, params: Record<string, unknown> = {}): Promise<RpcResult> {
+  private async callActive(method: HostMethod, params: Record<string, unknown> = {}): Promise<RpcResult> {
     const host = this.host;
     try {
       return await host.call(method, params);
@@ -381,12 +385,12 @@ export class Bridge {
     }
   }
 
-  private record(method: string, params: Record<string, unknown>): void {
-    if (method === "open_scene" || method === "new_scene") {
+  private record(method: HostMethod, params: Record<string, unknown>): void {
+    const effect = methodEffect(method, params);
+    if (effect === "open") {
       this.journal = [{ method, params }];
       this.journalStale = false;
-    }
-    else if (JOURNALED.has(method) && this.journal.length) this.journal.push({ method, params });
+    } else if ((effect === "edit" || effect === "game") && this.journal.length) this.journal.push({ method, params });
   }
 
   /** Messages for the agent about things that happened between tool calls (host switches). */
@@ -466,7 +470,9 @@ export class Bridge {
       throw new ProjectError(`Saved ${resPath}, but it doesn't compile:\n${compileError}`);
     }
     this.compiled.set(resPath, code);
-    const r = await this.call("load_script", { path: resPath, code }, true);
+    const r = await this.call("load_script", { path: resPath, code });
+    // Rebuilt nodes can serialize differently (e.g. a prop whose default changed).
+    await this.refreshSnapshot();
     return `Saved ${resPath}. ${r.text}${this.typeCheckReport(resPath)}`;
   }
 
@@ -551,7 +557,7 @@ export class Bridge {
       }
     }
     const file = parseSceneFile(this.project.read(resPath), resPath);
-    const r = await this.call("open_scene", { path: resPath, file }, true);
+    const r = await this.call("open_scene", { path: resPath, file });
     return r.text;
   }
 
@@ -583,7 +589,7 @@ export class Bridge {
     if (!target.endsWith(".scene.json")) throw new ProjectError(`Scene files must end in .scene.json (got ${target}).`);
     const file = (await this.call("serialize_scene")).data as SceneFile;
     this.project.write(target, stableStringify(file));
-    await this.call("mark_saved", { path: target, file }, true);
+    await this.call("mark_saved", { path: target, file });
     await this.call("set_scene_file", { path: target, file });
     return `Saved ${target} (${file.nodes.length} node entries, where an instance counts as one; ${file.connections.length} connections).`;
   }
@@ -686,11 +692,6 @@ function browserLabel(ua: string, client: "editor" | "player"): string {
   return m ? `browser ${client} (${names[m[1]!]} ${m[2]})` : `browser ${client}`;
 }
 
-const JOURNALED = new Set([
-  "add_node", "set_prop", "delete_node", "rename_node", "reparent_node", "instance_scene", "attach_script",
-  "connect_signal", "disconnect_signal", "add_to_group", "remove_from_group", "undo", "redo", "mark_saved",
-  "play", "stop", "step", "send_input", "set_debug",
-]);
 
 /** Explains who holds a busy port, so a stale bridge isn't mistaken for this one. */
 async function describeBusyPort(port: number): Promise<string> {
