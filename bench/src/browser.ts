@@ -24,16 +24,17 @@ export function findChrome(): string | null {
   return null;
 }
 
-let nextPort = 7600 + Math.floor(Math.random() * 200);
+// Bridge HTTP ports for player tabs; kept clear of the bench serve ports (7700+) and the e2e ports (7400-7450).
+let nextPort = 7500 + Math.floor(Math.random() * 80);
 
 /**
  * A workspace whose bridge serves the bare player to a headless Chrome tab, so the agent's screenshot tool works
  * (the tab becomes the active engine, as when a human has the player open). Needs `pnpm build` (player dist).
  */
-export async function openWorkspaceWithBrowser(chromePath: string): Promise<Workspace> {
+export async function openWorkspaceWithBrowser(chromePath: string, dir?: string): Promise<Workspace> {
   const { chromium } = await import("playwright-core");
   const port = nextPort++;
-  const ws = await Workspace.open({ port });
+  const ws = await Workspace.open({ port, ...(dir ? { dir } : {}) });
   const browser = await chromium.launch({
     executablePath: chromePath,
     headless: true,

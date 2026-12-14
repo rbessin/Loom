@@ -67,6 +67,21 @@ export interface RunOptions {
   openWorkspace?: () => Promise<Workspace>;
 }
 
+/** Runs a task's checks against a saved project folder. Never throws: a project that can't load fails a check. */
+export async function gradeProject(task: BenchTask, dir: string): Promise<CheckReport> {
+  const report = new CheckReport();
+  let probe: Probe | null = null;
+  try {
+    probe = await Probe.open(dir);
+    await task.check(probe, report);
+  } catch (e) {
+    report.fail("grader could load the project", (e as Error).message.split("\n")[0] ?? "");
+  } finally {
+    await probe?.close().catch(() => undefined);
+  }
+  return report;
+}
+
 /** Has one agent build one task through the Loom MCP tools, then grades the saved project. */
 export async function runTask(
   task: BenchTask,
@@ -155,17 +170,7 @@ export async function runTask(
   }
   const agentMs = Date.now() - startedAt.getTime();
 
-  const report = new CheckReport();
-  let probe: Probe | null = null;
-  try {
-    probe = await Probe.open(ws.dir);
-    await task.check(probe, report);
-  } catch (e) {
-    report.fail("grader could load the project", (e as Error).message.split("\n")[0] ?? "");
-  } finally {
-    await probe?.close().catch(() => undefined);
-  }
-
+  const report = await gradeProject(task, ws.dir);
   let projectCopy: string | null = null;
   if (options.saveProjectsTo) {
     const name = `${task.id}-${options.attempt ?? 1}`;

@@ -37,7 +37,8 @@ export function renderReport(runs: RunRecord[], meta: { title: string; notes?: s
   out.push(`# ${meta.title}`, "");
   out.push(
     `Model: ${s.model}. ${s.passed}/${s.runs} runs passed every check, mean check score ${pct(s.meanScore)}. ` +
-      `${s.toolCalls} tool calls, ${s.toolErrors} errors (${s.toolCalls ? pct(s.toolErrors / s.toolCalls) : "0%"}). Estimated cost ${money(s.cost)}.`,
+      `${s.toolCalls} tool calls, ${s.toolErrors} errors (${s.toolCalls ? pct(s.toolErrors / s.toolCalls) : "0%"}).` +
+      (runs.some((r) => r.usage.outputTokens) ? ` Estimated cost ${money(s.cost)}.` : ""),
     "",
   );
   for (const n of meta.notes ?? []) out.push(`- ${n}`);
@@ -51,8 +52,10 @@ export function renderReport(runs: RunRecord[], meta: { title: string; notes?: s
   for (const r of runs) {
     const ok = r.checks.filter((c) => c.ok).length;
     const tokIn = r.usage.inputTokens + r.usage.cacheReadTokens + r.usage.cacheWriteTokens;
+    const tokens = tokIn || r.usage.outputTokens ? `${kTok(tokIn)} / ${kTok(r.usage.outputTokens)}` : "-";
+    const cost = tokIn || r.usage.outputTokens ? money(estimateCost(r.model, r.usage)) : "-";
     out.push(
-      `| ${r.task} | ${r.attempt} | ${r.passed ? "yes" : "no"} | ${ok}/${r.checks.length} | ${r.toolCalls} | ${r.toolErrors} | ${r.turns} | ${(r.agentMs / 60000).toFixed(1)} | ${kTok(tokIn)} / ${kTok(r.usage.outputTokens)} | ${money(estimateCost(r.model, r.usage))} | ${r.endReason} |`,
+      `| ${r.task} | ${r.attempt} | ${r.passed ? "yes" : "no"} | ${ok}/${r.checks.length} | ${r.toolCalls} | ${r.toolErrors} | ${r.turns || "-"} | ${(r.agentMs / 60000).toFixed(1)} | ${tokens} | ${cost} | ${r.endReason} |`,
     );
   }
   out.push("");
