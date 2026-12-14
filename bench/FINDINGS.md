@@ -63,3 +63,18 @@ Building the seven reference solutions through the MCP tools found gaps 1-4, 6, 
 - Neither the reference builds nor the model run needed workarounds for movement, gravity, jumping, Area2D pickups, RigidBody2D stacking (12 boxes stand still to 0.1 px for 3 s) or seeded shuffling.
 - `add_node` with `children` builds a body + shape + look in one call.
 - Manual stepping with `watch` is how agents tested: `step` and `send_input` were 39% of all calls in the model run, and every agent verified its game before finishing.
+
+## 2026-12-14 hard tier (arcade, shop, pinball, idle)
+
+4/4 passed, 645 tool calls (161 per task vs about 100 on the base tier; arcade alone took 271). Pass rate is still at the ceiling, but every pass leaned on a workaround the engine should make unnecessary, so the tool-call count and the friction notes are the signal. Run on PR 5's base (main f0fe00b), so PRs 8, 12 and 15 were not available to the agents. Agent reports in the run were saved condensed (FRICTION lists kept).
+
+Gaps, ranked by cost to the agents:
+1. **Scene switching from scripts** (arcade, 271 calls). No `changeSceneToFile`/`load`/`PackedScene`; the agent nested hidden instances and nulled the private `_currentScene` because `changeSceneToNode` frees the outgoing scene. Fixed by open PR 8.
+2. **No script API reference reachable over MCP** (all four). Agents discovered SceneTree, Input, InputEvent and Color through deliberate type errors and `Record<keyof X, 0>` tricks with truncated compiler output. `list_node_types` covers only nodes. Highest leverage remaining gap.
+3. **No persistence API** (idle). No `user://`, FileAccess or ConfigFile; the agent wrote to `~/` through `process.getBuiltinModule("fs")` headless and localStorage in the browser, which don't share state. New gap: add a storage adapter (Godot `user://` + FileAccess/ConfigFile) to the runtime's platform interface.
+4. **Mouse input undocumented and unbindable from tools** (shop). Binding name guessed ("Mouse1"), no mouse-button query, `send_input` can't click at a point. Fixed by open PR 12 (needs the binding syntax in docs).
+5. **No body contact signals** (pinball). An Area2D sensor per bumper was needed. Still open (P2-5): RigidBody2D `bodyEntered` with `contactMonitor`.
+6. **Cross-script imports go stale** (arcade). A script importing another keeps the compile-time copy after the import is edited, with no warning. New bug.
+7. Smaller: no tool to delete a file (3 of 4 agents left probe scripts behind); loom.project.json input bindings not validated; attach_script keeps the old script's props; `print` used unimported in SERVER_INSTRUCTIONS; step watch paths relative to the root contradict the docs example; `Input` throws in `ready()`; script typecheck has no DOM lib.
+
+Grader note: the idle task's "reopen the project" check passes when a script writes outside the project with Node `fs`; tighten it once a `user://` API exists. Hard tasks have no reference solutions yet, so the dry run skips them.

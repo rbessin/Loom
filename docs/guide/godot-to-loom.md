@@ -31,12 +31,16 @@ Godot's `snake_case` becomes `camelCase`; class names are the same.
 | `call_deferred("f")` | `this.callDeferred(() => this.f())` |
 | `move_and_slide()`, `is_on_floor()` | `moveAndSlide()`, `isOnFloor()` |
 | `get_slide_collision(i).get_collider()` | `getSlideCollision(i).getCollider()` |
+| `move_and_collide(velocity * delta)` | `moveAndCollide(this.velocity.mul(delta))` |
+| `velocity.bounce(collision.get_normal())` | `this.velocity.bounce(collision.getNormal())` |
+| `contact_monitor = true`, `max_contacts_reported = 4`, `body_entered` | `contactMonitor = true` (no max needed), `bodyEntered` |
 | `global_position`, `to_local()`, `look_at()` | `globalPosition`, `toLocal()`, `lookAt()` |
 | `rotation_degrees` | `rotationDegrees` |
 | `Input.is_action_just_pressed("jump")` | `Input.isActionJustPressed("jump")` |
 | `Input.get_axis("left", "right")` | `Input.getAxis("move_left", "move_right")` |
 | `Input.get_vector(...)` | `Input.getVector(...)` |
 | `print(...)`, `push_error(...)` | `print(...)`, `pushError(...)` (import them) |
+| `FileAccess.open("user://save.json", ...)` + `JSON.stringify` | `saveData("user://save.json", data)`, `loadData("user://save.json")` (plain data; import them) |
 | `randf()`, `randf_range()`, `randi_range()` | `randf()`, `randfRange()`, `randiRange()` (seeded) |
 | `clamp`, `lerp`, `move_toward`, `deg_to_rad` | `clamp`, `lerp`, `moveToward`, `degToRad` |
 | `Vector2(1, 2)`, `.length()`, `.normalized()` | `new Vector2(1, 2)`, `.length()`, `.normalized()` |
@@ -49,12 +53,18 @@ Everything a script uses is imported from `"@loom/runtime"`.
 
 | Godot | Loom | Notes |
 | --- | --- | --- |
-| `Node`, `Node2D`, `Sprite2D`, `Camera2D`, `CanvasLayer`, `Timer`, `Label` | same | `Label` is a `Node2D` here (see below). |
+| `Node`, `Node2D`, `Sprite2D`, `Camera2D`, `CanvasLayer`, `Timer`, `Label` | same | `Label` is a `Node2D` here (see below). Its outline is `outlineSize` + `outlineColor` on the node (Godot's `outline_size` / `font_outline_color`). |
 | `StaticBody2D`, `AnimatableBody2D`, `RigidBody2D`, `CharacterBody2D`, `Area2D` | same | |
 | `CollisionShape2D` + `RectangleShape2D` / `CircleShape2D` / `CapsuleShape2D` | `CollisionShape2D` with `shape: "rectangle" \| "circle" \| "capsule"` and `size` / `radius` / `height` | No separate shape resource. |
 | `ColorRect` (a `Control`) | `ColorRect` (a `Node2D`, centered by default, `cornerRadius`) | Placeholder art: rectangles, circles, pills. |
-| `Control`, containers, anchors | not yet | Use a `CanvasLayer` with positioned `Label`s and `ColorRect`s. |
-| `AnimatedSprite2D`, `AnimationPlayer`, `Tween`, `AudioStreamPlayer`, `TileMap`, particles | not yet | `Sprite2D` has `hframes`/`vframes`/`frame` for sprite sheets. |
+| `create_tween()`, `tween_property(obj, "position:x", v, t).set_trans(Tween.TRANS_SINE)` | `createTween()`, `tweenProperty(obj, "position:x", v, t).setTrans("sine")` | Transitions and eases are strings (`"sine"`, `"inOut"`). Numbers, `Vector2` and `Color`. |
+| `Button` (a `Control`) | `Button` (a `Node2D`, centered by default) | `pressed`, `buttonDown`, `buttonUp`, `mouseEntered`, `mouseExited`; colors per state. |
+| `get_global_mouse_position()`, `get_local_mouse_position()`, `Input.is_mouse_button_pressed()` | `getGlobalMousePosition()`, `getLocalMousePosition()`, `Input.isMouseButtonPressed(0)` | Buttons are 0 = left, 1 = middle, 2 = right (DOM order). |
+| `Control`, containers, anchors | not yet | Use a `CanvasLayer` with positioned `Label`s, `Button`s and `ColorRect`s. |
+| `AnimatedSprite2D` + `SpriteFrames` | `AnimatedSprite2D` + a `.frames.json` file | See [Art and assets](assets.md). A file's frames all come from one image. |
+| `AtlasTexture` | `texture: "res://x.frames.json#frame"` on a `Sprite2D` | |
+| `AudioStreamPlayer` | same | `stream` is a file path; `loop` is a prop of the player, not the stream. No buses yet. |
+| `AudioStreamPlayer2D`, `AnimationPlayer`, `TileMap`, particles | not yet | |
 | `PackedScene`, `load()` / `preload("x.tscn")`, `instantiate()` | `load("res://x.scene.json").instantiate()` | One `load`; it is safe at module top level, so it covers `preload` too. |
 | `get_tree().change_scene_to_file()`, `change_scene_to_packed()`, `reload_current_scene()` | `getTree().changeSceneToFile()`, `changeSceneToPacked()`, `reloadCurrentScene()` | Deferred to the end of the frame, like Godot 4. |
 
@@ -66,7 +76,8 @@ Everything a script uses is imported from `"@loom/runtime"`.
 - **A script extends the node's exact type.** Godot allows a less derived base; Loom requires `extends CharacterBody2D` for a `CharacterBody2D`, so every prop and method the script uses exists.
 - **Collision layers are 16 bits, and the check is symmetric:** two objects interact only if each one's layer is in the other's mask. In Godot, only the detecting object's mask matters.
 - **`CharacterBody2D.moveAndSlide()` uses only the first `CollisionShape2D`.**
-- **No `Control` layout yet.** `ColorRect` and `Label` are `Node2D`s; HUDs are a `CanvasLayer` with positioned children.
+- **SpriteFrames and atlas regions are one file.** A `.frames.json` names regions of one image (grid cells or rectangles) and groups them into animations. `Sprite2D.texture` takes `file#frame` where Godot uses an `AtlasTexture`.
+- **No `Control` layout yet.** `ColorRect`, `Label` and `Button` are `Node2D`s; HUDs are a `CanvasLayer` with positioned children.
 - **Agents step the game manually.** `play` from MCP waits for `step(frames)`, so runs are deterministic. In the editor the game runs in real time.
 - **`Math.random()` is allowed but not reproducible.** The seeded helpers (`randf`, `getTree().rng`) are.
 

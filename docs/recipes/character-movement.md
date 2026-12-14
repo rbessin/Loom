@@ -1,4 +1,6 @@
 # Character movement
+<!-- summary: Platformer player with acceleration, coyote time and jump buffering; camera follow; top-down movement. -->
+<!-- order: 10 -->
 
 A platformer character that accelerates, jumps with coyote time and a jump buffer, and has a camera that follows it. Then a top-down variant.
 

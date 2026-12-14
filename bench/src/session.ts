@@ -13,7 +13,7 @@ import type { CallRecord } from "./metrics.ts";
 import { findStuckPoints, summarizeInput } from "./metrics.ts";
 import type { RunRecord } from "./run.ts";
 import { gradeProject } from "./run.ts";
-import { TASKS } from "./tasks/index.ts";
+import { ALL_TASKS as TASKS } from "./tasks/index.ts";
 import type { BenchTask } from "./types.ts";
 import { Workspace } from "./workspace.ts";
 

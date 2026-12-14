@@ -1,8 +1,10 @@
 # Getting started
 
-Loom is a 2D game engine that runs in the browser. You build games in one of three ways, and can mix them freely in the same session:
+Loom is a 2D game engine that runs in the browser. New to it? The [tutorial](../tutorial/first-game.md) builds a small game step by step; this page is the quick setup reference. Unfamiliar words are in the [glossary](glossary.md).
 
-- **With an agent.** Claude Code (or any MCP client) edits the game through the `loom` MCP server: adds nodes, writes scripts, plays the game step by step and checks the result.
+You build games in one of three ways, and can mix them freely in the same session:
+
+- **With an agent.** Claude Code (or any other app that speaks MCP, the protocol AI agents use to call tools) edits the game through Loom's `loom` MCP server: adds nodes, writes scripts, plays the game step by step and checks the result.
 - **In the editor.** A web editor (scene tree, inspector, viewport, script editor) for the same project. When an agent is connected, its edits show up live, and yours are part of what it sees.
 - **As files.** A project is a folder of JSON scenes and TypeScript scripts. Any editor or tool can change them; the bridge reloads them.
 
@@ -17,7 +19,7 @@ pnpm install
 pnpm build
 ```
 
-`pnpm build` builds the editor, the player and the MCP server (`packages/mcp/dist/cli.js`). Rerun it after pulling.
+`pnpm build` builds the editor, the player and the **bridge** (`packages/mcp/dist/cli.js`), the small Node.js program that serves the editor, reads and writes your project folder, and is the MCP server agents talk to. Rerun it after pulling.
 
 ## Try the example with Claude Code
 
@@ -27,7 +29,7 @@ Ask for something:
 
 > Using the loom tools, add a moving platform between the second and third ledge and test that the player can ride it.
 
-The agent works against a headless engine when no tab is open; `screenshot` needs the editor or player tab. If port 7357 is taken, the bridge uses the next free one and `get_status` says which.
+When no tab is open, the agent works against a headless engine (one running inside the bridge, with no screen); `screenshot` needs the editor or player tab. If port 7357 is taken, the bridge uses the next free one and `get_status` says which.
 
 ## Start your own game
 
@@ -58,7 +60,7 @@ For the agent to work well, also copy the Loom skill into the game folder: `.cla
 4. Select `Player` and click **New** next to Script in the Inspector. Paste the player from [character movement](../recipes/character-movement.md) into the script tab; Ctrl+S saves and hot-reloads it.
 5. Press F5 to play. Arrow keys or A/D move, Space jumps. F8 stops.
 
-Editor keys: Q/W/E/R select, move, rotate, scale · Ctrl+Z / Ctrl+Shift+Z undo/redo · Ctrl+S save · Ctrl+D duplicate · Del delete · F2 rename · F frame selection · Home frame the game · F5 play · F8 stop. Pan with middle or right drag, Space+drag or a two-finger scroll; zoom with the wheel or a pinch.
+Editor keys: Q/W/E/R select, move, rotate, scale · Ctrl+Z / Ctrl+Shift+Z undo/redo · Ctrl+S save · Ctrl+D duplicate · Del delete · F2 rename · F frame selection · Home frame the game · F5 play · F8 stop. Pan with middle or right drag, Space+drag or a two-finger scroll; zoom with the wheel or a pinch. Hold Ctrl while dragging to toggle snapping. Clicking selects top-level nodes first; double-click goes one level deeper and Alt+click picks the exact node.
 
 ## Next
 

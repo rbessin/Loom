@@ -1,14 +1,18 @@
+import { ResourceLibrary } from "../resources/ResourceLibrary";
+import { NullAudioBackend, type AudioBackend } from "../audio/AudioBackend";
 import { describeScriptError } from "./scriptErrors";
 import { RandomNumberGenerator } from "../math/RandomNumberGenerator";
 import { Vector2 } from "../math/Vector2";
 import { InputState, _setActiveInput } from "../input/Input";
 import { InputEvent } from "../input/InputEvent";
 import type { PhysicsServer2D } from "../physics/PhysicsServer2D";
+import { UserStorage } from "../storage/UserStorage";
 import type { Renderer } from "../render/Renderer";
 import { LoomError } from "./errors";
 import { formatValue, Logger } from "./Logger";
 import { Node } from "./Node";
 import { signalContext } from "./Signal";
+import { Tween } from "../animation/Tween";
 import type { NodeRegistry } from "./NodeRegistry";
 import type { SceneFile } from "../scene/SceneFile";
 import type { SceneContext } from "../scene/sceneIO";
@@ -33,6 +37,12 @@ export interface SceneTreeOptions {
   maxPhysicsStepsPerFrame?: number;
   /** Viewport size in pixels (used by cameras and the renderer). */
   viewportSize?: Vector2;
+  /** user:// files (saveData/loadData). Defaults to an in-memory store. */
+  storage?: UserStorage;
+  /** Loaded resource files (SpriteFrames). Shared between the edited scene and the game. */
+  resources?: ResourceLibrary;
+  /** Plays sounds (default: NullAudioBackend, which plays nothing). */
+  audio?: AudioBackend;
   /** Scene files for runtime loading. Without it, `load()` and `changeSceneToFile()` throw. */
   scenes?: SceneSource | null;
 }
@@ -53,7 +63,22 @@ export class SceneTree {
   readonly input: InputState;
   readonly logger: Logger;
   readonly rng: RandomNumberGenerator;
+  /** The game's user:// files. Scripts use saveData/loadData; this is the raw text store. */
+  readonly storage: UserStorage;
   readonly viewportSize: Vector2;
+  /** Resource files (SpriteFrames) nodes can read synchronously. */
+  readonly resources: ResourceLibrary;
+  /** Sound output (Web Audio in the browser, NullAudioBackend headless). */
+  readonly audio: AudioBackend;
+  /** The last 100 sounds started (by any host), so tools can report what played. */
+  readonly soundsPlayed: { seq: number; frame: number; node: string; stream: string }[] = [];
+  private soundSeq = 0;
+
+  /** @internal Called by AudioStreamPlayer.play(). */
+  _recordSound(node: string, stream: string): void {
+    this.soundsPlayed.push({ seq: ++this.soundSeq, frame: this.physicsFrames, node, stream });
+    if (this.soundsPlayed.length > 100) this.soundsPlayed.shift();
+  }
 
   physicsTicksPerSecond: number;
   maxPhysicsStepsPerFrame: number;
@@ -78,6 +103,7 @@ export class SceneTree {
   /** Paths of nodes removed with queueFree, and the physics frame it happened (for agent-facing errors). */
   readonly freedLog = new Map<string, number>();
   private groups = new Map<string, Set<Node>>();
+  private tweens: Tween[] = [];
   private byId = new Map<string, Node>();
   private listeners = new Set<(e: TreeChangeEvent) => void>();
 
@@ -88,9 +114,12 @@ export class SceneTree {
     this.input = options.input ?? new InputState();
     this.logger = options.logger ?? new Logger();
     this.rng = new RandomNumberGenerator(options.seed ?? 0x10c0);
+    this.storage = options.storage ?? new UserStorage();
     this.physicsTicksPerSecond = options.physicsTicksPerSecond ?? 60;
     this.maxPhysicsStepsPerFrame = options.maxPhysicsStepsPerFrame ?? 8;
     this.viewportSize = options.viewportSize?.clone() ?? new Vector2(1152, 648);
+    this.resources = options.resources ?? new ResourceLibrary();
+    this.audio = options.audio ?? new NullAudioBackend();
     this.scenes = options.scenes ?? null;
     this.root = new Node("root");
     this.root._tree = this;
@@ -310,6 +339,7 @@ export class SceneTree {
         if (n._internalPhysicsProcess) this._invoke(n, "_internalPhysicsProcess", dt);
         if (n.physicsProcess) this._invoke(n, "physicsProcess", dt);
       }
+      this.processTweens(dt, "physics");
       if (this.physics) {
         try {
           this.physics.step(dt);
@@ -331,6 +361,7 @@ export class SceneTree {
       if (n._internalProcess) this._invoke(n, "_internalProcess", dt);
       if (n.process) this._invoke(n, "process", dt);
     }
+    this.processTweens(dt, "idle");
     this.flushDeferred();
   }
 
@@ -389,14 +420,30 @@ export class SceneTree {
   private dispatchInput(events: InputEvent[]): void {
     if (events.length === 0) return;
     const nodes: Node[] = [];
+    const gui: Node[] = [];
     walk(this.root, (n) => {
-      if ((n.input || n.unhandledInput) && this.canProcess(n)) nodes.push(n);
+      if (!this.canProcess(n)) return;
+      if (n.input || n.unhandledInput) nodes.push(n);
+      if (n._internalGuiInput) gui.push(n);
     });
     nodes.reverse();
+    // UI on top gets the pointer first: higher CanvasLayers, then the world, each in reverse tree order.
+    gui.reverse();
+    if (gui.length > 1) {
+      const order = new Map(gui.map((n, i) => [n, i]));
+      gui.sort((a, b) => guiLayer(b) - guiLayer(a) || order.get(a)! - order.get(b)!);
+    }
     for (const ev of events) {
       for (const n of nodes) {
         if (ev._handled) break;
         if (n.input && !n._freed) this._invoke(n, "input", ev);
+      }
+      // Motion and releases reach every UI node (hover state, a held button must see its release);
+      // presses stop at the first node that handles them.
+      const toAll = ev.kind === "mouseMotion" || (ev.kind === "mouseButton" && !ev.pressed);
+      for (const n of gui) {
+        if (ev._handled && !toAll) break;
+        if (!n._freed) this._invoke(n, "_internalGuiInput", ev);
       }
       for (const n of nodes) {
         if (ev._handled) break;
@@ -408,6 +455,61 @@ export class SceneTree {
   /** Stops the current input event from reaching other nodes. */
   setInputAsHandled(event: InputEvent): void {
     event._handled = true;
+  }
+
+  // ------------------------------------------------------------ tweens
+
+  /**
+   * Creates a tween that isn't bound to a node (it runs until it finishes, and stops while the tree
+   * is paused). Usually you want `node.createTween()` instead. It starts on the next frame.
+   */
+  createTween(): Tween {
+    if (this.editMode) throw new LoomError("Tweens only run in a playing game, not in the edited scene.");
+    const t = new Tween(this, null);
+    this.tweens.push(t);
+    return t;
+  }
+
+  /** Tweens that are still valid (running or paused). */
+  getProcessedTweens(): Tween[] {
+    return this.tweens.filter((t) => t.isValid());
+  }
+
+  private processTweens(dt: number, mode: "idle" | "physics"): void {
+    if (this.tweens.length === 0) return;
+    let removed = false;
+    // Index loop: tweens created by callbacks this frame are appended and start next frame.
+    const count = this.tweens.length;
+    for (let i = 0; i < count; i++) {
+      const t = this.tweens[i]!;
+      if (!t.isValid()) {
+        removed = true;
+        continue;
+      }
+      const bound = t._bound;
+      if (bound?._freed) {
+        t.kill();
+        removed = true;
+        continue;
+      }
+      if (t._processMode !== mode || !t.isRunning()) continue;
+      // Like Godot: a bound node that's out of the tree (removed, not freed) pauses its tweens.
+      if (bound && !bound.isInsideTree()) continue;
+      if (bound ? !this.canProcess(bound) : this.paused) continue;
+      try {
+        if (!t.customStep(dt)) removed = true;
+      } catch (e) {
+        t.kill();
+        removed = true;
+        this.logger.error((e as Error).message, bound ? `${bound.getPath()} tween` : "tween");
+      }
+    }
+    if (removed) this.tweens = this.tweens.filter((t) => t.isValid());
+  }
+
+  /** @internal Runs a tween callback with error isolation, attributed to the bound node. */
+  _runTweenCallback(node: Node | null, fn: () => void): void {
+    this.runGuarded(node ?? this.root, "tween callback", fn);
   }
 
   // ------------------------------------------------------------ deferred work
@@ -515,6 +617,7 @@ export class SceneTree {
     for (const c of [...this.root.getChildren()]) c.free();
     this.physics?.detach();
     this.renderer?.detach?.(this);
+    this.audio.stopAll();
   }
 }
 
@@ -525,6 +628,14 @@ export type TreeChangeEvent =
   | { type: "prop"; node: Node; prop: string }
   | { type: "script"; node: Node }
   | { type: "reset" };
+
+/** Draw layer of a node: its CanvasLayer's layer, or 0 for the world. */
+function guiLayer(n: Node): number {
+  for (let p = n.getParent(); p; p = p.getParent()) {
+    if ((p as { _isCanvasLayer?: boolean })._isCanvasLayer) return (p as unknown as { layer: number }).layer;
+  }
+  return 0;
+}
 
 export function walk(node: Node, fn: (n: Node) => void): void {
   fn(node);

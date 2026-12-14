@@ -81,6 +81,11 @@ export class Node2D extends CanvasItem {
     return this.getGlobalTransform().xform(localPoint);
   }
 
+  /** Mouse position in this node's local coordinates (see getGlobalMousePosition). */
+  getLocalMousePosition(): Vector2 {
+    return this.toLocal(this.getGlobalMousePosition());
+  }
+
   translate(offset: Vector2): void {
     this.position.addInPlace(offset);
   }

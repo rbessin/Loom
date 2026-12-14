@@ -16,7 +16,11 @@ Owns the node hierarchy and runs the frame loop.
 - `renderer: Renderer | null`
 - `logger: Logger` (read-only)
 - `rng: RandomNumberGenerator` (read-only)
+- `storage: UserStorage` (read-only) — The game's user:// files. Scripts use saveData/loadData; this is the raw text store.
 - `viewportSize: Vector2` (read-only)
+- `resources: ResourceLibrary` (read-only) — Resource files (SpriteFrames) nodes can read synchronously.
+- `audio: AudioBackend` (read-only) — Sound output (Web Audio in the browser, NullAudioBackend headless).
+- `soundsPlayed: { seq: number; frame: number; node: string; stream: string; }[]` (read-only) — The last 100 sounds started (by any host), so tools can report what played.
 - `physicsTicksPerSecond: number`
 - `maxPhysicsStepsPerFrame: number`
 - `paused: boolean`
@@ -47,6 +51,8 @@ Owns the node hierarchy and runs the frame loop.
 - `step(frames?: number): void` — Deterministic stepping: runs exactly `frames` physics steps, each followed by a process frame with the same fixed delta. Same seed + same inputs => same result.
 - `canProcess(n: Node): boolean`
 - `setInputAsHandled(event: InputEvent): void` — Stops the current input event from reaching other nodes.
+- `createTween(): Tween` — Creates a tween that isn't bound to a node (it runs until it finishes, and stops while the tree is paused). Usually you want `node.createTween()` instead. It starts on the next frame.
+- `getProcessedTweens(): Tween[]` — Tweens that are still valid (running or paused).
 - `callDeferred(fn: () => void): void`
 - `flushDeferred(): void` — Runs deferred calls and deletions. Called at the end of each process frame.
 - `onChange(fn: (e: TreeChangeEvent) => void): () => void`

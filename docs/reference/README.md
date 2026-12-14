@@ -11,9 +11,11 @@ Generated from the engine: prop schemas and signals come from the node registry 
 - [Node](nodes/Node.md) — Base node. No transform; use for grouping and pure logic.
   - [CanvasItem](nodes/CanvasItem.md) _(abstract)_ — Base for anything drawn in 2D (visible, modulate, zIndex).
     - [Node2D](nodes/Node2D.md) — 2D transform (position, rotation, scale). Base of all 2D nodes.
-      - [Sprite2D](nodes/Sprite2D.md) — Draws a texture or one frame of a sprite sheet.
+      - [Sprite2D](nodes/Sprite2D.md) — Draws an image, or one frame of a SpriteFrames file (texture "res://x.frames.json#frame").
+      - [AnimatedSprite2D](nodes/AnimatedSprite2D.md) — Plays animations from a SpriteFrames file (.frames.json): play("run"), animationFinished. Make the file with create_sprite_frames.
       - [ColorRect](nodes/ColorRect.md) — Solid-color rectangle, centered by default; cornerRadius rounds it (half the size = circle). Good for prototyping without art.
       - [Label](nodes/Label.md) — Draws text.
+      - [Button](nodes/Button.md) — Clickable rectangle with text; emits pressed on click. Centered by default. Put it under a CanvasLayer for menus.
       - [Camera2D](nodes/Camera2D.md) — Current camera's position is the screen center. Supports zoom, limits, smoothing.
       - [CollisionObject2D](nodes/CollisionObject2D.md) _(abstract)_ — Base of physics bodies and areas.
         - [StaticBody2D](nodes/StaticBody2D.md) — Physics body that doesn't move by itself (floors, walls). friction/bounce set its surface; constantLinearVelocity makes a conveyor.
@@ -23,6 +25,7 @@ Generated from the engine: prop schemas and signals come from the node registry 
         - [Area2D](nodes/Area2D.md) — Detects overlapping bodies/areas (bodyEntered, areaEntered). Doesn't block movement.
       - [CollisionShape2D](nodes/CollisionShape2D.md) — Gives its parent body/area a rectangle, circle or capsule shape.
   - [CanvasLayer](nodes/CanvasLayer.md) — Draws its children in screen space, ignoring the camera. Use for HUDs and menus.
+  - [AudioStreamPlayer](nodes/AudioStreamPlayer.md) — Plays a sound (WAV, OGG, MP3): play(), stop(), finished. One sound at a time; loop for music.
   - [Timer](nodes/Timer.md) — Emits timeout after waitTime seconds (optionally repeating).
 
 ## Script API
@@ -34,8 +37,11 @@ Generated from the engine: prop schemas and signals come from the node registry 
 - [Signal](api/Signal.md) — A typed signal.
 - [SceneTree](api/SceneTree.md) — Owns the node hierarchy and runs the frame loop.
 - [PackedScene](api/PackedScene.md) — A scene file that can be turned into nodes at runtime, as many times as needed (Godot's PackedScene).
+- [Tween](api/Tween.md) — Animates values over time (Godot's Tween).
+- [PropertyTweener](api/PropertyTweener.md) — Animates a property from its value when the step starts (or `from()`) to a final value.
 - [InputEvent](api/InputEvent.md) — An input event delivered to `input()` / `unhandledInput()` hooks.
 - [RandomNumberGenerator](api/RandomNumberGenerator.md) — Seeded PRNG (sfc32).
-- [KinematicCollision2D](api/KinematicCollision2D.md) — One collision from the last moveAndSlide(): what was hit, where, and the contact normal.
+- [KinematicCollision2D](api/KinematicCollision2D.md) — One collision: what was hit, where, and the contact normal.
+- [UserStorage](api/UserStorage.md) — Where a game's user:// files live (saves, settings).
 - [Input](api/Input.md) — Global input singleton: actions, axes, mouse position.
 - [Global functions](api/globals.md) — `prop`, `signal`, `print`, random numbers, math helpers.
