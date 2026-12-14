@@ -32,6 +32,7 @@ import {
   validateName,
   Vector2,
   walk,
+  type AudioBackend,
   type ConnectionData,
   type PhysicsServer2D,
   type ProjectConfig,
@@ -61,6 +62,8 @@ export interface EditorSessionOptions {
   modules: Record<string, unknown>;
   /** Creates a physics server for play mode. */
   createPhysics: (gravity: Vector2) => Promise<PhysicsServer2D>;
+  /** Sound output for the running game (default: plays nothing). */
+  audio?: AudioBackend;
   /** Renderer shared by the edited scene and the running game (null when headless). */
   renderer?: Renderer | null;
   project?: ProjectConfig;
@@ -849,6 +852,7 @@ export class EditorSession {
       input,
       logger: this.logger,
       resources: this.resources,
+      ...(this.options.audio ? { audio: this.options.audio } : {}),
       seed: this.project.seed,
       physicsTicksPerSecond: this.project.physics.ticksPerSecond,
       viewportSize: new Vector2(this.project.display.width, this.project.display.height),

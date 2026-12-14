@@ -46,6 +46,7 @@ function makeProject(): Project {
     stableStringify({ format: "loom.spriteframes", version: 1, image: "res://assets/dot.png", grid: { frameSize: [1, 1], columns: 3, rows: 1 }, animations: { spin: { frames: [0, 1, 2], fps: 4, loop: true } } }),
   );
   p.write("res://README.md", "notes");
+  p.write("res://assets/song.mp3", new Uint8Array([0xff, 0xfb, 0x90, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
   const cfg = JSON.parse(p.read("res://loom.project.json"));
   cfg.mainScene = "res://scenes/Main.scene.json";
   p.write("res://loom.project.json", stableStringify(cfg));
@@ -64,6 +65,8 @@ describe("exportWeb", () => {
     const manifest = JSON.parse(readFileSync(path.join(r.outDir, "game.json"), "utf8")) as GameManifest;
     expect(Object.keys(manifest.scripts)).toEqual(["res://scripts/Spin.ts"]);
     expect(Object.keys(manifest.resources ?? {})).toEqual(["res://assets/coin.frames.json"]);
+    expect(manifest.audio).toEqual({ "res://assets/song.mp3": null });
+    expect(existsSync(path.join(r.outDir, "res", "assets", "song.mp3"))).toBe(true);
     expect(existsSync(path.join(r.outDir, "res", "assets", "coin.frames.json"))).toBe(false);
 
     const session = new EditorSession({ modules: { "@loom/runtime": Loom }, createPhysics: (g) => RapierPhysicsServer2D.create(g) });

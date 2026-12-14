@@ -73,7 +73,7 @@ export async function exportWeb(project: Project, gameDir: string, outDirIn?: st
     bytes += f.size;
   }
 
-  const manifest: GameManifest = { format: "loom.game", version: 1, project: config, scenes, scripts, resources };
+  const manifest: GameManifest = { format: "loom.game", version: 1, project: config, scenes, scripts, resources, audio: project.audioLengths() };
   const json = JSON.stringify(manifest);
   writeFileSync(path.join(outDir, "game.json"), json);
   bytes += json.length;

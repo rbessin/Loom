@@ -42,6 +42,25 @@ function sheetPng(): Buffer {
   return encodePng(bmp);
 }
 
+/** Silent 8-bit mono PCM at 8 kHz. */
+function silentWav(seconds: number): Buffer {
+  const n = Math.round(seconds * 8000);
+  const b = Buffer.alloc(44 + n, 128);
+  b.write("RIFF", 0);
+  b.writeUInt32LE(36 + n, 4);
+  b.write("WAVEfmt ", 8);
+  b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20);
+  b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(8000, 24);
+  b.writeUInt32LE(8000, 28);
+  b.writeUInt16LE(1, 32);
+  b.writeUInt16LE(8, 34);
+  b.write("data", 36);
+  b.writeUInt32LE(n, 40);
+  return b;
+}
+
 beforeAll(async () => {
   dir = mkdtempSync(path.join(tmpdir(), "loom-assets-"));
   mkdirSync(path.join(dir, "assets"), { recursive: true });
@@ -56,6 +75,7 @@ beforeAll(async () => {
 </TextureAtlas>`,
   );
   writeFileSync(path.join(dir, "assets", "notes.txt"), "not an image");
+  writeFileSync(path.join(dir, "assets", "beep.wav"), silentWav(0.25));
   bridge = new Bridge({ projectDir: dir, serve: false, watch: false });
   const server = createMcpServer(bridge);
   const [a, b] = InMemoryTransport.createLinkedPair();
@@ -162,6 +182,33 @@ describe("AnimatedSprite2D through MCP", () => {
     await tool("play");
     const stepped = await tool("step", { frames: 12, watch: ["Hero.frame", "Hero.animation"] });
     expect(stepped).toMatch(/Hero.frame = 2/);
+    await tool("stop");
+  });
+});
+
+describe("AudioStreamPlayer through MCP", () => {
+  test("step reports sounds played and finished fires at the file's length", async () => {
+    await tool("write_script", {
+      path: "res://scripts/Beeper.ts",
+      source: `import { AudioStreamPlayer, Input } from "@loom/runtime";
+export class Beeper extends AudioStreamPlayer {
+  ends = 0;
+  ready() { this.finished.connect(() => this.ends++); }
+  physicsProcess() { if (Input.isActionJustPressed("jump")) this.play(); }
+}`,
+    });
+    await tool("new_scene", { path: "res://scenes/Sound.scene.json", rootName: "Level", discardChanges: true });
+    await tool("add_node", { parent: ".", type: "AudioStreamPlayer", name: "Beep", script: "res://scripts/Beeper.ts", props: { stream: "res://assets/beep.wav" } });
+    await tool("play");
+    await tool("send_input", { action: "jump" });
+    const first = await tool("step", { frames: 1, watch: ["Beep.playing"] });
+    expect(first).toMatch(/Sounds played: f\d+ \/Level\/Beep res:\/\/assets\/beep.wav/);
+    expect(first).toContain("Beep.playing = true");
+    // 0.25 s at 60 Hz: done 15 frames after it started.
+    const later = await tool("step", { frames: 15, watch: ["Beep.playing", "Beep.ends"] });
+    expect(later).toContain("Beep.playing = false");
+    expect(later).toContain("Beep.ends = 1");
+    expect(later).not.toContain("Sounds played");
     await tool("stop");
   });
 });

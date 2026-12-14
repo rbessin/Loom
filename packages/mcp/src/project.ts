@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, watch, writ
 import path from "node:path";
 import { transform } from "esbuild";
 import { compileScriptWith, ScriptCompileError, type TransformFn } from "@loom/commands";
-import { defaultProjectConfig, isSpriteFramesPath, normalizeProjectConfig, PROJECT_FILE, stableStringify, type ProjectConfig } from "@loom/runtime";
+import { audioLength, defaultProjectConfig, isAudioPath, isSpriteFramesPath, normalizeProjectConfig, PROJECT_FILE, stableStringify, type ProjectConfig } from "@loom/runtime";
 
 /** Thrown for bad paths and file problems; messages are shown to agents as-is. */
 export class ProjectError extends Error {}
@@ -124,6 +124,12 @@ export class Project {
   }
   scenes(): string[] {
     return this.list().map((f) => f.path).filter((p) => p.endsWith(".scene.json"));
+  }
+  /** Sound files and their lengths in seconds (null when the format's length can't be read). */
+  audioLengths(): Record<string, number | null> {
+    const out: Record<string, number | null> = {};
+    for (const f of this.list()) if (isAudioPath(f.path)) out[f.path] = audioLength(this.readBytes(f.path));
+    return out;
   }
   /** Resource files nodes read at runtime (SpriteFrames, `*.frames.json`). */
   resourceFiles(): string[] {

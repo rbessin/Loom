@@ -92,6 +92,11 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
       const sf = session.resources.setSpriteFrames(path, p.file);
       return { text: `Registered ${path} (${sf.frameNames.length} frames, animations: ${sf.getAnimationNames().join(", ") || "(none)"}).` };
     },
+    set_audio_lengths: (p) => {
+      const lengths = (p.lengths ?? {}) as Record<string, number | null>;
+      for (const [path, len] of Object.entries(lengths)) session.resources.setAudioLength(path, typeof len === "number" ? len : null);
+      return { text: `Registered ${Object.keys(lengths).length} sound(s).` };
+    },
     remove_resource_file: (p) => {
       const path = str(p, "path");
       return { text: session.resources.delete(path) ? `Forgot ${path}.` : `${path} wasn't loaded.` };
@@ -246,6 +251,7 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
         throw new LoomError(`"frames" must be an integer between 0 and 36000 (10 minutes at 60 fps), got ${frames}.`);
       }
       const seq = session.logger.lastSeq;
+      const soundSeq = session.gameTree?.soundsPlayed.at(-1)?.seq ?? 0;
       const tree = session.step(frames);
       const lines = [`Advanced ${frames} frame(s): now frame ${tree.physicsFrames}, t=${tree.time.toFixed(2)}s.`];
       const watch = (p.watch as string[] | undefined) ?? [];
@@ -271,6 +277,8 @@ export function createRpcHandler(session: EditorSession, extras: HostExtras) {
           lines.push(`${w}: ${(e as Error).message}`);
         }
       }
+      const sounds = tree.soundsPlayed.filter((s) => s.seq > soundSeq);
+      if (sounds.length) lines.push(`Sounds played: ${sounds.slice(-20).map((s) => `f${s.frame} ${s.node} ${s.stream}`).join(", ")}${sounds.length > 20 ? ` (${sounds.length} in all)` : ""}`);
       const logs = session.logger.getEntries(seq);
       if (logs.length) {
         lines.push(`New logs (${logs.length}):`);

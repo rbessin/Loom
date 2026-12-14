@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isSpriteFramesPath, listOrNone, parseSceneFile, parseSpriteFrames, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
+import { audioLength, isAudioPath, isSpriteFramesPath, listOrNone, parseSceneFile, parseSpriteFrames, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
 import type { RpcResult } from "@loom/commands";
 import { WebSocketServer } from "ws";
 import { BrowserHost, HeadlessHost, type Host } from "./hosts";
@@ -128,6 +128,7 @@ export class Bridge {
   private async syncHost(host: Host): Promise<string[]> {
     const problems: string[] = [];
     await host.call("set_project", { config: this.project.config });
+    await host.call("set_audio_lengths", { lengths: this.project.audioLengths() });
     for (const r of this.project.resourceFiles()) {
       try {
         await host.call("set_resource_file", { path: r, file: JSON.parse(this.project.read(r)) });
@@ -314,7 +315,7 @@ export class Bridge {
         const r = await this.host.call("unload_script", { path: resPath });
         this.notices.push(`${resPath} was deleted on disk. ${r.text}`);
         this.log(r.text);
-      } else if (isSpriteFramesPath(resPath)) {
+      } else if (isSpriteFramesPath(resPath) || isAudioPath(resPath)) {
         this.log((await this.host.call("remove_resource_file", { path: resPath })).text);
       } else if (resPath.endsWith(".scene.json")) {
         const r = await this.host.call("remove_scene_file", { path: resPath });
@@ -338,6 +339,8 @@ export class Bridge {
       } else if (resPath.endsWith(".ts") && !resPath.endsWith(".d.ts")) {
         await this.reloadScript(resPath, this.project.read(resPath));
         this.log(`Reloaded ${resPath}.${this.typeCheckReport(resPath)}`);
+      } else if (isAudioPath(resPath)) {
+        await this.registerSound(resPath);
       } else if (isSpriteFramesPath(resPath)) {
         const file = parseSpriteFrames(this.project.read(resPath), resPath).file;
         this.log((await this.host.call("set_resource_file", { path: resPath, file })).text);
@@ -607,6 +610,11 @@ export class Bridge {
     return `Saved ${target} (${file.nodes.length} node entries, where an instance counts as one; ${file.connections.length} connections).`;
   }
 
+  /** Tells the host a sound file's length (AudioStreamPlayer uses it for `finished`). */
+  async registerSound(resPath: string): Promise<void> {
+    await this.host.call("set_audio_lengths", { lengths: { [resPath]: audioLength(this.project.readBytes(resPath)) } });
+  }
+
   /** Writes a SpriteFrames file for an image (grid, atlas file or named frames, plus animations). */
   async createSpriteFrames(args: {
     path: string;
@@ -700,6 +708,7 @@ export class Bridge {
         const bytes = Buffer.from(str("base64"), "base64");
         if (bytes.length > 50 * 1024 * 1024) throw new ProjectError("Files over 50 MB can't be imported through the editor.");
         this.project.write(resPath, bytes);
+        if (isAudioPath(resPath)) await this.registerSound(resPath);
         return `Imported ${resPath} (${Math.ceil(bytes.length / 1024)} KB).`;
       }
       case "save_scene":

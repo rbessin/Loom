@@ -15,6 +15,8 @@ export interface GameManifest {
   scripts: Record<string, string>;
   /** res:// path to resource file JSON (SpriteFrames). Optional: older exports have none. */
   resources?: Record<string, unknown>;
+  /** res:// path of each sound to its length in seconds (null: unknown, e.g. MP3). */
+  audio?: Record<string, number | null>;
 }
 
 export function isGameManifest(v: unknown): v is GameManifest {
@@ -44,6 +46,7 @@ export function loadGameManifest(session: EditorSession, manifest: GameManifest)
       problems.push(`${p}: ${(e as Error).message}`);
     }
   }
+  for (const [p, len] of Object.entries(manifest.audio ?? {})) session.resources.setAudioLength(p, len);
   let pending = Object.keys(manifest.scripts).sort();
   const errors = new Map<string, string>();
   for (let pass = 0; pass < 5 && pending.length; pass++) {
