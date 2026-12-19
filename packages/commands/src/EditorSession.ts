@@ -2,29 +2,21 @@ import {
   Camera2D,
   closestMatch,
   decodePropValue,
-  defaultProjectConfig,
   didYouMean,
   encodePropValue,
-  InputMap,
-  InputState,
   instantiateScene,
   listOrNone,
-  loadScriptModule,
   Logger,
   LoomError,
   newId,
   Node,
   Node2D,
   NodeRegistry,
-  PackedScene,
-  normalizeProjectConfig,
-  registerBuiltins,
   replaceNode,
   ResourceLibrary,
   AnimatedSprite2D,
   isSpriteFramesPath,
   splitFrameRef,
-  hotSwapLiveNode,
   SCENE_FORMAT,
   SCENE_VERSION,
   SceneTree,
@@ -46,6 +38,8 @@ import {
   type LogLevel,
 } from "@loom/runtime";
 import { CommandStack, opFromEvent, type Command, type EditOp } from "./Command";
+import { GameRunner } from "./GameRunner";
+import { ScriptHost } from "./ScriptHost";
 import {
   commandFromData,
   AddNodeCommand,
@@ -112,39 +106,60 @@ export function checkGroups(groups: unknown, where: string): string[] {
 }
 
 export class EditorSession {
-  readonly registry: NodeRegistry;
-  readonly logger: Logger;
+  /** Settings, node types and scripts, scene files and the log, shared with the game. */
+  readonly host: ScriptHost;
+  /** Play mode: the running game, a separate tree made from a snapshot of the edited scene. */
+  readonly runner: GameRunner;
   readonly stack: CommandStack;
-  project: ProjectConfig;
   editTree: SceneTree;
   /** Path of the open scene file, or null for an unsaved scene. */
   scenePath: string | null = null;
   /** Editor-made signal connections of the open scene. */
   connections: ConnectionData[] = [];
-  /** Known scene files (for instancing), by res:// path. */
-  readonly scenes = new Map<string, SceneFile>();
-  /** Loaded resource files (SpriteFrames), shared by the edited scene and the game. */
-  readonly resources = new ResourceLibrary();
-  /** Script load errors, by res:// path. */
-  readonly scriptErrors = new Map<string, string>();
   private savedVersion = 0;
-  /** Exports of loaded scripts by res:// path, so scripts can import each other. */
-  private scriptModules: Record<string, unknown> = {};
-  /** Compiled code and the project scripts each loaded script imports, to reload importers after an edit. */
-  private scriptSources = new Map<string, { code: string; deps: string[] }>();
-  private game: { tree: SceneTree; manual: boolean; startedFrom: string } | null = null;
   private renderer: Renderer | null;
-  /** The game's user:// files (saves). Survives stop/play. */
-  readonly userStorage: UserStorage;
 
-  constructor(private readonly options: EditorSessionOptions) {
-    this.registry = registerBuiltins(new NodeRegistry());
-    this.logger = options.logger ?? new Logger();
-    this.project = options.project ?? defaultProjectConfig();
+  constructor(options: EditorSessionOptions) {
+    this.host = new ScriptHost({
+      modules: options.modules,
+      ...(options.project ? { project: options.project } : {}),
+      ...(options.logger ? { logger: options.logger } : {}),
+      ...(options.userStorage ? { userStorage: options.userStorage } : {}),
+    });
     this.renderer = options.renderer ?? null;
-    this.userStorage = options.userStorage ?? new UserStorage();
+    this.runner = new GameRunner(this.host, {
+      createPhysics: options.createPhysics,
+      renderer: this.renderer,
+      ...(options.audio ? { audio: options.audio } : {}),
+    });
     this.stack = new CommandStack(this);
     this.editTree = this.makeEditTree();
+  }
+
+  get registry(): NodeRegistry {
+    return this.host.registry;
+  }
+  get logger(): Logger {
+    return this.host.logger;
+  }
+  get project(): ProjectConfig {
+    return this.host.project;
+  }
+  /** Known scene files (for instancing), by res:// path. */
+  get scenes(): Map<string, SceneFile> {
+    return this.host.scenes;
+  }
+  /** Script load errors, by res:// path. */
+  get scriptErrors(): Map<string, string> {
+    return this.host.scriptErrors;
+  }
+  /** Loaded resource files (SpriteFrames), shared by the edited scene and the game. */
+  get resources(): ResourceLibrary {
+    return this.host.resources;
+  }
+  /** The game's user:// files (saves). Survives stop/play. */
+  get userStorage(): UserStorage {
+    return this.host.userStorage;
   }
 
   private makeEditTree(): SceneTree {
@@ -158,7 +173,7 @@ export class EditorSession {
   }
 
   setProject(config: unknown): void {
-    this.project = normalizeProjectConfig(config);
+    this.host.setProject(config);
     this.editTree.viewportSize.set(this.project.display.width, this.project.display.height);
   }
 
@@ -179,19 +194,7 @@ export class EditorSession {
   }
 
   sceneContext(editMode: boolean): SceneContext {
-    return {
-      registry: this.registry,
-      editMode,
-      loadScene: (p) => {
-        const s = this.scenes.get(p);
-        if (!s) {
-          throw new LoomError(
-            `Scene "${p}" not found.${didYouMean(p, this.scenes.keys())} Known scenes: ${listOrNone([...this.scenes.keys()])}.`,
-          );
-        }
-        return s;
-      },
-    };
+    return this.host.sceneContext(editMode);
   }
 
   /** Opens a scene file for editing. Returns load warnings. */
@@ -256,10 +259,10 @@ export class EditorSession {
     const r = this.loadOneScript(path, compiledCjs);
     const reloaded: string[] = [];
     const failed: string[] = [];
-    for (const dep of this.importersOf(path)) {
-      const src = this.scriptSources.get(dep)!;
+    for (const dep of this.host.importersOf(path)) {
+      const code = this.host.scriptCode(dep)!;
       try {
-        const d = this.loadOneScript(dep, src.code);
+        const d = this.loadOneScript(dep, code);
         reloaded.push(dep);
         r.replaced += d.replaced;
         r.live += d.live;
@@ -270,89 +273,29 @@ export class EditorSession {
     return { ...r, reloaded, failed };
   }
 
-  /** Loaded scripts that import `path`, directly or through other scripts, ordered so each loads after its imports. */
-  private importersOf(path: string): string[] {
-    const affected = new Set<string>();
-    let grew = true;
-    while (grew) {
-      grew = false;
-      for (const [p, s] of this.scriptSources) {
-        if (p === path || affected.has(p)) continue;
-        if (s.deps.some((d) => d === path || affected.has(d))) {
-          affected.add(p);
-          grew = true;
-        }
-      }
-    }
-    // Depth-first over imports, so a script that imports two reloaded scripts (A -> B -> C and A -> C)
-    // loads after both of them, whatever order the scripts were first loaded in.
-    const out: string[] = [];
-    const done = new Set<string>();
-    const visit = (p: string): void => {
-      if (done.has(p)) return;
-      done.add(p);
-      for (const d of this.scriptSources.get(p)!.deps) if (affected.has(d)) visit(d);
-      out.push(p);
-    };
-    for (const p of affected) visit(p);
-    return out;
-  }
-
   private loadOneScript(path: string, compiledCjs: string): { className: string; base: string; replaced: number; live: number } {
-    try {
-      let oldCtor: (new () => Node) | null = null;
-      try {
-        oldCtor = this.registry.getScript(path) as unknown as new () => Node;
-      } catch {
-        // First load of this script.
+    const { ctor, oldCtor } = this.host.loadScript(path, compiledCjs);
+    let replaced = 0;
+    if (this.hasScene) {
+      const targets: Node[] = [];
+      walk(this.sceneRoot, (n) => {
+        if (n._scriptPath === path) targets.push(n);
+      });
+      for (const n of targets) {
+        replaceNode(n, this.registry.createScripted(path), this.registry);
+        replaced++;
       }
-      const { ctor, exports, deps } = loadScriptModule(this.registry, path, compiledCjs, { ...this.scriptModules, ...this.options.modules });
-      this.scriptModules[path] = exports;
-      this.scriptSources.set(path, { code: compiledCjs, deps });
-      this.scriptErrors.delete(path);
-      let replaced = 0;
-      if (this.hasScene) {
-        const targets: Node[] = [];
-        walk(this.sceneRoot, (n) => {
-          if (n._scriptPath === path) targets.push(n);
-        });
-        for (const n of targets) {
-          replaceNode(n, this.registry.createScripted(path), this.registry);
-          replaced++;
-        }
-        if (replaced) this.editTree.emitChange({ type: "reset" });
-      }
-      // The running game keeps its state: swap the class of live nodes in place.
-      let live = 0;
-      if (this.game && oldCtor) {
-        const liveTargets: Node[] = [];
-        const root = this.game.tree.currentScene;
-        if (root) walk(root, (n) => {
-          if (n._scriptPath === path) liveTargets.push(n);
-        });
-        if (liveTargets.length) {
-          const oldFresh = new oldCtor();
-          const newFresh = this.registry.createScripted(path);
-          for (const n of liveTargets) hotSwapLiveNode(n, oldFresh, newFresh, this.registry);
-          oldFresh.free();
-          newFresh.free();
-          live = liveTargets.length;
-        }
-      }
-      const info = this.registry.infoForClass(ctor);
-      return { className: info.name, base: info.base ?? "Node", replaced, live };
-    } catch (e) {
-      this.scriptErrors.set(path, (e as Error).message);
-      throw e;
+      if (replaced) this.editTree.emitChange({ type: "reset" });
     }
+    // The running game keeps its state: swap the class of live nodes in place.
+    const live = oldCtor ? this.runner.hotSwap(path, oldCtor) : 0;
+    const info = this.registry.infoForClass(ctor);
+    return { className: info.name, base: info.base ?? "Node", replaced, live };
   }
 
   /** The script file was deleted: forget it. Nodes keep running their current code until replaced. Returns paths of nodes still using it. */
   unloadScript(path: string): string[] {
-    this.registry.unregisterScript(path);
-    delete this.scriptModules[path];
-    this.scriptSources.delete(path);
-    this.scriptErrors.delete(path);
+    this.host.unloadScript(path);
     const users: string[] = [];
     if (this.hasScene) walk(this.sceneRoot, (n) => {
       if (n._scriptPath === path) users.push(n.getPath());
@@ -371,7 +314,7 @@ export class EditorSession {
   }
 
   setScriptError(path: string, message: string): void {
-    this.scriptErrors.set(path, message);
+    this.host.setScriptError(path, message);
   }
 
   // ------------------------------------------------------------------ lookup
@@ -384,8 +327,9 @@ export class EditorSession {
 
   private treeFor(source: Source): SceneTree {
     if (source === "game") {
-      if (!this.game) throw new LoomError(`The game isn't running. Call play first, or use source "scene" to inspect the edited scene.`);
-      return this.game.tree;
+      const tree = this.runner.tree;
+      if (!tree) throw new LoomError(`The game isn't running. Call play first, or use source "scene" to inspect the edited scene.`);
+      return tree;
     }
     return this.editTree;
   }
@@ -441,8 +385,8 @@ export class EditorSession {
     const conns = source === "scene" ? this.connections : [];
     const header =
       source === "game"
-        ? `Running game (frame ${this.game!.tree.physicsFrames}, ${this.game!.tree.time.toFixed(2)}s${this.game!.tree.paused ? ", paused" : ""}):`
-        : `Scene ${this.scenePath ?? "(unsaved)"}${this.isDirty ? " (unsaved changes)" : ""}${this.game ? " — game is running; pass source \"game\" for live state" : ""}:`;
+        ? `Running game (frame ${this.runner.tree!.physicsFrames}, ${this.runner.tree!.time.toFixed(2)}s${this.runner.tree!.paused ? ", paused" : ""}):`
+        : `Scene ${this.scenePath ?? "(unsaved)"}${this.isDirty ? " (unsaved changes)" : ""}${this.runner.isPlaying ? " — game is running; pass source \"game\" for live state" : ""}:`;
     return `${header}\n${formatTree(node, this.registry, { connections: conns, live, ...(depth === undefined ? {} : { depth }) })}`;
   }
 
@@ -746,7 +690,7 @@ export class EditorSession {
    * hold plain arrays or objects (a deck of cards, a hand). For setting up test situations.
    */
   setGameValues(path: string, values: Record<string, unknown>): string[] {
-    if (!this.game) throw new LoomError(`The game isn't running. Call play first, or leave out source "game" to edit the scene.`);
+    if (!this.runner.isPlaying) throw new LoomError(`The game isn't running. Call play first, or leave out source "game" to edit the scene.`);
     const node = this.resolve(path, "game");
     const target = node as unknown as Record<string, unknown>;
     const out: string[] = [];
@@ -963,14 +907,14 @@ export class EditorSession {
   // ------------------------------------------------------------------ play mode
 
   get isPlaying(): boolean {
-    return this.game !== null;
+    return this.runner.isPlaying;
   }
   get gameTree(): SceneTree | null {
-    return this.game?.tree ?? null;
+    return this.runner.tree;
   }
   /** The tree the renderer should draw: the game while playing, else the edited scene. */
   get activeTree(): SceneTree {
-    return this.game?.tree ?? this.editTree;
+    return this.runner.tree ?? this.editTree;
   }
 
   /**
@@ -980,68 +924,33 @@ export class EditorSession {
   async play(options: { manual?: boolean; scene?: string } = {}): Promise<SceneTree> {
     this.stopGame();
     const file = options.scene ? this.sceneContext(false).loadScene(options.scene) : this.serialize();
-    const g = this.project.physics.gravity;
-    const physics = await this.options.createPhysics(new Vector2(g[0], g[1]));
-    const input = new InputState(InputMap.fromJSON(this.project.input));
-    const tree = new SceneTree({
-      physics,
-      renderer: this.renderer,
-      input,
-      logger: this.logger,
-      resources: this.resources,
-      ...(this.options.audio ? { audio: this.options.audio } : {}),
-      seed: this.project.seed,
-      storage: this.userStorage,
-      physicsTicksPerSecond: this.project.physics.ticksPerSecond,
-      viewportSize: new Vector2(this.project.display.width, this.project.display.height),
-      scenes: this.sceneContext(false),
-    });
-    const startedFrom = options.scene ?? this.scenePath ?? "(unsaved scene)";
-    // The file is passed along so reloadCurrentScene() restarts from what was played, saved or not.
-    try {
-      tree._setCurrentScenePacked(new PackedScene(startedFrom, file));
-    } catch (e) {
-      tree.dispose();
-      throw e;
-    }
-    this.game = { tree, manual: options.manual ?? false, startedFrom };
-    this.logger.info(`Game started from ${startedFrom}${this.game.manual ? " (manual stepping)" : ""}.`, "play");
-    return tree;
+    return this.runner.play(file, options.scene ?? this.scenePath ?? "(unsaved scene)", options.manual ?? false);
   }
 
   stopGame(): boolean {
-    if (!this.game) return false;
-    const t = this.game.tree;
-    this.game = null;
-    t.dispose();
-    this.logger.info("Game stopped.", "play");
+    if (!this.runner.stop()) return false;
     this.editTree.emitChange({ type: "reset" });
     return true;
   }
 
   get isManual(): boolean {
-    return this.game?.manual ?? false;
+    return this.runner.isManual;
   }
   setManual(manual: boolean): void {
-    if (this.game) this.game.manual = manual;
+    this.runner.setManual(manual);
   }
 
   step(frames: number): SceneTree {
-    if (!this.game) throw new LoomError("The game isn't running. Call play first.");
-    this.game.manual = true;
-    this.game.tree.step(frames);
-    return this.game.tree;
+    return this.runner.step(frames);
   }
 
   /** Advances the game by wall-clock time (the browser's animation loop calls this). */
   tick(elapsed: number): void {
-    if (this.game && !this.game.manual) this.game.tree.advance(elapsed);
-    else this.activeTree.renderer?.render(this.activeTree);
+    if (!this.runner.tick(elapsed)) this.activeTree.renderer?.render(this.activeTree);
   }
 
   sendInput(action: string, pressed: boolean): void {
-    if (!this.game) throw new LoomError("The game isn't running. Call play first.");
-    this.game.tree.input.pushAction(action, pressed);
+    this.runner.sendInput(action, pressed);
   }
 
   /**
@@ -1050,14 +959,14 @@ export class EditorSession {
    * Returns a description of what was queued, with the screen positions and frames it takes.
    */
   sendPointer(kind: PointerKind, at: PointerTarget, options: { to?: PointerTarget; space?: "world" | "screen"; button?: PointerButton; frames?: number } = {}): string {
-    if (!this.game) throw new LoomError("The game isn't running. Call play first.");
+    const tree = this.runner.tree;
+    if (!tree) throw new LoomError("The game isn't running. Call play first.");
     if (!POINTER_KINDS.includes(kind)) throw new LoomError(`Unknown pointer kind "${String(kind)}".${didYouMean(String(kind), POINTER_KINDS)} Use one of: ${POINTER_KINDS.join(", ")}.`);
     const button = options.button ?? "left";
     const b = POINTER_BUTTONS.indexOf(button);
     if (b < 0) throw new LoomError(`Unknown mouse button "${String(button)}". Use one of: ${POINTER_BUTTONS.join(", ")}.`);
     const space = options.space ?? "world";
     if (space !== "world" && space !== "screen") throw new LoomError(`space must be "world" or "screen", got ${JSON.stringify(space)}.`);
-    const tree = this.game.tree;
     const input = tree.input;
     const from = this.pointerScreen(at, space, "at");
     const notes: string[] = [];
@@ -1126,7 +1035,7 @@ export class EditorSession {
       throw new LoomError(`"${arg}" must be a node path (e.g. "Hud/Start") or a position [x, y], got ${JSON.stringify(target)}.`);
     }
     const p = new Vector2(target[0], target[1]);
-    return space === "world" ? worldToScreen(this.game!.tree, p) : p;
+    return space === "world" ? worldToScreen(this.runner.tree!, p) : p;
   }
 
   getLogs(since = 0, level?: LogLevel): string {

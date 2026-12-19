@@ -1,5 +1,5 @@
 import { parseSceneFile } from "@loom/runtime";
-import type { EditorSession } from "./EditorSession";
+import type { ScriptHost } from "./ScriptHost";
 
 /**
  * Everything an exported game needs except asset files: project settings, scene files and
@@ -25,35 +25,35 @@ export function isGameManifest(v: unknown): v is GameManifest {
 }
 
 /**
- * Loads a manifest into a session: settings, scenes, then scripts (in passes, so scripts that
+ * Loads a manifest into a script host (an EditorSession's `host`, or a bare one for the exported player): settings, scenes, then scripts (in passes, so scripts that
  * import each other load in order). Returns the problems found; an empty list means it loaded cleanly.
  */
-export function loadGameManifest(session: EditorSession, manifest: GameManifest): string[] {
+export function loadGameManifest(host: ScriptHost, manifest: GameManifest): string[] {
   if (manifest.version !== 1) return [`game.json is format version ${String(manifest.version)}, but this player reads version 1. Re-export the game.`];
   const problems: string[] = [];
-  session.setProject(manifest.project);
+  host.setProject(manifest.project);
   for (const [p, file] of Object.entries(manifest.scenes)) {
     try {
-      session.scenes.set(p, parseSceneFile(file, p));
+      host.scenes.set(p, parseSceneFile(file, p));
     } catch (e) {
       problems.push(`${p}: ${(e as Error).message}`);
     }
   }
   for (const [p, file] of Object.entries(manifest.resources ?? {})) {
     try {
-      session.resources.setSpriteFrames(p, file);
+      host.resources.setSpriteFrames(p, file);
     } catch (e) {
       problems.push(`${p}: ${(e as Error).message}`);
     }
   }
-  for (const [p, len] of Object.entries(manifest.audio ?? {})) session.resources.setAudioLength(p, len);
+  for (const [p, len] of Object.entries(manifest.audio ?? {})) host.resources.setAudioLength(p, len);
   let pending = Object.keys(manifest.scripts).sort();
   const errors = new Map<string, string>();
   for (let pass = 0; pass < 5 && pending.length; pass++) {
     const next: string[] = [];
     for (const p of pending) {
       try {
-        session.loadScript(p, manifest.scripts[p]!);
+        host.loadScript(p, manifest.scripts[p]!);
         errors.delete(p);
       } catch (e) {
         errors.set(p, (e as Error).message);
@@ -64,9 +64,9 @@ export function loadGameManifest(session: EditorSession, manifest: GameManifest)
     pending = next;
   }
   for (const [p, m] of errors) problems.push(`${p}: ${m}`);
-  const main = session.project.mainScene;
+  const main = host.project.mainScene;
   if (!main) problems.push("The project has no main scene (set mainScene in loom.project.json), so there's nothing to run.");
-  else if (!session.scenes.has(main)) problems.push(`The main scene ${main} isn't in the export.`);
+  else if (!host.scenes.has(main)) problems.push(`The main scene ${main} isn't in the export.`);
   return problems;
 }
 

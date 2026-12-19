@@ -1,5 +1,7 @@
 export { CommandStack, opFromEvent, type Command, type CommandData, type CommandStackEvent, type EditOp } from "./Command";
 export * from "./commands";
+export { ScriptHost, type ScriptHostOptions } from "./ScriptHost";
+export { GameRunner, type GameRunnerOptions } from "./GameRunner";
 export { EditorSession, type EditorSessionOptions, type Source } from "./EditorSession";
 export { formatTree, summarizeNode, describeType, describePropDef } from "./format";
 export { createRpcHandler, HOST_METHODS, isHostMethod, methodEffect, type HostMethod, type MethodEffect, type RpcRequest, type RpcResponse, type RpcResult } from "./rpc";

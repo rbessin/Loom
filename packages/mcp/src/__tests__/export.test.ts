@@ -70,7 +70,7 @@ describe("exportWeb", () => {
     expect(existsSync(path.join(r.outDir, "res", "assets", "coin.frames.json"))).toBe(false);
 
     const session = new EditorSession({ modules: { "@loom/runtime": Loom }, createPhysics: (g) => RapierPhysicsServer2D.create(g) });
-    expect(loadGameManifest(session, manifest)).toEqual([]);
+    expect(loadGameManifest(session.host, manifest)).toEqual([]);
     const tree = await session.play({ scene: session.project.mainScene!, manual: true });
     tree.step(30);
     const spin = tree.currentScene!.getNode("Spin") as Loom.Node2D;
