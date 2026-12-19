@@ -4,7 +4,17 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { audioLength, didYouMean, isAudioPath, isSpriteFramesPath, listOrNone, parseSceneFile, parseSpriteFrames, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
-import { methodEffect, type EditOp, type HostMethod, type RpcResult, type SceneOpsMessage, type SceneSyncMessage, type TabSceneMessage } from "@loom/commands";
+import {
+  describeExport,
+  loadScriptsInOrder,
+  methodEffect,
+  type EditOp,
+  type HostMethod,
+  type RpcResult,
+  type SceneOpsMessage,
+  type SceneSyncMessage,
+  type TabSceneMessage,
+} from "@loom/commands";
 import { WebSocketServer } from "ws";
 import { BrowserHost, HeadlessHost, InProcessHost, type HeadlessEngine, type Host } from "./hosts";
 import { exportWeb } from "./export";
@@ -217,24 +227,11 @@ export class Bridge {
 
   /** Compiles and loads every script, retrying so scripts that import each other load in order. */
   private async loadAllScripts(host: Host): Promise<string[]> {
-    let pending = this.project.scripts();
-    const errors = new Map<string, string>();
-    for (let pass = 0; pass < 5 && pending.length; pass++) {
-      const next: string[] = [];
-      for (const s of pending) {
-        try {
-          const code = this.compiled.get(s) ?? (await compileScript(s, this.project.read(s))).code;
-          this.compiled.set(s, code);
-          await host.call("load_script", { path: s, code });
-          errors.delete(s);
-        } catch (e) {
-          errors.set(s, (e as Error).message);
-          next.push(s);
-        }
-      }
-      if (next.length === pending.length) break;
-      pending = next;
-    }
+    const errors = await loadScriptsInOrder(this.project.scripts(), async (s) => {
+      const code = this.compiled.get(s) ?? (await compileScript(s, this.project.read(s))).code;
+      this.compiled.set(s, code);
+      await host.call("load_script", { path: s, code });
+    });
     for (const [s, msg] of errors) await host.call("script_error", { path: s, message: msg }).catch(() => {});
     return [...errors].map(([s, m]) => `${s}: ${m}`);
   }
@@ -966,12 +963,7 @@ export class Bridge {
     await this.ready;
     const st = (await this.call("status")).data as { scenePath: string | null; dirty: boolean };
     const r = await exportWeb(this.project, path.join(this.options.playerDir ?? defaultAppDir("player"), "game"), outDir);
-    const lines = [
-      `Exported to ${r.outDir} (${r.scenes} scenes, ${r.scripts} scripts, ${r.assets} asset files, ${(r.bytes / 1024).toFixed(0)} KB plus the player).`,
-      "It's a static site: upload the folder to any static host (itch.io, GitHub Pages, Netlify), or run `npx serve` in it to try it locally. Opening index.html straight from disk won't work.",
-    ];
-    if (st.dirty) lines.push(`Note: the open scene ${st.scenePath ?? "(unsaved)"} has unsaved changes, which aren't in the export. Save and export again to include them.`);
-    return lines.join("\n");
+    return describeExport(r, r.outDir, st.dirty ? (st.scenePath ?? "(unsaved)") : null);
   }
 
   // ------------------------------------------------------------------ editor tab requests
