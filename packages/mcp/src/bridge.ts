@@ -3,11 +3,14 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseSceneFile, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
+import { audioLength, didYouMean, isAudioPath, isSpriteFramesPath, listOrNone, parseSceneFile, parseSpriteFrames, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
 import { methodEffect, type EditOp, type HostMethod, type RpcResult, type SceneOpsMessage, type SceneSyncMessage, type TabSceneMessage } from "@loom/commands";
 import { WebSocketServer } from "ws";
-import { BrowserHost, HeadlessHost, type Host } from "./hosts";
+import { BrowserHost, HeadlessHost, InProcessHost, type HeadlessEngine, type Host } from "./hosts";
 import { exportWeb } from "./export";
+import { AssetLibrary, packStrip, type AssetFetcher } from "./library";
+import { peak, pixelSprite, renderSfx, SFX_DEFAULTS, SFX_PRESETS, sfxPreset, svgToPng, wavFile, type SfxParams, type SfxPreset } from "./procedural";
+import { buildSpriteFrames, decodePng, encodePng, parseAtlas, pngSize, previewImage, previewSpriteFrames, type AnimationSpec } from "./assets";
 import { compileScript, Project, ProjectError } from "./project";
 
 export interface BridgeOptions {
@@ -22,6 +25,14 @@ export interface BridgeOptions {
   watch?: boolean;
   /** How long the headless engine may take for one call before it counts as hung and restarts (ms). Default 20000. */
   engineTimeoutMs?: number;
+  /**
+   * Where the headless engine runs. "worker" (default): a worker thread, restarted when a script
+   * hangs. "inProcess": on this thread, so callers can reach `host.session` directly (the
+   * benchmark grader); a script stuck in an endless loop then freezes the process.
+   */
+  engine?: "worker" | "inProcess";
+  /** Downloads asset library files (tests pass a local one). */
+  assetFetcher?: AssetFetcher;
 }
 
 const MIME: Record<string, string> = {
@@ -55,7 +66,7 @@ export class Bridge {
    * Owns the edited scene and its undo history (in a worker thread). Edits from agents run here;
    * edits made in a tab's UI are applied here too and sent on to every tab (SceneMirror).
    */
-  private readonly headless: HeadlessHost;
+  private readonly headless: HeadlessEngine;
   /** Connected browser tabs, oldest first. Each mirrors the edited scene. */
   private tabs: BrowserHost[] = [];
   private server: Server | null = null;
@@ -70,6 +81,7 @@ export class Bridge {
   private compiled = new Map<string, string>();
   private ready: Promise<void>;
   private portWarnings: string[] = [];
+  readonly library: AssetLibrary;
   /** Game calls since the last play, replayed when the game moves to another engine. */
   private gameJournal: { method: HostMethod; params: Record<string, unknown> }[] = [];
   private notices: string[] = [];
@@ -86,10 +98,16 @@ export class Bridge {
 
   constructor(private readonly options: BridgeOptions) {
     this.project = new Project(options.projectDir);
-    this.project.onWrite = (p) => this.notifyFilesChanged(p);
-    this.headless = new HeadlessHost(options.engineTimeoutMs === undefined ? {} : { timeoutMs: options.engineTimeoutMs });
+    this.headless =
+      options.engine === "inProcess"
+        ? new InProcessHost()
+        : new HeadlessHost(options.engineTimeoutMs === undefined ? {} : { timeoutMs: options.engineTimeoutMs });
     this.headless.onRestart = (method) => this.onHeadlessRestart(method);
     this.headless.onOps = (ops, origin) => this.onSceneOps(ops, origin as BrowserHost | null);
+    // The headless engine's saves go straight to the project's .loom/user folder.
+    this.headless.onUserFile = (p, t) => this.persistUserFile(p, t);
+    this.library = new AssetLibrary(options.assetFetcher);
+    this.project.onWrite = (p) => this.notifyFilesChanged(p);
     this.ready = this.init();
   }
 
@@ -177,6 +195,15 @@ export class Bridge {
   private async syncHost(host: Host): Promise<string[]> {
     const problems: string[] = [];
     await host.call("set_project", { config: this.project.config });
+    await host.call("set_user_files", { files: this.project.readUserFiles() });
+    await host.call("set_audio_lengths", { lengths: this.project.audioLengths() });
+    for (const r of this.project.resourceFiles()) {
+      try {
+        await host.call("set_resource_file", { path: r, file: JSON.parse(this.project.read(r)) });
+      } catch (e) {
+        problems.push(`${r}: ${(e as Error).message}`);
+      }
+    }
     for (const s of this.project.scenes()) {
       try {
         await host.call("set_scene_file", { path: s, file: JSON.parse(this.project.read(s)) });
@@ -307,6 +334,8 @@ export class Bridge {
   private async moveGame(from: Host | null, to: Host): Promise<string> {
     if (from === to) return "";
     if (from) await from.call("stop").catch(() => {});
+    // Saves the old engine made are on disk; the new one starts from them.
+    await to.call("set_user_files", { files: this.project.readUserFiles() });
     return this.replayGame(to, to.kind === "browser");
   }
 
@@ -423,24 +452,50 @@ export class Bridge {
 
   private async onFileDeleted(resPath: string): Promise<void> {
     try {
-      if (resPath.endsWith(".ts") && !resPath.endsWith(".d.ts")) {
-        this.compiled.delete(resPath);
-        this.typeErrors.delete(resPath);
-        this.typeChecker?.touch(resPath);
-        const r = await this.call("unload_script", { path: resPath });
-        this.notices.push(`${resPath} was deleted on disk. ${r.text}`);
-        this.log(r.text);
-      } else if (resPath.endsWith(".scene.json")) {
-        const r = await this.call("remove_scene_file", { path: resPath });
-        if ((r.data as { wasOpen?: boolean }).wasOpen) {
-          this.notices.push(r.text);
-          if (this.scene) this.scene.savedAt = null;
-        }
-        this.log(r.text);
-      }
+      const r = await this.forgetFile(resPath);
+      if (r.notice) this.notices.push(resPath.endsWith(".ts") ? `${resPath} was deleted on disk. ${r.text}` : r.text);
+      if (r.text) this.log(r.text);
     } catch (e) {
       this.log(`${resPath}: ${(e as Error).message}`);
     }
+  }
+
+  /** Drops a deleted file from the engine: unloads a script, forgets a scene. */
+  private async forgetFile(resPath: string): Promise<{ text: string; notice: boolean }> {
+    if (resPath.endsWith(".ts") && !resPath.endsWith(".d.ts")) {
+      this.compiled.delete(resPath);
+      this.typeErrors.delete(resPath);
+      this.typeChecker?.touch(resPath);
+      const r = await this.call("unload_script", { path: resPath });
+      return { text: r.text, notice: true };
+    }
+    if (isSpriteFramesPath(resPath) || isAudioPath(resPath)) {
+      return { text: (await this.call("remove_resource_file", { path: resPath })).text, notice: false };
+    }
+    if (resPath.endsWith(".scene.json")) {
+      const r = await this.call("remove_scene_file", { path: resPath });
+      const wasOpen = (r.data as { wasOpen?: boolean }).wasOpen === true;
+      // The scene stays open, now with no file behind it.
+      if (wasOpen && this.scene) this.scene.savedAt = null;
+      return { text: r.text, notice: wasOpen };
+    }
+    return { text: "", notice: false };
+  }
+
+  /** Deletes a project file and drops it from the engine (delete_file). */
+  async deleteFile(resPathIn: string): Promise<string> {
+    const resPath = this.project.toRes(resPathIn);
+    if (resPath === `res://${PROJECT_FILE}`) {
+      throw new ProjectError(`${PROJECT_FILE} defines the project and can't be deleted. Change settings with write_file or edit_file.`);
+    }
+    if (resPath === this.project.config.mainScene) {
+      throw new ProjectError(
+        `${resPath} is the project's main scene (what runs first). Make another scene main first (new_scene with main: true, or set mainScene in ${PROJECT_FILE}), then delete it.`,
+      );
+    }
+    this.project.remove(resPath);
+    const r = await this.forgetFile(resPath);
+    return `Deleted ${resPath}.${r.text && !r.text.startsWith("Forgot") ? ` ${r.text}` : ""}`;
   }
 
   private async onFileChanged(resPath: string): Promise<void> {
@@ -452,6 +507,11 @@ export class Bridge {
       } else if (resPath.endsWith(".ts") && !resPath.endsWith(".d.ts")) {
         await this.reloadScript(resPath, this.project.read(resPath));
         this.log(`Reloaded ${resPath}.${this.typeCheckReport(resPath)}`);
+      } else if (isAudioPath(resPath)) {
+        await this.registerSound(resPath);
+      } else if (isSpriteFramesPath(resPath)) {
+        const file = parseSpriteFrames(this.project.read(resPath), resPath).file;
+        this.log((await this.call("set_resource_file", { path: resPath, file })).text);
       } else if (resPath.endsWith(".scene.json")) {
         const file = parseSceneFile(this.project.read(resPath), resPath);
         await this.call("set_scene_file", { path: resPath, file });
@@ -640,6 +700,12 @@ export class Bridge {
       await this.call("set_scene_file", { path: resPath, file });
       return `Saved ${resPath} (${file.nodes.length} node entries; an instance counts as one). It's available for instance_scene and open_scene.`;
     }
+    if (isSpriteFramesPath(resPath)) {
+      const sf = parseSpriteFrames(content, resPath);
+      this.project.write(resPath, stableStringify(sf.file));
+      const r = await this.call("set_resource_file", { path: resPath, file: sf.file });
+      return `Saved ${resPath}. ${r.text}`;
+    }
     if (resPath === `res://${PROJECT_FILE}`) {
       JSON.parse(content);
       this.project.write(resPath, content);
@@ -703,6 +769,198 @@ export class Bridge {
     return `Saved ${target} (${file.nodes.length} node entries, where an instance counts as one; ${file.connections.length} connections).`;
   }
 
+  /** Tells the host a sound file's length (AudioStreamPlayer uses it for `finished`). */
+  async registerSound(resPath: string): Promise<void> {
+    await this.call("set_audio_lengths", { lengths: { [resPath]: audioLength(this.project.readBytes(resPath)) } });
+  }
+
+  /** Writes a SpriteFrames file for an image (grid, atlas file or named frames, plus animations). */
+  async createSpriteFrames(args: {
+    path: string;
+    image: string;
+    grid?: { frameSize: [number, number]; margin?: [number, number]; spacing?: [number, number] };
+    atlas?: string;
+    frames?: Record<string, [number, number, number, number]>;
+    animations?: Record<string, AnimationSpec>;
+  }): Promise<string> {
+    const resPath = this.project.toRes(args.path);
+    if (!isSpriteFramesPath(resPath)) throw new ProjectError(`SpriteFrames files end in .frames.json (got ${resPath}). Try ${resPath.replace(/(\.[a-z]+)?$/i, ".frames.json")}.`);
+    const image = this.project.toRes(args.image);
+    const size = pngSize(this.project.readBytes(image));
+    if (!size) throw new ProjectError(`${image} isn't a PNG. Sprite sheets must be PNG images.`);
+    const atlasFrames = args.atlas ? parseAtlas(this.project.read(args.atlas), this.project.toRes(args.atlas)) : undefined;
+    const sf = buildSpriteFrames(
+      {
+        image,
+        ...(args.grid ? { grid: args.grid } : {}),
+        ...(atlasFrames ? { atlasFrames } : {}),
+        ...(args.frames ? { frames: args.frames } : {}),
+        ...(args.animations ? { animations: args.animations } : {}),
+      },
+      size,
+      resPath,
+    );
+    const r = await this.writeFile(resPath, stableStringify(sf.file));
+    const grid = sf.file.grid;
+    const anims = sf.getAnimationNames();
+    return [
+      r,
+      grid ? `Grid: ${grid.columns}x${grid.rows} cells of ${grid.frameSize[0]}x${grid.frameSize[1]} px, named "0".."${grid.columns * grid.rows - 1}" row by row.` : "",
+      sf.file.frames ? `Named frames: ${listOrNone(Object.keys(sf.file.frames), 40)}.` : "",
+      anims.length ? `Animations: ${anims.map((a) => `${a} [${sf.getAnimation(a).frames.join(", ")}]`).join("; ")}.` : "",
+      `Use it: add_node AnimatedSprite2D with props {"spriteFrames": "${resPath}"${anims.length ? `, "animation": "${anims[0]}", "autoplay": "${anims[0]}"` : ""}}, or a Sprite2D with texture "${resPath}#${sf.frameNames[0]}". Check it with preview_asset.`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  /** Image preview of a PNG or SpriteFrames file (sheet with frames outlined, one frame, or an animation strip). */
+  previewAsset(args: { path: string; frame?: string; animation?: string; maxSize?: number }): { text: string; image: string } {
+    const resPath = this.project.toRes(args.path);
+    const maxSize = Math.min(1024, Math.max(64, args.maxSize ?? 256));
+    if (isSpriteFramesPath(resPath)) {
+      const sf = parseSpriteFrames(this.project.read(resPath), resPath);
+      const bmp = decodePng(this.project.readBytes(sf.image), sf.image);
+      const p = previewSpriteFrames(sf, bmp, { maxSize, ...(args.frame !== undefined ? { frame: args.frame } : {}), ...(args.animation !== undefined ? { animation: args.animation } : {}) });
+      return { text: p.text, image: p.png.toString("base64") };
+    }
+    if (args.frame !== undefined || args.animation !== undefined) throw new ProjectError(`frame and animation only apply to SpriteFrames files (.frames.json); ${resPath} is a plain file.`);
+    if (!/\.png$/i.test(resPath)) throw new ProjectError(`preview_asset shows PNG images and .frames.json files (got ${resPath}).`);
+    const p = previewImage(decodePng(this.project.readBytes(resPath), resPath), resPath, maxSize);
+    return { text: p.text, image: p.png.toString("base64") };
+  }
+
+  /** search_assets: packs (no query), or ranked matches with an optional numbered contact sheet. */
+  async searchAssets(args: { query?: string; pack?: string; style?: string; limit?: number; preview?: boolean }): Promise<{ text: string; image?: string }> {
+    const src = this.library.index.source;
+    if (!args.query && !args.pack) {
+      const packs = this.library.packs.filter((p) => !args.style || p.style === args.style);
+      return {
+        text: [
+          `${packs.length} asset packs from ${src.name}, ${src.license}: free to use in any game, no credit required. search_assets with query and/or pack finds files; import_asset copies them into the project.`,
+          ...packs.map((p) => `- ${p.id} (${p.style}, ${p.files.length} files): ${p.description} Tags: ${p.tags}.`),
+        ].join("\n"),
+      };
+    }
+    const hits = this.library.search({ ...args, limit: args.limit ?? 24 });
+    if (!hits.length) {
+      return { text: `Nothing matches "${args.query ?? ""}"${args.pack ? ` in ${args.pack}` : ""}. Try fewer or more general words, another style, or search_assets with no query to see the packs.` };
+    }
+    const lines = hits.map((h, i) => {
+      const anim = h.frames.length > 1 ? ` + ${h.frames.length - 1} more in its series (animation frames or variants): ${h.frames.map((f) => f.split("/").pop()!.replace(/\.png$/, "")).join(", ")}` : "";
+      return `${i + 1}. ${h.id} (${h.width}x${h.height}, ${h.pack.style})${anim}`;
+    });
+    const text = [
+      `${hits.length} result(s)${args.preview !== false ? ", numbered in the image" : ""}:`,
+      ...lines,
+      `Import with import_asset {"ids": [...]}; animation frames with import_asset {"name": "...", "animations": {"walk": [frame ids]}}.`,
+    ].join("\n");
+    if (args.preview === false) return { text };
+    const image = await this.library.contactSheet(hits.map((h) => h.id));
+    return { text, image: image.toString("base64") };
+  }
+
+  /**
+   * import_asset: copies library files into the project, or packs animation frames into one sheet
+   * with a SpriteFrames file. Records the pack in res://CREDITS.md.
+   */
+  async importAsset(args: { ids?: string[]; name?: string; animations?: Record<string, { frames: string[]; fps?: number; loop?: boolean } | string[]>; dir?: string }): Promise<string> {
+    const ids = args.ids ?? [];
+    const anims = Object.entries(args.animations ?? {}).map(([n, a]) => [n, Array.isArray(a) ? { frames: a } : a] as const);
+    if (!ids.length && !anims.length) throw new ProjectError(`Give ids (files to copy) and/or name + animations (frames to pack into a sheet). Find ids with search_assets.`);
+    const lines: string[] = [];
+    const packs = new Set<string>();
+    const dirFor = (packId: string) => this.project.toRes(args.dir ?? `res://assets/${packId}`).replace(/\/$/, "");
+    for (const id of ids) {
+      const { pack, rel, width, height } = this.library.resolve(id);
+      const target = `${dirFor(pack.id)}/${rel.split("/").pop()!.replace(/ /g, "_")}`;
+      this.project.write(target, await this.library.fetch(id));
+      packs.add(pack.id);
+      lines.push(`${target} (${width}x${height}): Sprite2D texture "${target}"`);
+    }
+    if (anims.length) {
+      if (!args.name || !/^[A-Za-z0-9_-]+$/.test(args.name)) throw new ProjectError(`Animations are packed into one sheet: give name (letters, digits, _ or -), e.g. "player".`);
+      const frameIds: string[] = [];
+      for (const [, a] of anims) for (const f of a.frames) if (!frameIds.includes(f)) frameIds.push(f);
+      const resolved = frameIds.map((f) => this.library.resolve(f));
+      const images = await Promise.all(frameIds.map(async (f) => decodePng(await this.library.fetch(f), f)));
+      const { sheet, cell } = packStrip(images);
+      const dir = dirFor(resolved[0]!.pack.id);
+      const image = `${dir}/${args.name}.png`;
+      this.project.write(image, encodePng(sheet));
+      const frameName = (id: string) => id.split("/").pop()!.replace(/\.png$/i, "").replace(/ /g, "_");
+      const frames: Record<string, [number, number, number, number]> = {};
+      frameIds.forEach((f, i) => (frames[frameName(f)] = [i * cell[0], 0, cell[0], cell[1]]));
+      const animations: Record<string, AnimationSpec> = {};
+      for (const [n, a] of anims) animations[n] = { frames: a.frames.map(frameName), ...(a.fps ? { fps: a.fps } : {}), ...(a.loop !== undefined ? { loop: a.loop } : {}) };
+      for (const r of resolved) packs.add(r.pack.id);
+      lines.push(await this.createSpriteFrames({ path: `${dir}/${args.name}.frames.json`, image, frames, animations }));
+    }
+    this.addCredits([...packs]);
+    return [`Imported from ${this.library.index.source.name} (${this.library.index.source.license}):`, ...lines].join("\n");
+  }
+
+  private addCredits(packIds: string[]): void {
+    const file = "res://CREDITS.md";
+    let text = this.project.exists(file) ? this.project.read(file) : "# Credits\n\n";
+    let changed = false;
+    for (const id of packIds) {
+      const p = this.library.getPack(id);
+      const line = `- ${p.name} by Kenney (www.kenney.nl), CC0 1.0`;
+      if (!text.includes(line)) {
+        text += `${line}\n`;
+        changed = true;
+      }
+    }
+    if (changed) this.project.write(file, text);
+  }
+
+  /** create_image_from_svg: rasterizes SVG markup to a PNG in the project. */
+  async createImageFromSvg(args: { path: string; svg: string; width?: number }): Promise<{ text: string; image: string }> {
+    const resPath = this.project.toRes(args.path);
+    if (!/\.png$/i.test(resPath)) throw new ProjectError(`The image is written as PNG: use a path ending in .png (got ${resPath}).`);
+    const r = await svgToPng(args.svg, args.width);
+    this.project.write(resPath, r.png);
+    const p = previewImage(decodePng(r.png, resPath), resPath, 256);
+    return { text: `Saved ${resPath} (${r.width}x${r.height} px). Use it as a Sprite2D texture. The image shows it.`, image: p.png.toString("base64") };
+  }
+
+  /** create_pixel_sprite: palette-constrained pixel art from character grids, optionally animated. */
+  async createPixelSprite(args: { path: string; frames: string[][]; palette: string | Record<string, string>; scale?: number; animations?: Record<string, AnimationSpec> }): Promise<{ text: string; image: string }> {
+    const resPath = this.project.toRes(args.path);
+    if (!/\.png$/i.test(resPath)) throw new ProjectError(`Pixel sprites are written as PNG: use a path ending in .png (got ${resPath}).`);
+    const r = pixelSprite({ frames: args.frames, palette: args.palette, ...(args.scale ? { scale: args.scale } : {}) });
+    this.project.write(resPath, r.png);
+    const lines = [`Saved ${resPath}: ${args.frames.length} frame(s) of ${r.frameSize[0]}x${r.frameSize[1]} px, ${r.colors} color(s).`];
+    if (args.frames.length > 1 || args.animations) {
+      const framesPath = resPath.replace(/\.png$/i, ".frames.json");
+      lines.push(await this.createSpriteFrames({ path: framesPath, image: resPath, grid: { frameSize: r.frameSize }, ...(args.animations ? { animations: args.animations } : {}) }));
+    } else lines.push(`Use it as a Sprite2D texture. Set "pixelArt": true under display in loom.project.json so it scales without blurring.`);
+    const p = previewImage(decodePng(r.png, resPath), resPath, 256);
+    return { text: lines.join("\n"), image: p.png.toString("base64") };
+  }
+
+  /** create_sound: an sfxr-style sound effect as a WAV file. */
+  async createSound(args: { path: string; preset?: SfxPreset; seed?: number; params?: Partial<SfxParams> }): Promise<string> {
+    const resPath = this.project.toRes(args.path);
+    if (!/\.wav$/i.test(resPath)) throw new ProjectError(`Sounds are written as WAV: use a path ending in .wav (got ${resPath}).`);
+    if (!args.preset && !args.params) throw new ProjectError(`Give a preset (${SFX_PRESETS.join(", ")}) and/or params.`);
+    const seed = args.seed ?? 1;
+    const base = args.preset ? sfxPreset(args.preset, seed) : { ...SFX_DEFAULTS };
+    for (const k of Object.keys(args.params ?? {})) {
+      if (!(k in SFX_DEFAULTS)) throw new ProjectError(`Unknown sound param "${k}".${didYouMean(k, Object.keys(SFX_DEFAULTS))} Params: ${Object.keys(SFX_DEFAULTS).join(", ")}.`);
+    }
+    const params = { ...base, ...args.params } as SfxParams;
+    const samples = renderSfx(params, seed);
+    const level = peak(samples);
+    this.project.write(resPath, wavFile(samples));
+    await this.registerSound(resPath);
+    return [
+      `Saved ${resPath}: ${(samples.length / 44100).toFixed(2)} s, peak ${(level * 100).toFixed(0)}%${level < 0.05 ? " (nearly silent: raise volume or sustain)" : ""}.`,
+      `Play it with an AudioStreamPlayer (stream "${resPath}"). Other seeds give variations of the same preset; params used: ${JSON.stringify(params)}`,
+    ].join("\n");
+  }
+
   /** Exports the saved project as a static web game (see exportWeb). */
   async exportWeb(outDir?: string): Promise<string> {
     await this.ready;
@@ -740,6 +998,7 @@ export class Bridge {
         const bytes = Buffer.from(str("base64"), "base64");
         if (bytes.length > 50 * 1024 * 1024) throw new ProjectError("Files over 50 MB can't be imported through the editor.");
         this.project.write(resPath, bytes);
+        if (isAudioPath(resPath)) await this.registerSound(resPath);
         return `Imported ${resPath} (${Math.ceil(bytes.length / 1024)} KB).`;
       }
       case "save_scene":
@@ -748,10 +1007,21 @@ export class Bridge {
         return this.openScene(str("path"), params.discardChanges === true);
       case "new_scene":
         return this.newScene(str("path"), str("rootType"), str("rootName"), params.discardChanges === true, false);
+      case "write_user_file":
+        this.project.writeUserFile(str("path"), typeof params.text === "string" ? params.text : null);
+        return "ok";
       case "export_web":
         return this.exportWeb(typeof params.outDir === "string" ? params.outDir : undefined);
       default:
         throw new ProjectError(`Unknown editor request "${method}".`);
+    }
+  }
+
+  private persistUserFile(userPath: string, text: string | null): void {
+    try {
+      this.project.writeUserFile(userPath, text);
+    } catch (e) {
+      this.log(`Couldn't save ${userPath}: ${(e as Error).message}`);
     }
   }
 
@@ -784,7 +1054,8 @@ export class Bridge {
 }
 
 /** Reads that are about the running game, so they go to the engine that runs it. */
-const GAME_READS = new Set<HostMethod>(["get_logs", "screenshot"]);
+/** Reads answered by the engine that runs the game. user_data: the game's saves live there. */
+const GAME_READS = new Set<HostMethod>(["get_logs", "screenshot", "user_data"]);
 
 function defaultAppDir(app: "player" | "editor"): string {
   const here = path.dirname(fileURLToPath(import.meta.url));

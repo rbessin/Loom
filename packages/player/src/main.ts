@@ -1,7 +1,7 @@
 import * as Loom from "@loom/runtime";
 import { initRapier, RapierPhysicsServer2D } from "@loom/runtime";
 import { createRpcHandler, EditorSession, SceneMirror, type RpcRequest } from "@loom/commands";
-import { PixiRenderer } from "@loom/render-pixi";
+import { PixiRenderer, WebAudioBackend } from "@loom/render-pixi";
 import { attachInput } from "./input";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -30,6 +30,7 @@ const session = new EditorSession({
   modules: { "@loom/runtime": Loom },
   createPhysics: (g) => RapierPhysicsServer2D.create(g),
   renderer,
+  audio: new WebAudioBackend((p) => renderer.resolveUrl(p), (m) => session.logger.error(m, "audio")),
 });
 session.logger.echo = true;
 session.logger.onEntry((e) => {
@@ -103,6 +104,14 @@ function connect(): void {
   };
 }
 connect();
+
+// Saves (saveData) go to the project's .loom/user folder through the bridge, like the headless engine's.
+let userWriteId = 1;
+session.userStorage.onChange((path, text) => {
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: "request", id: userWriteId++, method: "write_user_file", params: { path, text } }));
+  }
+});
 
 // ------------------------------------------------------------ input
 attachInput(canvas, session);

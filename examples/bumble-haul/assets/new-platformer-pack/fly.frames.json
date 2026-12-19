@@ -1,0 +1,17 @@
+{
+  "animations": {
+    "fly": {
+      "fps": 8,
+      "frames": ["fly_a", "fly_b"],
+      "loop": true
+    }
+  },
+  "format": "loom.spriteframes",
+  "frames": {
+    "fly_a": [0, 0, 64, 64],
+    "fly_b": [64, 0, 64, 64]
+  },
+  "image": "res://assets/new-platformer-pack/fly.png",
+  "imageSize": [128, 64],
+  "version": 1
+}

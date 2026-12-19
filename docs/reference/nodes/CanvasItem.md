@@ -34,6 +34,8 @@ Inherited: `treeEntered`, `treeExiting`.
 - `getEffectiveZIndex(): number` — zIndex after adding ancestors' zIndex.
 - `getEffectiveModulate(): Color` — Product of this item's and its ancestors' modulate.
 - `getGlobalTransform(): Transform2D` — Global transform. CanvasItem itself has none (identity); Node2D overrides.
-- `getGlobalMousePosition(): Vector2` — Mouse position in world coordinates (accounts for the current camera).
+- `getGlobalMousePosition(): Vector2` — Mouse position in this item's canvas: world coordinates (through the current camera), or, under a CanvasLayer, screen pixels minus the layer's offset. Compare it with `globalPosition`.
+- `screenToCanvas(screen: Vector2): Vector2` — Converts a viewport (screen) pixel position to this item's canvas (see getGlobalMousePosition).
+- `canvasToScreen(canvas: Vector2): Vector2` — Converts a position in this item's canvas to viewport (screen) pixels.
 
 Also everything from [Node](Node.md).
