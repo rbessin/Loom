@@ -1,0 +1,12 @@
+{
+  "//": "Game scripts: the same settings the MCP type check uses (packages/mcp/src/typecheck.ts, SCRIPT_STRICTNESS). Lifecycle methods like ready() don't need `override`, as in Godot.",
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "noImplicitOverride": false,
+    "lib": ["ES2023", "DOM", "DOM.Iterable", "ESNext.Decorators"],
+    "types": ["node"]
+  },
+  "include": ["*/scripts", "*/test"]
+}

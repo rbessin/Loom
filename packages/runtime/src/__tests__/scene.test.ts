@@ -135,6 +135,25 @@ describe("scene files", () => {
     expect(pdata.props).toEqual({ position: [0, 350], speed: 240 });
   });
 
+  test("Label outline props round-trip and are left out at their defaults", () => {
+    const file: SceneFile = {
+      format: "loom.scene",
+      version: 1,
+      nodes: [
+        { id: "lb000001", name: "Hud", type: "Node2D" },
+        { id: "lb000002", name: "Score", type: "Label", parent: "lb000001", props: { outlineColor: "#ff0000ff", outlineSize: 4, text: "0" } },
+        { id: "lb000003", name: "Plain", type: "Label", parent: "lb000001", props: { text: "x" } },
+      ],
+      connections: [],
+    };
+    const { root } = instantiateScene(file, ctx(true));
+    const score = root.$<Loom.Label>("Score");
+    expect(score.outlineSize).toBe(4);
+    expect(score.outlineColor.toHex()).toBe("#ff0000ff");
+    expect(root.$<Loom.Label>("Plain").outlineSize).toBe(0);
+    expect(stableStringify(serializeScene(root, ctx(true)))).toBe(stableStringify(file));
+  });
+
   test("instance overrides are applied and re-diffed", () => {
     const { root } = instantiateScene(LEVEL_SCENE, ctx(true));
     const goblin = root.$<Node2D>("Goblin");

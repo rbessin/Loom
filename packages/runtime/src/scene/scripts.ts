@@ -12,8 +12,9 @@ export function loadScriptModule(
   resPath: string,
   compiledCjs: string,
   modules: Record<string, unknown>,
-): { ctor: NodeClass; exports: Record<string, unknown> } {
+): { ctor: NodeClass; exports: Record<string, unknown>; deps: string[] } {
   const module = { exports: {} as Record<string, unknown> };
+  const deps: string[] = [];
   const require = (spec: string): unknown => {
     if (spec in modules) return modules[spec];
     if (spec.startsWith("./") || spec.startsWith("../")) {
@@ -26,7 +27,10 @@ export function loadScriptModule(
       }
       let target = `res://${out.join("/")}`;
       if (!/\.[jt]s$/.test(target)) target += ".ts";
-      if (target in modules) return modules[target];
+      if (target in modules) {
+        if (!deps.includes(target)) deps.push(target);
+        return modules[target];
+      }
       throw new LoomError(`${resPath} imports "${spec}" (${target}), which isn't loaded yet. Make sure that file exists and compiles.`);
     }
     throw new LoomError(`${resPath} imports "${spec}", which isn't available to scripts. Scripts can import: ${Object.keys(modules).join(", ")}.`);
@@ -55,5 +59,5 @@ export function loadScriptModule(
   }
   const ctor = chosen[1];
   registry.registerScript(resPath, ctor);
-  return { ctor, exports: module.exports };
+  return { ctor, exports: module.exports, deps };
 }

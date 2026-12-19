@@ -1,0 +1,28 @@
+{
+  "display": {
+    "clearColor": "#1d1f27",
+    "height": 648,
+    "pixelArt": false,
+    "width": 1152
+  },
+  "input": {
+    "jump": ["Space", "ArrowUp", "KeyW"],
+    "move_down": ["ArrowDown", "KeyS"],
+    "move_left": ["ArrowLeft", "KeyA"],
+    "move_right": ["ArrowRight", "KeyD"],
+    "move_up": ["ArrowUp", "KeyW"],
+    "ui_accept": ["Enter", "Space"],
+    "ui_cancel": ["Escape"],
+    "ui_down": ["ArrowDown"],
+    "ui_left": ["ArrowLeft"],
+    "ui_right": ["ArrowRight"],
+    "ui_up": ["ArrowUp"]
+  },
+  "mainScene": "res://scenes/Title.scene.json",
+  "name": "bumble-haul",
+  "physics": {
+    "gravity": [0, 980],
+    "ticksPerSecond": 60
+  },
+  "seed": 4288
+}

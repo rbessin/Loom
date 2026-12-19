@@ -97,6 +97,13 @@ export class RigidBody2D extends CollisionObject2D {
   @prop({ min: 0, max: 1 }) bounce = 0;
   /** Initial velocity when the body enters the tree. Read/write the live value with linearVelocity. */
   @prop initialVelocity = new Vector2(0, 0);
+  /** Emit bodyEntered/bodyExited when solid bodies start/stop touching this one, and fill getCollidingBodies(). */
+  @prop contactMonitor = false;
+
+  /** A solid body started touching this one (needs contactMonitor). */
+  bodyEntered = signal<[body: CollisionObject2D]>();
+  /** A solid body stopped touching this one (needs contactMonitor). */
+  bodyExited = signal<[body: CollisionObject2D]>();
 
   protected _bodyKind(): BodyKind {
     return "rigid";
@@ -157,6 +164,13 @@ export class RigidBody2D extends CollisionObject2D {
     if (s && this._body !== null) s.setRigidParams(this._body, this.rigidParams());
   }
 
+  /** Solid bodies touching this one after the last physics step. Empty unless contactMonitor is on. */
+  getCollidingBodies(): CollisionObject2D[] {
+    const s = this.physicsServer;
+    if (!this.contactMonitor || !s || this._body === null) return [];
+    return s.getContacts(this._body);
+  }
+
   override _getPlatformMotion(): Vector2 {
     return this.linearVelocity.mul(this._tree?.physicsDelta ?? 0);
   }
@@ -178,15 +192,62 @@ export class RigidBody2D extends CollisionObject2D {
   }
 }
 
-/** One collision from the last moveAndSlide(): what was hit, where, and the contact normal. Read with getSlideCollision(i). */
-export interface KinematicCollision2D {
+/**
+ * One collision: what was hit, where, and the contact normal. Returned by moveAndCollide() and
+ * getSlideCollision(i) (after moveAndSlide()).
+ */
+export class KinematicCollision2D {
+  constructor(
+    hit: CharacterCollision,
+    travel: Vector2,
+    remainder: Vector2,
+  ) {
+    this.normal = hit.normal;
+    this.position = hit.position;
+    this.collider = hit.collider;
+    this.travel = travel;
+    this.remainder = remainder;
+  }
   /** Normal pointing away from the obstacle, toward this body. */
   normal: Vector2;
+  /** Contact point (global pixels). */
   position: Vector2;
   collider: CollisionObject2D | null;
-  getNormal(): Vector2;
-  getCollider(): CollisionObject2D | null;
-  getPosition(): Vector2;
+  /** Motion the body actually made before (or while sliding past) the collision, in pixels. */
+  travel: Vector2;
+  /** Motion left over: moveAndCollide's motion minus travel. Slide or bounce it yourself. */
+  remainder: Vector2;
+
+  getNormal(): Vector2 {
+    return this.normal.clone();
+  }
+  getCollider(): CollisionObject2D | null {
+    return this.collider;
+  }
+  getPosition(): Vector2 {
+    return this.position.clone();
+  }
+  getTravel(): Vector2 {
+    return this.travel.clone();
+  }
+  getRemainder(): Vector2 {
+    return this.remainder.clone();
+  }
+  /** Angle (radians) between the normal and `upDirection`: 0 for a floor, PI/2 for a wall. */
+  getAngle(upDirection = new Vector2(0, -1)): number {
+    const d = this.normal.dot(upDirection.normalized());
+    return Math.acos(Math.min(1, Math.max(-1, d)));
+  }
+  /** Velocity of the body that was hit (pixels/second); zero for static bodies. */
+  getColliderVelocity(): Vector2 {
+    const c = this.collider;
+    if (!c || c._freed) return new Vector2();
+    if (c instanceof RigidBody2D) return c.linearVelocity;
+    if (c instanceof CharacterBody2D) return c.getRealVelocity();
+    if (c instanceof AnimatableBody2D) return c.getPlatformVelocity();
+    if (c instanceof StaticBody2D) return c.constantLinearVelocity.clone();
+    return new Vector2();
+  }
 }
 
 /**
@@ -251,7 +312,8 @@ export class CharacterBody2D extends CollisionObject2D {
     this._syncToPhysics();
     this.lastMotion = result.motion;
     const cosMax = Math.cos(this.floorMaxAngle) - 1e-4;
-    for (const c of result.collisions) this.classify(c, up, cosMax);
+    const remainder = motion.sub(result.motion);
+    for (const c of result.collisions) this.classify(c, up, cosMax, result.motion, remainder);
     // Rapier reports "grounded" within a small tolerance even before touching; count that as floor
     // (so jumps feel right) but only remove velocity for real contacts below.
     if (result.grounded && this.velocity.dot(up) <= 0 && !this.onFloor) {
@@ -276,6 +338,33 @@ export class CharacterBody2D extends CollisionObject2D {
     return this.slideCollisions.length > 0;
   }
 
+  /**
+   * Moves by `motion` (pixels, not velocity) and stops at the first obstacle, as in Godot. Returns
+   * the collision (with getRemainder() for what's left) or null if the whole motion was free. With
+   * `testOnly` it only reports what would happen. Doesn't change `velocity` or the floor/wall state:
+   * bounce with `velocity = velocity.bounce(collision.getNormal())`.
+   */
+  moveAndCollide(motion: Vector2, testOnly = false, safeMargin = 0.08): KinematicCollision2D | null {
+    if (!this._tree) throw new LoomError(`${this.getPath()}.moveAndCollide() called while not in the scene tree.`);
+    const s = this.physicsServer;
+    let travel = motion.clone();
+    let collision: KinematicCollision2D | null = null;
+    if (s && this._body !== null) {
+      this._syncToPhysics();
+      const hit = s.castMotion(this._body, motion, safeMargin);
+      if (hit) {
+        travel = motion.mul(hit.fraction);
+        collision = new KinematicCollision2D(hit, travel, motion.sub(travel));
+      }
+    }
+    if (!testOnly) {
+      this.globalPosition = this.globalPosition.add(travel);
+      if (s && this._body !== null) this._syncToPhysics();
+      this.lastMotion = travel;
+    }
+    return collision;
+  }
+
   /** @internal Rides the floor's motion (moving platforms, conveyors) after the physics step. */
   override _afterPhysicsStep(): void {
     if (!this.onFloor || !this.floorCollider || this.floorCollider._freed || !this.floorCollider.isInsideTree()) return;
@@ -285,17 +374,9 @@ export class CharacterBody2D extends CollisionObject2D {
     this._syncToPhysics();
   }
 
-  private classify(c: CharacterCollision, up: Vector2, cosMax: number): void {
+  private classify(c: CharacterCollision, up: Vector2, cosMax: number, travel: Vector2, remainder: Vector2): void {
     const n = c.normal;
-    const k: KinematicCollision2D = {
-      normal: n,
-      position: c.position,
-      collider: c.collider,
-      getNormal: () => n.clone(),
-      getCollider: () => c.collider,
-      getPosition: () => c.position.clone(),
-    };
-    this.slideCollisions.push(k);
+    this.slideCollisions.push(new KinematicCollision2D(c, travel.clone(), remainder.clone()));
     const d = n.dot(up);
     // Box-box contacts can report normals tilted by a fraction of a degree; treat those as flat.
     if (d > 0.999) n.copyFrom(up);
