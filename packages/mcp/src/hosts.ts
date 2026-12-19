@@ -5,14 +5,14 @@ import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import * as Loom from "@loom/runtime";
 import { NullRenderer, RapierPhysicsServer2D } from "@loom/runtime";
-import { createRpcHandler, EditorSession, type RpcResponse, type RpcResult } from "@loom/commands";
+import { createRpcHandler, EditorSession, type HostMethod, type RpcResponse, type RpcResult } from "@loom/commands";
 import type { WebSocket } from "ws";
 
 /** Something that runs an EditorSession and answers RPC calls: a worker thread (headless) or a browser tab. */
 export interface Host {
   readonly kind: "headless" | "browser";
   readonly label: string;
-  call(method: string, params?: Record<string, unknown>): Promise<RpcResult>;
+  call(method: HostMethod, params?: Record<string, unknown>): Promise<RpcResult>;
   close(): void;
 }
 
@@ -52,7 +52,7 @@ export class InProcessHost implements HeadlessEngine {
     this.handler = createRpcHandler(this.session, { kind: "headless" });
   }
 
-  async call(method: string, params: Record<string, unknown> = {}): Promise<RpcResult> {
+  async call(method: HostMethod, params: Record<string, unknown> = {}): Promise<RpcResult> {
     const r = await this.handler({ id: this.nextId++, method, params });
     if (!r.ok) throw new HostCallError(r.error);
     return r.result;
@@ -234,7 +234,7 @@ export class BrowserHost implements Host {
     });
   }
 
-  call(method: string, params: Record<string, unknown> = {}, timeoutMs = 30000): Promise<RpcResult> {
+  call(method: HostMethod, params: Record<string, unknown> = {}, timeoutMs = 30000): Promise<RpcResult> {
     if (this.closed) return Promise.reject(new HostCallError("The browser tab is disconnected."));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
