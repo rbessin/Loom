@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { audioLength, didYouMean, isAudioPath, isSpriteFramesPath, listOrNone, parseSceneFile, parseSpriteFrames, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
 import type { RpcResult } from "@loom/commands";
 import { WebSocketServer } from "ws";
-import { BrowserHost, HeadlessHost, type Host } from "./hosts";
+import { BrowserHost, HeadlessHost, InProcessHost, type HeadlessEngine, type Host } from "./hosts";
 import { exportWeb } from "./export";
 import { AssetLibrary, packStrip, type AssetFetcher } from "./library";
 import { peak, pixelSprite, renderSfx, SFX_DEFAULTS, SFX_PRESETS, sfxPreset, svgToPng, wavFile, type SfxParams, type SfxPreset } from "./procedural";
@@ -23,6 +23,14 @@ export interface BridgeOptions {
   /** Serve HTTP/WebSocket for browser players (off in some tests). */
   serve?: boolean;
   watch?: boolean;
+  /** How long the headless engine may take for one call before it counts as hung and restarts (ms). Default 20000. */
+  engineTimeoutMs?: number;
+  /**
+   * Where the headless engine runs. "worker" (default): a worker thread, restarted when a script
+   * hangs. "inProcess": on this thread, so callers can reach `host.session` directly (the
+   * benchmark grader); a script stuck in an endless loop then freezes the process.
+   */
+  engine?: "worker" | "inProcess";
   /** Downloads asset library files (tests pass a local one). */
   assetFetcher?: AssetFetcher;
 }
@@ -50,11 +58,11 @@ const MIME: Record<string, string> = {
 /**
  * Connects agents (MCP tools) to the engine. Owns the project folder (files, script compilation,
  * scene saving) and forwards engine calls to the active host: the most recently connected browser
- * player, or a headless in-process engine when no browser is connected.
+ * player, or the headless engine (a worker thread) when no browser is connected.
  */
 export class Bridge {
   readonly project: Project;
-  private headless = new HeadlessHost();
+  private readonly headless: HeadlessEngine;
   private browser: BrowserHost | null = null;
   private server: Server | null = null;
   private wss: WebSocketServer | null = null;
@@ -73,6 +81,8 @@ export class Bridge {
   private journalStale = false;
   /** A host handoff in progress. */
   private switching: Promise<unknown> | null = null;
+  /** Reloading a restarted headless engine. */
+  private restoring = false;
   private filesTimer: NodeJS.Timeout | null = null;
   private typeCheckTimer: NodeJS.Timeout | null = null;
   private typeChecker: ScriptTypeChecker | null = null;
@@ -82,10 +92,15 @@ export class Bridge {
 
   constructor(private readonly options: BridgeOptions) {
     this.project = new Project(options.projectDir);
+    this.headless =
+      options.engine === "inProcess"
+        ? new InProcessHost()
+        : new HeadlessHost(options.engineTimeoutMs === undefined ? {} : { timeoutMs: options.engineTimeoutMs });
+    this.headless.onRestart = (method) => this.onHeadlessRestart(method);
+    // The headless engine's saves go straight to the project's .loom/user folder.
+    this.headless.onUserFile = (p, t) => this.persistUserFile(p, t);
     this.library = new AssetLibrary(options.assetFetcher);
     this.project.onWrite = (p) => this.notifyFilesChanged(p);
-    // The headless engine's saves go straight to the project's .loom/user folder.
-    this.headless.session.userStorage.onChange((p, t) => this.persistUserFile(p, t));
     this.ready = this.init();
   }
 
@@ -124,6 +139,31 @@ export class Bridge {
         if (this.typeErrors.has(s)) this.log(`${s}:${r}`);
       }
     }, 0).unref?.();
+  }
+
+  /** The headless worker hung and was replaced: load the project and the scene into the new one. */
+  private onHeadlessRestart(method: string): void {
+    this.log(`The headless engine hung during "${method}" and was restarted.`);
+    if (this.restoring) {
+      // It hung again while reloading (e.g. a script loops at load time): leave it empty.
+      this.notices.push("The headless engine hung again while reloading the project, so it was left empty. Fix the looping script, then open_scene.");
+      return;
+    }
+    if (this.host !== this.headless) return;
+    this.restoring = true;
+    const run = (async () => {
+      await this.syncHost(this.headless);
+      const moved = await this.moveSessionTo(this.headless, false);
+      this.notices.push(`The headless engine was restarted after "${method}" hung (${moved}).`);
+    })()
+      .catch((e: unknown) => this.log(`Reloading the restarted headless engine failed: ${(e as Error).message}`))
+      .finally(() => {
+        this.restoring = false;
+      });
+    this.switching = run;
+    void run.finally(() => {
+      if (this.switching === run) this.switching = null;
+    });
   }
 
   whenReady(): Promise<void> {
@@ -922,6 +962,8 @@ export class Bridge {
     if (this.filesTimer) clearTimeout(this.filesTimer);
     if (this.typeCheckTimer) clearTimeout(this.typeCheckTimer);
     this.project.close();
+    // Closing: no handoff to the headless engine, which is shutting down too.
+    if (this.browser) this.browser.onClose = null;
     this.browser?.close();
     this.headless.close();
     this.wss?.close();

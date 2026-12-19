@@ -21,7 +21,7 @@ export class Probe {
   }
 
   static async open(projectDir: string): Promise<Probe> {
-    const bridge = new Bridge({ projectDir, serve: false, watch: false });
+    const bridge = new Bridge({ projectDir, serve: false, watch: false, engine: "inProcess" });
     await bridge.whenReady();
     const host = bridge.host as unknown as { session?: EditorSession };
     if (!host.session) throw new Error("Probe expected the headless host.");
