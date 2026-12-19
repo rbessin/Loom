@@ -62,6 +62,8 @@ export class HeadlessHost implements Host {
   readonly timeoutMs: number;
   /** Called after a hung worker was replaced by an empty one; `method` is the call that hung. */
   onRestart: ((method: string) => void) | null = null;
+  /** Called when the game writes (text) or deletes (null) a user:// file in the worker. */
+  onUserFile: ((path: string, text: string | null) => void) | null = null;
   private worker: Promise<Worker>;
   private nextId = 1;
   private pending = new Map<number, { resolve: (r: RpcResult) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
@@ -74,8 +76,11 @@ export class HeadlessHost implements Host {
 
   private async start(): Promise<Worker> {
     const w = new Worker(await workerScript());
-    w.on("message", (msg: RpcResponse | { type: string }) => {
-      if (!("id" in msg)) return;
+    w.on("message", (msg: RpcResponse | { type: string; path?: string; text?: string | null }) => {
+      if (!("id" in msg)) {
+        if (msg.type === "user_file" && typeof msg.path === "string") this.onUserFile?.(msg.path, msg.text ?? null);
+        return;
+      }
       const p = this.pending.get(msg.id);
       if (!p) return;
       this.pending.delete(msg.id);

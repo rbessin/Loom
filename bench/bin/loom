@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Calls a Loom tool of a benchmark run served by `pnpm bench serve`. See bench/RUNBOOK.md.
+exec node --experimental-strip-types --no-warnings "$(dirname "$(readlink -f "$0")")/../src/loom.ts" "$@"

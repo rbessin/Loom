@@ -5,7 +5,7 @@
 import * as Loom from "@loom/runtime";
 import { initRapier, RapierPhysicsServer2D } from "@loom/runtime";
 import { EditorSession, isGameManifest, loadGameManifest } from "@loom/commands";
-import { PixiRenderer } from "@loom/render-pixi";
+import { PixiRenderer, WebAudioBackend } from "@loom/render-pixi";
 import { attachInput } from "./input";
 
 const canvas = document.getElementById("view") as HTMLCanvasElement;
@@ -41,10 +41,13 @@ const session = new EditorSession({
   modules: { "@loom/runtime": Loom },
   createPhysics: (g) => RapierPhysicsServer2D.create(g),
   renderer,
+  audio: new WebAudioBackend((p) => renderer.resolveUrl(p), (m) => session.logger.error(m, "audio")),
 });
 session.logger.echo = true;
 
 const problems = loadGameManifest(session, manifest);
+// Each exported game keeps its saves (saveData) in this browser's localStorage, under its name.
+session.userStorage.attachKeyValue(localStorage, `loom:user:${session.project.name}:`);
 const d = session.project.display;
 renderer.resize(d.width, d.height);
 renderer.setBackground(d.clearColor);
