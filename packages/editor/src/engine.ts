@@ -10,7 +10,7 @@ import {
   type Node,
   type SceneTree,
 } from "@loom/runtime";
-import { createRpcHandler, EditorSession, type RpcRequest } from "@loom/commands";
+import { createRpcHandler, EditorSession, SceneMirror, type RpcRequest } from "@loom/commands";
 import { WebAudioBackend, type LocalBounds, type PixiRenderer } from "@loom/render-pixi";
 import { BridgeConnection, type ConnectionState, type ProjectFile } from "./backend";
 import { BridgeProject, FolderProject, rememberFolder, type ProjectBackend } from "./project";
@@ -82,7 +82,6 @@ export class EditorApp {
   private signature = "";
   private treeUnsub: (() => void) | null = null;
   private subscribedTree: SceneTree | null = null;
-  private rpcDepth = 0;
   private toastId = 0;
   private canvasKey = "";
   private lastFrame = performance.now();
@@ -107,11 +106,7 @@ export class EditorApp {
     renderer.shapeFillAlpha = 0.08;
     this.session.logger.echo = true;
     this.session.logger.onEntry(() => this.bumpLogs());
-    this.session.stack.onChange(() => {
-      // Edits made by the UI (not by the agent's calls) make the bridge's replay journal stale.
-      if (this.rpcDepth === 0) this.notifyEdited();
-      this.bump();
-    });
+    this.session.stack.onChange(() => this.bump());
     this.rpc = createRpcHandler(this.session, {
       kind: "browser editor",
       // So the agent can act on "this" / "the selected node" when the human refers to it.
@@ -138,15 +133,24 @@ export class EditorApp {
   /** Bridge mode: the bridge owns the folder and drives the engine; agents' edits show live. */
   connectBridge(wsUrl: string, resBase: string): void {
     const bridge = new BridgeConnection(wsUrl, async (req: RpcRequest) => {
-      this.rpcDepth++;
       try {
         return await this.rpc(req);
       } finally {
-        this.rpcDepth--;
         this.bump();
       }
     });
     this.bridge = bridge;
+    // The bridge owns the edited scene; this tab mirrors it and sends its UI edits there.
+    const mirror = new SceneMirror(this.session, (msg) => bridge.send(msg));
+    mirror.onConflict = () => this.toast("Your edit and another one (the agent's, or another tab's) happened at the same moment, so the scene was reloaded from the bridge. Check that your change is there.", "error");
+    mirror.onSynced = () => {
+      if (this.selectedId && !this.nodeById(this.selectedId)) this.selectedId = null;
+      this.bump();
+    };
+    bridge.onSceneMessage = (msg) => {
+      mirror.handle(msg);
+      this.bump();
+    };
     this.project = new BridgeProject(bridge, resBase);
     bridge.onState = (s) => {
       if (s === "connected") void this.refreshFiles();
@@ -159,7 +163,6 @@ export class EditorApp {
       this.onFilesChanged?.();
     };
     bridge.connect();
-    window.addEventListener("pagehide", () => bridge.flushEdited());
     this.bump();
   }
 
@@ -286,14 +289,6 @@ export class ${cls} extends ${type} {
     } catch (e) {
       this.toast((e as Error).message, "error");
     }
-  }
-
-  /** Lets the bridge know about UI edits (it keeps a copy of the scene for handoffs). */
-  notifyEdited(): void {
-    this.bridge?.edited(() => {
-      const s = this.session;
-      return s.hasScene ? { path: s.scenePath, file: s.serialize(), dirty: s.isDirty } : null;
-    });
   }
 
   start(): void {
@@ -707,7 +702,6 @@ export class ${cls} extends ${type} {
     if (!this.session.hasScene) return;
     try {
       await this.session.play({ manual: false });
-      this.notifyEdited();
     } catch (e) {
       this.toast((e as Error).message, "error");
     }
@@ -715,7 +709,7 @@ export class ${cls} extends ${type} {
   }
 
   stop(): void {
-    if (this.session.stopGame()) this.notifyEdited();
+    this.session.stopGame();
     this.bump();
   }
 

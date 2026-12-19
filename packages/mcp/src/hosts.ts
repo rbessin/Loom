@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import * as Loom from "@loom/runtime";
 import { NullRenderer, RapierPhysicsServer2D } from "@loom/runtime";
-import { createRpcHandler, EditorSession, type HostMethod, type RpcResponse, type RpcResult } from "@loom/commands";
+import { createRpcHandler, EditorSession, type EditOp, type HostMethod, type RpcResponse, type RpcResult, type TabSceneMessage } from "@loom/commands";
 import type { WebSocket } from "ws";
 
 /** Something that runs an EditorSession and answers RPC calls: a worker thread (headless) or a browser tab. */
@@ -25,6 +25,9 @@ export interface HeadlessEngine extends Host {
   onRestart: ((method: string) => void) | null;
   /** Called when the game writes (text) or deletes (null) a user:// file. */
   onUserFile: ((path: string, text: string | null) => void) | null;
+  /** Called with the edit ops a call made, before the call returns; `origin` is what was passed to call. */
+  onOps: ((ops: EditOp[], origin: unknown) => void) | null;
+  call(method: HostMethod, params?: Record<string, unknown>, origin?: unknown): Promise<RpcResult>;
   close(): void;
 }
 
@@ -39,6 +42,7 @@ export class InProcessHost implements HeadlessEngine {
   readonly session: EditorSession;
   onRestart: ((method: string) => void) | null = null;
   onUserFile: ((path: string, text: string | null) => void) | null = null;
+  onOps: ((ops: EditOp[], origin: unknown) => void) | null = null;
   private handler: ReturnType<typeof createRpcHandler>;
   private nextId = 1;
 
@@ -52,8 +56,9 @@ export class InProcessHost implements HeadlessEngine {
     this.handler = createRpcHandler(this.session, { kind: "headless" });
   }
 
-  async call(method: HostMethod, params: Record<string, unknown> = {}): Promise<RpcResult> {
+  async call(method: HostMethod, params: Record<string, unknown> = {}, origin: unknown = null): Promise<RpcResult> {
     const r = await this.handler({ id: this.nextId++, method, params });
+    if (r.ops?.length) this.onOps?.(r.ops, origin);
     if (!r.ok) throw new HostCallError(r.error);
     return r.result;
   }
@@ -109,11 +114,13 @@ export class HeadlessHost implements HeadlessEngine {
   readonly timeoutMs: number;
   /** Called after a hung worker was replaced by an empty one; `method` is the call that hung. */
   onRestart: ((method: string) => void) | null = null;
+  /** Called with the edit ops a call made, before the call returns; `origin` is what was passed to call. */
+  onOps: ((ops: EditOp[], origin: unknown) => void) | null = null;
   /** Called when the game writes (text) or deletes (null) a user:// file in the worker. */
   onUserFile: ((path: string, text: string | null) => void) | null = null;
   private worker: Promise<Worker>;
   private nextId = 1;
-  private pending = new Map<number, { resolve: (r: RpcResult) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+  private pending = new Map<number, { resolve: (r: RpcResult) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; origin: unknown }>();
   private closed = false;
 
   constructor(options: HeadlessHostOptions = {}) {
@@ -132,6 +139,7 @@ export class HeadlessHost implements HeadlessEngine {
       if (!p) return;
       this.pending.delete(msg.id);
       clearTimeout(p.timer);
+      if (msg.ops?.length) this.onOps?.(msg.ops, p.origin);
       if (msg.ok) p.resolve(msg.result);
       else p.reject(new HostCallError(msg.error));
     });
@@ -157,13 +165,14 @@ export class HeadlessHost implements HeadlessEngine {
     this.pending.clear();
   }
 
-  async call(method: string, params: Record<string, unknown> = {}): Promise<RpcResult> {
+  /** `origin` is handed back with the ops this call makes (see onOps). */
+  async call(method: HostMethod, params: Record<string, unknown> = {}, origin: unknown = null): Promise<RpcResult> {
     if (this.closed) throw new HostCallError("The headless engine is shut down.");
     const worker = await this.worker;
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => this.hung(method), this.timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject, timer, origin });
       worker.postMessage({ id, method, params });
     });
   }
@@ -197,8 +206,8 @@ export class BrowserHost implements Host {
   onClose: (() => void) | null = null;
   /** Requests the tab makes of the bridge (editor: save, list files, ...). */
   onRequest: ((method: string, params: Record<string, unknown>) => Promise<unknown>) | null = null;
-  /** The tab edited the scene itself (editor UI), outside the bridge's calls; `snapshot` is the scene after the edit. */
-  onEdited: ((snapshot: unknown) => void) | null = null;
+  /** Scene sync messages from the tab (its UI's edits, resync requests). */
+  onScene: ((msg: TabSceneMessage) => void) | null = null;
 
   constructor(
     private readonly socket: WebSocket,
@@ -248,8 +257,8 @@ export class BrowserHost implements Host {
   }
 
   private onTabMessage(msg: TabMessage): void {
-    if (msg.type === "edited") {
-      this.onEdited?.(msg.snapshot ?? null);
+    if (msg.type === "scene_ops" || msg.type === "scene_resync") {
+      this.onScene?.(msg as unknown as TabSceneMessage);
       return;
     }
     if (msg.type !== "request" || typeof msg.id !== "number") return;
@@ -277,5 +286,4 @@ interface TabMessage {
   id?: number;
   method?: string;
   params?: Record<string, unknown>;
-  snapshot?: unknown;
 }

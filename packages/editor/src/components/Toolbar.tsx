@@ -15,7 +15,6 @@ const CONNECTION_TEXT = {
   connecting: "Connecting to the bridge…",
   connected: "Agent bridge connected: MCP edits show up live",
   reconnecting: "Bridge disconnected. Reloading when it's back…",
-  superseded: "Another Loom tab took over the bridge. Reload this tab to take it back.",
   folder: "Editing a local folder in the browser (no agent bridge)",
   none: "No project open",
 };
@@ -24,7 +23,6 @@ const CONNECTION_LABEL = {
   connecting: "Connecting",
   connected: "Agent live",
   reconnecting: "Reconnecting",
-  superseded: "Taken over",
   folder: "Local folder",
   none: "Offline",
 };

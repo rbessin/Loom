@@ -139,11 +139,11 @@ page.on("console", (m) => {
 page.on("pageerror", (e) => consoleErrors.push(String(e)));
 await page.goto(url);
 for (let i = 0; i < 50; i++) {
-  if ((await tool("get_status")).text.includes("): tools run in the browser")) break;
+  if ((await tool("get_status")).text.includes("Active engine: browser")) break;
   await new Promise((r) => setTimeout(r, 200));
 }
 const st = (await tool("get_status")).text;
-if (!st.includes("): tools run in the browser")) throw new Error(`browser never connected:\n${st}\n${consoleErrors.join("\n")}`);
+if (!st.includes("Active engine: browser")) throw new Error(`browser never connected:\n${st}\n${consoleErrors.join("\n")}`);
 console.log((await tool("get_tree")).text);
 
 const shot1 = await tool("screenshot", { collisions: true });

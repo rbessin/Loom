@@ -1,11 +1,11 @@
-import type { RpcRequest, RpcResponse } from "@loom/commands";
+import type { RpcRequest, RpcResponse, TabSceneMessage } from "@loom/commands";
 
 export interface ProjectFile {
   path: string;
   size: number;
 }
 
-export type ConnectionState = "connecting" | "connected" | "reconnecting" | "superseded";
+export type ConnectionState = "connecting" | "connected" | "reconnecting";
 
 /**
  * The editor's link to the MCP bridge. The bridge owns the project folder and the agent: it sends
@@ -16,6 +16,8 @@ export class BridgeConnection {
   state: ConnectionState = "connecting";
   onState: ((s: ConnectionState) => void) | null = null;
   onFilesChanged: ((paths: string[]) => void) | null = null;
+  /** Scene sync messages (SceneMirror). */
+  onSceneMessage: ((msg: { type: string }) => void) | null = null;
   private socket: WebSocket | null = null;
   private everConnected = false;
   private nextId = 1;
@@ -36,7 +38,6 @@ export class BridgeConnection {
     socket.onclose = () => {
       for (const p of this.pending.values()) p.reject(new Error("The bridge disconnected."));
       this.pending.clear();
-      if (this.state === "superseded") return;
       if (this.everConnected) {
         this.setState("reconnecting");
         void this.reloadWhenBack();
@@ -70,8 +71,8 @@ export class BridgeConnection {
   }
 
   private onMessage(msg: BridgeMessage): void {
-    if (msg.type === "superseded") this.setState("superseded");
-    else if (msg.type === "files_changed") this.onFilesChanged?.(msg.paths ?? []);
+    if (msg.type === "files_changed") this.onFilesChanged?.(msg.paths ?? []);
+    else if (msg.type === "scene_sync" || msg.type === "scene_ops") this.onSceneMessage?.(msg);
     else if (msg.type === "response" && typeof msg.id === "number") {
       const p = this.pending.get(msg.id);
       if (!p) return;
@@ -101,27 +102,9 @@ export class BridgeConnection {
     });
   }
 
-  private editedTimer: ReturnType<typeof setTimeout> | null = null;
-  private snapshotFn: (() => unknown) | null = null;
-
-  /**
-   * Tells the bridge the editor UI changed the scene, with a snapshot of it (debounced), so the
-   * bridge can hand the scene to its headless engine if this tab closes.
-   */
-  edited(snapshot: () => unknown): void {
-    this.snapshotFn = snapshot;
-    if (this.editedTimer) return;
-    this.editedTimer = setTimeout(() => this.flushEdited(), 250);
-  }
-
-  /** Sends a pending snapshot now (also called when the page is closing). */
-  flushEdited(): void {
-    if (this.editedTimer) clearTimeout(this.editedTimer);
-    this.editedTimer = null;
-    const fn = this.snapshotFn;
-    this.snapshotFn = null;
-    if (!fn || this.socket?.readyState !== WebSocket.OPEN) return;
-    this.socket.send(JSON.stringify({ type: "edited", snapshot: fn() }));
+  /** Sends a message that needs no answer (scene sync). Dropped while disconnected; a reconnect resyncs. */
+  send(msg: TabSceneMessage): void {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(msg));
   }
 }
 
