@@ -1,0 +1,37 @@
+{
+  "connections": [],
+  "format": "loom.scene",
+  "nodes": [
+    {
+      "groups": ["wasps"],
+      "id": "9XsaBGaG",
+      "name": "Wasp",
+      "script": "res://scripts/Wasp.ts",
+      "type": "Area2D"
+    },
+    {
+      "id": "aWTuaAyE",
+      "name": "Shape",
+      "parent": "9XsaBGaG",
+      "props": {
+        "radius": 20,
+        "shape": "circle"
+      },
+      "type": "CollisionShape2D"
+    },
+    {
+      "id": "pG2bZgNy",
+      "name": "Sprite",
+      "parent": "9XsaBGaG",
+      "props": {
+        "animation": "fly",
+        "autoplay": "fly",
+        "modulate": "#ff6a6aff",
+        "scale": [0.95, 0.95],
+        "spriteFrames": "res://assets/new-platformer-pack/bee.frames.json"
+      },
+      "type": "AnimatedSprite2D"
+    }
+  ],
+  "version": 1
+}

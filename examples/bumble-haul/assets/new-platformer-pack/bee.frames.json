@@ -1,0 +1,17 @@
+{
+  "animations": {
+    "fly": {
+      "fps": 8,
+      "frames": ["bee_a", "bee_b"],
+      "loop": true
+    }
+  },
+  "format": "loom.spriteframes",
+  "frames": {
+    "bee_a": [0, 0, 64, 64],
+    "bee_b": [64, 0, 64, 64]
+  },
+  "image": "res://assets/new-platformer-pack/bee.png",
+  "imageSize": [128, 64],
+  "version": 1
+}

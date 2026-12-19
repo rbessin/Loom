@@ -4,6 +4,7 @@ import { prop } from "./props";
 import { Signal, signal } from "./Signal";
 import type { SceneTree } from "./SceneTree";
 import type { InputEvent } from "../input/InputEvent";
+import type { Tween } from "../animation/Tween";
 
 export type ProcessMode = "inherit" | "pausable" | "whenPaused" | "always" | "disabled";
 
@@ -49,8 +50,8 @@ export class Node {
   /** @internal */ _readyRequested = true;
   /** @internal */ _queuedForDeletion = false;
   /** @internal */ _freed = false;
-  /** @internal res:// path of the script this node runs, if any. */
-  _scriptPath: string | null = null;
+  /** @internal res:// path of the script this node runs, if any (also set for `new MyScript()` in code). */
+  _scriptPath: string | null = (this.constructor as { _scriptPath?: string })._scriptPath ?? null;
   /** @internal res:// path of the scene this node is the instance root of. */
   _instanceOf: string | null = null;
   /** @internal The instance root this node belongs to (for nodes inside an instanced scene). */
@@ -71,8 +72,11 @@ export class Node {
   /** @internal Engine-side hooks for built-in node types; run before the user hook. */
   _internalEnterTree?(): void;
   _internalExitTree?(): void;
+  _internalReady?(): void;
   _internalProcess?(delta: number): void;
   _internalPhysicsProcess?(delta: number): void;
+  /** @internal Pointer handling of UI nodes (Button); runs between input() and unhandledInput(). */
+  _internalGuiInput?(event: InputEvent): void;
 
   constructor(name?: string) {
     this._name = name ?? (this.constructor as typeof Node).typeName;
@@ -426,6 +430,16 @@ export class Node {
     this._readyRequested = true;
   }
 
+  /**
+   * Creates a Tween bound to this node: it starts on the next frame, pauses when this node can't
+   * process, and stops when this node is freed. Add tweeners right away, e.g.
+   * `this.createTween().tweenProperty(this, "position", new Vector2(300, 100), 0.5)`.
+   */
+  createTween(): Tween {
+    if (!this._tree) throw new LoomError(`Can't create a tween on ${this.name}: it isn't in the scene tree yet. Create it in ready() or later.`);
+    return this._tree.createTween().bindNode(this);
+  }
+
   /** Frees this node at the end of the current frame. Safe to call during iteration and signal handlers. */
   queueFree(): void {
     if (this._freed || this._queuedForDeletion) return;
@@ -481,6 +495,7 @@ export class Node {
     if (this._readyRequested && this._tree && !this._freed) {
       this._readyRequested = false;
       this._readyCalled = true;
+      if (!this._tree.editMode) this._tree._invoke(this, "_internalReady");
       this._tree._invoke(this, "ready");
     }
   }

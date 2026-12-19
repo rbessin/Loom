@@ -16,7 +16,11 @@ Owns the node hierarchy and runs the frame loop.
 - `renderer: Renderer | null`
 - `logger: Logger` (read-only)
 - `rng: RandomNumberGenerator` (read-only)
+- `storage: UserStorage` (read-only) — The game's user:// files. Scripts use saveData/loadData; this is the raw text store.
 - `viewportSize: Vector2` (read-only)
+- `resources: ResourceLibrary` (read-only) — Resource files (SpriteFrames) nodes can read synchronously.
+- `audio: AudioBackend` (read-only) — Sound output (Web Audio in the browser, NullAudioBackend headless).
+- `soundsPlayed: { seq: number; frame: number; node: string; stream: string; }[]` (read-only) — The last 100 sounds started (by any host), so tools can report what played.
 - `physicsTicksPerSecond: number`
 - `maxPhysicsStepsPerFrame: number`
 - `paused: boolean`
@@ -26,11 +30,15 @@ Owns the node hierarchy and runs the frame loop.
 - `time: number` — Simulated seconds elapsed.
 - `freedLog: Map<string, number>` (read-only) — Paths of nodes removed with queueFree, and the physics frame it happened (for agent-facing errors).
 - `currentScene: Node | null` (read-only)
+- `currentScenePacked: PackedScene | null` (read-only) — The PackedScene the current scene was built from, if any (used by reloadCurrentScene).
 - `physicsDelta: number` (read-only)
 
 ## Methods
 
-- `changeSceneToNode(scene: Node): void` — Replaces the current scene with `scene` (the old one is freed).
+- `changeSceneToNode(scene: Node): void` — Replaces the current scene with `scene` right away (the old one is freed).
+- `changeSceneToFile(resPath: string): void` — Switches to the scene file at `resPath` at the end of the current frame: the current scene is freed and the new one is instanced and added. Throws now if the file doesn't exist.
+- `changeSceneToPacked(packed: PackedScene): void` — Switches to `packed` at the end of the current frame (see changeSceneToFile).
+- `reloadCurrentScene(): void` — Restarts the current scene from its file at the end of the frame: every node is freed and built again, so all runtime state resets. While playing an unsaved scene, it restarts from the state it was played with.
 - `getNodeById(id: string): Node | null`
 - `getNode<T extends Node = Node>(path: string): T` — Node at an absolute path like "/Level/Player".
 - `getNodeOrNull<T extends Node = Node>(path: string): T | null`
@@ -43,6 +51,8 @@ Owns the node hierarchy and runs the frame loop.
 - `step(frames?: number): void` — Deterministic stepping: runs exactly `frames` physics steps, each followed by a process frame with the same fixed delta. Same seed + same inputs => same result.
 - `canProcess(n: Node): boolean`
 - `setInputAsHandled(event: InputEvent): void` — Stops the current input event from reaching other nodes.
+- `createTween(): Tween` — Creates a tween that isn't bound to a node (it runs until it finishes, and stops while the tree is paused). Usually you want `node.createTween()` instead. It starts on the next frame.
+- `getProcessedTweens(): Tween[]` — Tweens that are still valid (running or paused).
 - `callDeferred(fn: () => void): void`
 - `flushDeferred(): void` — Runs deferred calls and deletions. Called at the end of each process frame.
 - `onChange(fn: (e: TreeChangeEvent) => void): () => void`
