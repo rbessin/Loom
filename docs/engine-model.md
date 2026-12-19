@@ -256,7 +256,7 @@ Games save with `saveData(path, data)` / `loadData(path)` (plus `hasData`, `dele
 
 - Every edit is a `Command` with `do()`, `undo()`, a label, and optional `merge()` (so dragging a gizmo is one undo step).
 - Core commands: `AddNode`, `DeleteNode`, `RenameNode`, `ReparentNode`, `SetProp`, `AttachScript`, `DetachScript`, `ConnectSignal`, `DisconnectSignal`, `AddToGroup`, `RemoveFromGroup`, `InstanceScene`, `Batch`.
-- `CommandStack` emits change events. The editor UI, the browser player, the headless host and the MCP bridge all go through `EditorSession` (the edit API), which resolves paths, builds commands, validates input against the `NodeRegistry`, and returns agent-quality errors. It also owns play/stop/step, input injection, logs and script hot reload. `rpc.ts` exposes it as JSON-RPC methods so any host speaks the same protocol.
+- `CommandStack` emits change events. The editor UI, the browser player, the headless host and the MCP bridge all go through `EditorSession` (the edit API), which resolves paths, builds commands, validates input against the `NodeRegistry`, and returns agent-quality errors. It also owns play/stop/step, input injection, logs and script hot reload. `rpc.ts` exposes it as JSON-RPC methods so any host speaks the same protocol. `HOST_METHODS` there lists every method once with its effect (`read`, `setup`, `open`, `edit` or `game`); the handler table is typed against it, and the bridge derives from it which calls go into the handoff journal and when to refresh its scene snapshot. An MCP tool that forwards to the engine names a `HostMethod`, so a tool can't call a method that doesn't exist.
 
 ### Play mode
 
@@ -344,7 +344,7 @@ An Electron main process that embeds the `Bridge` (from `@loom/mcp/dist`, the bu
 - Physics is behind `PhysicsServer2D`; a `PhysicsServer3D` can sit next to it.
 - `NodeRegistry` accepts registrations from outside `runtime`, which is what a plugin system will use.
 - Scene files are versioned with migrations, so the format can grow.
-- The MCP tool set is generated from `EditAPI` and the registry where possible, so new node types and commands show up for agents without extra work.
+- New node types and script classes reach agents without extra work: `list_node_types`, the inspector and the generated reference all read the registry. A new engine operation is one `HOST_METHODS` entry plus its handler, plus an MCP tool (schema and description) in `packages/mcp/src/tools.ts`.
 
 ## 13. Deliberate divergences from Godot
 
