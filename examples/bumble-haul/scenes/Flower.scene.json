@@ -1,0 +1,45 @@
+{
+  "connections": [],
+  "format": "loom.scene",
+  "nodes": [
+    {
+      "id": "3SMtysSq",
+      "name": "Flower",
+      "script": "res://scripts/Flower.ts",
+      "type": "Area2D"
+    },
+    {
+      "id": "ZxtQuY2F",
+      "name": "Shape",
+      "parent": "3SMtysSq",
+      "props": {
+        "position": [0, -16],
+        "radius": 28,
+        "shape": "circle"
+      },
+      "type": "CollisionShape2D"
+    },
+    {
+      "id": "H6NbQ5er",
+      "name": "Sprite",
+      "parent": "3SMtysSq",
+      "props": {
+        "offset": [0, -32],
+        "position": [0, 32],
+        "texture": "res://assets/art/flower_pink.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "AygWxj4W",
+      "name": "Pollen",
+      "parent": "3SMtysSq",
+      "props": {
+        "position": [0, -60],
+        "texture": "res://assets/art/pollen.png"
+      },
+      "type": "Sprite2D"
+    }
+  ],
+  "version": 1
+}

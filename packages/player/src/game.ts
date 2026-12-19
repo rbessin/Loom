@@ -5,7 +5,7 @@
 import * as Loom from "@loom/runtime";
 import { initRapier, RapierPhysicsServer2D } from "@loom/runtime";
 import { GameRunner, isGameManifest, loadGameManifest, ScriptHost } from "@loom/commands";
-import { PixiRenderer } from "@loom/render-pixi";
+import { PixiRenderer, WebAudioBackend } from "@loom/render-pixi";
 import { attachInput } from "./input";
 
 const canvas = document.getElementById("view") as HTMLCanvasElement;
@@ -39,10 +39,16 @@ const renderer = await PixiRenderer.create({
 });
 // An exported game has no edited scene: just the loaded project and a runner.
 const host = new ScriptHost({ modules: { "@loom/runtime": Loom } });
-const runner = new GameRunner(host, { createPhysics: (g) => RapierPhysicsServer2D.create(g), renderer });
+const runner = new GameRunner(host, {
+  createPhysics: (g) => RapierPhysicsServer2D.create(g),
+  renderer,
+  audio: new WebAudioBackend((p) => renderer.resolveUrl(p), (m) => host.logger.error(m, "audio")),
+});
 host.logger.echo = true;
 
 const problems = loadGameManifest(host, manifest);
+// Each exported game keeps its saves (saveData) in this browser's localStorage, under its name.
+host.userStorage.attachKeyValue(localStorage, `loom:user:${host.project.name}:`);
 const d = host.project.display;
 renderer.resize(d.width, d.height);
 renderer.setBackground(d.clearColor);

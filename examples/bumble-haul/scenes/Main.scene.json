@@ -1,0 +1,585 @@
+{
+  "connections": [],
+  "format": "loom.scene",
+  "nodes": [
+    {
+      "id": "2PaG05du",
+      "name": "Main",
+      "script": "res://scripts/Main.ts",
+      "type": "Node2D"
+    },
+    {
+      "id": "OGAcqMCh",
+      "name": "World",
+      "parent": "2PaG05du",
+      "type": "Node2D"
+    },
+    {
+      "id": "rV2ZDdqI",
+      "name": "Sky",
+      "parent": "OGAcqMCh",
+      "props": {
+        "color": "#cfeefcff",
+        "position": [576, 324],
+        "size": [1300, 800]
+      },
+      "type": "ColorRect"
+    },
+    {
+      "id": "A7NkQFlc",
+      "name": "Hills",
+      "parent": "OGAcqMCh",
+      "props": {
+        "position": [576, 72],
+        "scale": [4.5, 4.5],
+        "texture": "res://assets/new-platformer-pack/background_color_hills.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "3UmsJwSk",
+      "name": "Decor",
+      "parent": "OGAcqMCh",
+      "type": "Node2D"
+    },
+    {
+      "id": "AOkAJe2C",
+      "name": "Grass1",
+      "parent": "3UmsJwSk",
+      "props": {
+        "position": [240, 600],
+        "texture": "res://assets/new-platformer-pack/grass.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "h7o1zLRY",
+      "name": "Grass2",
+      "parent": "3UmsJwSk",
+      "props": {
+        "position": [610, 612],
+        "texture": "res://assets/new-platformer-pack/grass.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "sVLlavIl",
+      "name": "Grass3",
+      "parent": "3UmsJwSk",
+      "props": {
+        "position": [960, 598],
+        "texture": "res://assets/new-platformer-pack/grass.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "2lpVCYbM",
+      "name": "Mushroom1",
+      "parent": "3UmsJwSk",
+      "props": {
+        "position": [300, 610],
+        "scale": [0.8, 0.8],
+        "texture": "res://assets/new-platformer-pack/mushroom_red.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "0hkyTlMG",
+      "name": "Mushroom2",
+      "parent": "3UmsJwSk",
+      "props": {
+        "position": [1100, 600],
+        "texture": "res://assets/new-platformer-pack/mushroom_red.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "mQP4H1Sy",
+      "name": "Hive",
+      "parent": "OGAcqMCh",
+      "props": {
+        "position": [110, 380]
+      },
+      "type": "Area2D"
+    },
+    {
+      "id": "id2sQYxH",
+      "name": "Shape",
+      "parent": "mQP4H1Sy",
+      "props": {
+        "size": [110, 120]
+      },
+      "type": "CollisionShape2D"
+    },
+    {
+      "id": "x1Wv4voY",
+      "name": "Sprite",
+      "parent": "mQP4H1Sy",
+      "props": {
+        "texture": "res://assets/art/hive.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "3qD9pBz5",
+      "name": "Flowers",
+      "parent": "OGAcqMCh",
+      "type": "Node2D"
+    },
+    {
+      "id": "h8qHLci0",
+      "instance": "res://scenes/Flower.scene.json",
+      "name": "Flower1",
+      "overrides": {
+        ".": {
+          "position": [330, 210]
+        }
+      },
+      "parent": "3qD9pBz5"
+    },
+    {
+      "id": "ytYOf4lQ",
+      "instance": "res://scenes/Flower.scene.json",
+      "name": "Flower2",
+      "overrides": {
+        ".": {
+          "position": [450, 450]
+        },
+        "Sprite": {
+          "texture": "res://assets/art/flower_blue.png"
+        }
+      },
+      "parent": "3qD9pBz5"
+    },
+    {
+      "id": "X0NPBUlx",
+      "instance": "res://scenes/Flower.scene.json",
+      "name": "Flower3",
+      "overrides": {
+        ".": {
+          "position": [640, 260]
+        },
+        "Sprite": {
+          "texture": "res://assets/art/flower_white.png"
+        }
+      },
+      "parent": "3qD9pBz5"
+    },
+    {
+      "id": "EvEZL37W",
+      "instance": "res://scenes/Flower.scene.json",
+      "name": "Flower4",
+      "overrides": {
+        ".": {
+          "position": [760, 520]
+        }
+      },
+      "parent": "3qD9pBz5"
+    },
+    {
+      "id": "Z3BHKVox",
+      "instance": "res://scenes/Flower.scene.json",
+      "name": "Flower5",
+      "overrides": {
+        ".": {
+          "position": [880, 300]
+        },
+        "Sprite": {
+          "texture": "res://assets/art/flower_blue.png"
+        }
+      },
+      "parent": "3qD9pBz5"
+    },
+    {
+      "id": "WKoLBwuB",
+      "instance": "res://scenes/Flower.scene.json",
+      "name": "Flower6",
+      "overrides": {
+        ".": {
+          "position": [1040, 190]
+        }
+      },
+      "parent": "3qD9pBz5"
+    },
+    {
+      "id": "QwKVRR6g",
+      "instance": "res://scenes/Flower.scene.json",
+      "name": "Flower7",
+      "overrides": {
+        ".": {
+          "position": [1060, 470]
+        },
+        "Sprite": {
+          "texture": "res://assets/art/flower_white.png"
+        }
+      },
+      "parent": "3qD9pBz5"
+    },
+    {
+      "id": "Z3mg3o2i",
+      "instance": "res://scenes/Flower.scene.json",
+      "name": "Flower8",
+      "overrides": {
+        ".": {
+          "position": [580, 545]
+        },
+        "Sprite": {
+          "texture": "res://assets/art/flower_white.png"
+        }
+      },
+      "parent": "3qD9pBz5"
+    },
+    {
+      "id": "lH4b9dzR",
+      "name": "Wasps",
+      "parent": "OGAcqMCh",
+      "type": "Node2D"
+    },
+    {
+      "groups": ["bee"],
+      "id": "fNKSWzVx",
+      "name": "Bee",
+      "parent": "OGAcqMCh",
+      "props": {
+        "position": [220, 380]
+      },
+      "script": "res://scripts/Bee.ts",
+      "type": "CharacterBody2D"
+    },
+    {
+      "id": "8DfyUQ02",
+      "name": "Shape",
+      "parent": "fNKSWzVx",
+      "props": {
+        "radius": 22,
+        "shape": "circle"
+      },
+      "type": "CollisionShape2D"
+    },
+    {
+      "id": "gJuH3cFE",
+      "name": "Sprite",
+      "parent": "fNKSWzVx",
+      "props": {
+        "animation": "fly",
+        "autoplay": "fly",
+        "flipH": true,
+        "spriteFrames": "res://assets/new-platformer-pack/bee.frames.json"
+      },
+      "type": "AnimatedSprite2D"
+    },
+    {
+      "id": "uwAdqZh7",
+      "name": "PollenSound",
+      "parent": "fNKSWzVx",
+      "props": {
+        "stream": "res://assets/sfx/pollen.wav",
+        "volumeDb": -8
+      },
+      "type": "AudioStreamPlayer"
+    },
+    {
+      "id": "aSE8wsiD",
+      "name": "FullSound",
+      "parent": "fNKSWzVx",
+      "props": {
+        "stream": "res://assets/sfx/full.wav",
+        "volumeDb": -8
+      },
+      "type": "AudioStreamPlayer"
+    },
+    {
+      "id": "jsWAEWgs",
+      "name": "Sfx",
+      "parent": "2PaG05du",
+      "type": "Node2D"
+    },
+    {
+      "id": "haZU1U3t",
+      "name": "Deliver",
+      "parent": "jsWAEWgs",
+      "props": {
+        "stream": "res://assets/sfx/deliver.wav",
+        "volumeDb": -6
+      },
+      "type": "AudioStreamPlayer"
+    },
+    {
+      "id": "Mzw1ZzIA",
+      "name": "Hurt",
+      "parent": "jsWAEWgs",
+      "props": {
+        "stream": "res://assets/sfx/hurt.wav",
+        "volumeDb": -4
+      },
+      "type": "AudioStreamPlayer"
+    },
+    {
+      "id": "dRssE5qZ",
+      "name": "Win",
+      "parent": "jsWAEWgs",
+      "props": {
+        "stream": "res://assets/sfx/win.wav",
+        "volumeDb": -6
+      },
+      "type": "AudioStreamPlayer"
+    },
+    {
+      "id": "svxjrX5H",
+      "name": "Lose",
+      "parent": "jsWAEWgs",
+      "props": {
+        "stream": "res://assets/sfx/lose.wav",
+        "volumeDb": -6
+      },
+      "type": "AudioStreamPlayer"
+    },
+    {
+      "id": "86Z4cB1m",
+      "name": "Click",
+      "parent": "jsWAEWgs",
+      "props": {
+        "stream": "res://assets/sfx/click.wav",
+        "volumeDb": -6
+      },
+      "type": "AudioStreamPlayer"
+    },
+    {
+      "id": "u2TG0WE3",
+      "name": "Hud",
+      "parent": "2PaG05du",
+      "type": "CanvasLayer"
+    },
+    {
+      "id": "zF7huABU",
+      "name": "Bar",
+      "parent": "u2TG0WE3",
+      "type": "Node2D"
+    },
+    {
+      "id": "9HQCMYKK",
+      "name": "Bg",
+      "parent": "zF7huABU",
+      "props": {
+        "color": "#3a2410aa",
+        "cornerRadius": 18,
+        "position": [576, 40],
+        "size": [1120, 60]
+      },
+      "type": "ColorRect"
+    },
+    {
+      "id": "zk8O4mCL",
+      "name": "Heart1",
+      "parent": "zF7huABU",
+      "props": {
+        "position": [52, 40],
+        "scale": [0.7, 0.7],
+        "texture": "res://assets/new-platformer-pack/hud_heart.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "k05cHHla",
+      "name": "Heart2",
+      "parent": "zF7huABU",
+      "props": {
+        "position": [100, 40],
+        "scale": [0.7, 0.7],
+        "texture": "res://assets/new-platformer-pack/hud_heart.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "GmtJJh4f",
+      "name": "Heart3",
+      "parent": "zF7huABU",
+      "props": {
+        "position": [148, 40],
+        "scale": [0.7, 0.7],
+        "texture": "res://assets/new-platformer-pack/hud_heart.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "170NW7nU",
+      "name": "HoneyIcon",
+      "parent": "zF7huABU",
+      "props": {
+        "position": [516, 40],
+        "scale": [0.8, 0.8],
+        "texture": "res://assets/art/honey.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "MHxMkCfm",
+      "name": "Honey",
+      "parent": "zF7huABU",
+      "props": {
+        "color": "#ffe7a3ff",
+        "fontSize": 28,
+        "position": [546, 24],
+        "text": "0 / 12"
+      },
+      "type": "Label"
+    },
+    {
+      "id": "V03R3bNk",
+      "name": "Carry",
+      "parent": "zF7huABU",
+      "props": {
+        "color": "#ffe7a3ff",
+        "fontSize": 20,
+        "position": [930, 28],
+        "text": "Pollen"
+      },
+      "type": "Label"
+    },
+    {
+      "id": "9cnnt8Xk",
+      "name": "Pollen1",
+      "parent": "zF7huABU",
+      "props": {
+        "position": [1030, 40],
+        "texture": "res://assets/art/pollen.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "cJO1QtNp",
+      "name": "Pollen2",
+      "parent": "zF7huABU",
+      "props": {
+        "position": [1064, 40],
+        "texture": "res://assets/art/pollen.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "fjisYNSV",
+      "name": "Pollen3",
+      "parent": "zF7huABU",
+      "props": {
+        "position": [1098, 40],
+        "texture": "res://assets/art/pollen.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "cokO420c",
+      "name": "HintBg",
+      "parent": "u2TG0WE3",
+      "props": {
+        "color": "#3a2410aa",
+        "cornerRadius": 20,
+        "position": [576, 592],
+        "size": [860, 40]
+      },
+      "type": "ColorRect"
+    },
+    {
+      "id": "yb70uGqY",
+      "name": "Hint",
+      "parent": "u2TG0WE3",
+      "props": {
+        "fontSize": 20,
+        "horizontalAlignment": "center",
+        "position": [576, 580],
+        "text": "Arrows or WASD to fly. Touch flowers for pollen, bring it to the hive. Dodge the wasps!"
+      },
+      "type": "Label"
+    },
+    {
+      "id": "FrSgjlpB",
+      "name": "Panel",
+      "parent": "u2TG0WE3",
+      "props": {
+        "position": [576, 330]
+      },
+      "type": "Node2D"
+    },
+    {
+      "id": "anwR3v0U",
+      "name": "Dim",
+      "parent": "FrSgjlpB",
+      "props": {
+        "color": "#00000055",
+        "position": [0, -6],
+        "size": [2400, 1400]
+      },
+      "type": "ColorRect"
+    },
+    {
+      "id": "R66imRT0",
+      "name": "Bg",
+      "parent": "FrSgjlpB",
+      "props": {
+        "color": "#3a2410ee",
+        "cornerRadius": 28,
+        "size": [560, 300]
+      },
+      "type": "ColorRect"
+    },
+    {
+      "id": "dbx7p5ey",
+      "name": "Title",
+      "parent": "FrSgjlpB",
+      "props": {
+        "color": "#ffd23fff",
+        "fontSize": 46,
+        "horizontalAlignment": "center",
+        "position": [0, -110],
+        "text": "The hive is full!"
+      },
+      "type": "Label"
+    },
+    {
+      "id": "bFMaRAHf",
+      "name": "Detail",
+      "parent": "FrSgjlpB",
+      "props": {
+        "color": "#fff3d6ff",
+        "fontSize": 22,
+        "horizontalAlignment": "center",
+        "position": [0, -30]
+      },
+      "type": "Label"
+    },
+    {
+      "id": "MLZpniwk",
+      "name": "Retry",
+      "parent": "FrSgjlpB",
+      "props": {
+        "color": "#f2a516ff",
+        "cornerRadius": 14,
+        "fontSize": 24,
+        "hoverColor": "#ffc23dff",
+        "position": [-120, 80],
+        "pressedColor": "#c98410ff",
+        "size": [200, 60],
+        "text": "Play again",
+        "textColor": "#3a2410ff"
+      },
+      "type": "Button"
+    },
+    {
+      "id": "K9ko4czE",
+      "name": "Menu",
+      "parent": "FrSgjlpB",
+      "props": {
+        "color": "#6b4a2aff",
+        "cornerRadius": 14,
+        "fontSize": 24,
+        "hoverColor": "#86603aff",
+        "position": [120, 80],
+        "pressedColor": "#4e3520ff",
+        "size": [200, 60],
+        "text": "Menu",
+        "textColor": "#fff3d6ff"
+      },
+      "type": "Button"
+    }
+  ],
+  "version": 1
+}

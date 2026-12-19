@@ -1,4 +1,7 @@
 # HUD with a CanvasLayer
+<!-- summary: Score display with `CanvasLayer` and `Label`; signals, groups and unique names. -->
+<!-- agent: HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera. -->
+<!-- order: 40 -->
 
 Children of a `CanvasLayer` draw in screen space: `(0, 0)` is the top-left of the game view and the camera doesn't move them. Put scores, health bars and menus there.
 

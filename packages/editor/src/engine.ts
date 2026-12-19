@@ -11,7 +11,7 @@ import {
   type SceneTree,
 } from "@loom/runtime";
 import { createRpcHandler, EditorSession, SceneMirror, type RpcRequest } from "@loom/commands";
-import type { LocalBounds, PixiRenderer } from "@loom/render-pixi";
+import { WebAudioBackend, type LocalBounds, type PixiRenderer } from "@loom/render-pixi";
 import { BridgeConnection, type ConnectionState, type ProjectFile } from "./backend";
 import { BridgeProject, FolderProject, rememberFolder, type ProjectBackend } from "./project";
 
@@ -88,13 +88,21 @@ export class EditorApp {
   /** Called after the scene is drawn each frame (the viewport draws its overlay). */
   onFrame: (() => void) | null = null;
 
+  /** Sounds of the running game. */
+  readonly audio: WebAudioBackend;
+
   constructor(readonly renderer: PixiRenderer) {
+    this.audio = new WebAudioBackend((p) => renderer.resolveUrl(p), (m) => this.session.logger.error(m, "audio"));
     this.session = new EditorSession({
       modules: { "@loom/runtime": Loom },
       createPhysics: (g) => RapierPhysicsServer2D.create(g),
       renderer,
+      audio: this.audio,
     });
     renderer.useEditorView = (tree) => tree === this.session.editTree;
+    this.session.userStorage.onChange((p, t) => {
+      if (this.bridge) this.persistToBridge(p, t);
+    });
     renderer.shapeFillAlpha = 0.08;
     this.session.logger.echo = true;
     this.session.logger.onEntry(() => this.bumpLogs());
@@ -112,6 +120,14 @@ export class EditorApp {
         return renderer.screenshot({ width: d.width, height: d.height });
       },
     });
+  }
+
+  /** Stops syncing the folder project's user:// files with localStorage. */
+  private detachUserFiles: (() => void) | null = null;
+
+  /** With the bridge, saves (saveData) go to the project's .loom/user folder, so headless runs see them too. */
+  private persistToBridge(path: string, text: string | null): void {
+    this.bridge?.request("write_user_file", { path, text }).catch((e: Error) => this.session.logger.error(`Couldn't save ${path}: ${e.message}`, "storage"));
   }
 
   /** Bridge mode: the bridge owns the folder and drives the engine; agents' edits show live. */
@@ -142,6 +158,7 @@ export class EditorApp {
     };
     bridge.onFilesChanged = (paths) => {
       for (const p of paths) if (/\.(png|jpe?g|gif|webp|svg)$/i.test(p)) this.renderer.invalidateTexture(p);
+      for (const p of paths) if (/\.(wav|ogg|mp3)$/i.test(p)) this.audio.invalidate(p);
       void this.refreshFiles();
       this.onFilesChanged?.();
     };
@@ -166,11 +183,17 @@ export class EditorApp {
     }
     (this.project as FolderProject | null)?.close?.();
     this.project = folder;
+    // Folder mode has no bridge: the game's saves live in this browser's localStorage.
+    this.detachUserFiles?.();
+    this.detachUserFiles = this.session.userStorage.attachKeyValue(localStorage, `loom:user:${handle.name}:`);
     folder.onChange = () => {
       void this.refreshFiles();
       this.onFilesChanged?.();
     };
-    folder.onTextureChanged = (p) => this.renderer.invalidateTexture(p);
+    folder.onTextureChanged = (p) => {
+      this.renderer.invalidateTexture(p);
+      this.audio.invalidate(p);
+    };
     await rememberFolder(handle).catch(() => {});
     for (const p of this.loadProblems) this.session.logger.error(p, "project");
     await this.refreshFiles();

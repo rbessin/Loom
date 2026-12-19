@@ -258,6 +258,10 @@ export function Viewport() {
     } else if (/\.(png|jpe?g|gif|webp|svg)$/i.test(res)) {
       const name = res.split("/").pop()!.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_]/g, "_") || "Sprite";
       app.edit(() => app.select(s.addNode(".", "Sprite2D", name, { texture: res, position: pos })));
+    } else if (res.endsWith(".frames.json")) {
+      const name = res.split("/").pop()!.replace(/\.frames\.json$/, "").replace(/[^A-Za-z0-9_]/g, "_") || "AnimatedSprite";
+      const first = s.resources.getSpriteFramesOrNull(res)?.getAnimationNames()[0];
+      app.edit(() => app.select(s.addNode(".", "AnimatedSprite2D", name, { spriteFrames: res, position: pos, ...(first ? { animation: first } : {}) })));
     }
   };
 

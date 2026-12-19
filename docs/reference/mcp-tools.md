@@ -4,7 +4,7 @@
 
 The `loom` MCP server (`loom-mcp`, started by `.mcp.json` or `node packages/mcp/dist/cli.js --project <dir>`) exposes these tools. Node arguments are paths (`/Level/Player`, or `Player` relative to the scene root). Errors say what exists instead and what to do next.
 
-[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [screenshot](#screenshot)
+[get_status](#get_status) · [get_tree](#get_tree) · [get_node](#get_node) · [list_node_types](#list_node_types) · [get_script_api](#get_script_api) · [list_files](#list_files) · [read_file](#read_file) · [write_script](#write_script) · [edit_file](#edit_file) · [write_file](#write_file) · [delete_file](#delete_file) · [search_assets](#search_assets) · [import_asset](#import_asset) · [create_image_from_svg](#create_image_from_svg) · [create_pixel_sprite](#create_pixel_sprite) · [create_sound](#create_sound) · [create_sprite_frames](#create_sprite_frames) · [preview_asset](#preview_asset) · [new_scene](#new_scene) · [export_web](#export_web) · [open_scene](#open_scene) · [save_scene](#save_scene) · [add_node](#add_node) · [set_prop](#set_prop) · [delete_node](#delete_node) · [rename_node](#rename_node) · [reparent_node](#reparent_node) · [instance_scene](#instance_scene) · [attach_script](#attach_script) · [connect_signal](#connect_signal) · [disconnect_signal](#disconnect_signal) · [add_to_group](#add_to_group) · [remove_from_group](#remove_from_group) · [undo](#undo) · [redo](#redo) · [play](#play) · [stop](#stop) · [step](#step) · [send_input](#send_input) · [get_logs](#get_logs) · [user_data](#user_data) · [screenshot](#screenshot)
 
 ## get_status
 
@@ -47,6 +47,16 @@ Without arguments: every node type with a one-line description. With type: that 
 
 _Read-only._
 
+## get_script_api
+
+The script API beyond node types: Vector2, Rect2, Transform2D, Color, Signal, SceneTree, PackedScene, Tween, PropertyTweener, InputEvent, RandomNumberGenerator, KinematicCollision2D, UserStorage, Input, and the free functions ("globals": print, randf, clamp, ...). SceneTree is getTree(), RandomNumberGenerator is tree.rng. Without name: the list. With name: every constructor, method and property with its signature. Node types are in list_node_types.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string |  | e.g. "Color", "SceneTree", "Input", "globals" |
+
+_Read-only._
+
 ## list_files
 
 Lists project files (res:// paths).
@@ -69,7 +79,7 @@ _Read-only._
 
 ## write_script
 
-Creates or replaces a TypeScript script, compiles it and loads it (nodes using it hot-reload, keeping their saved props). Compile errors come back with line:column. The file must export one class extending a node type; name the class after the file.
+Creates or replaces a TypeScript script, compiles it and loads it (nodes using it hot-reload, keeping their saved props). Compile and type errors come back with line:column. The type check is strict TypeScript (null checks; an array index may be undefined) but lifecycle methods need no `override`. The file must export one class extending a node type; name the class after the file.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -94,6 +104,98 @@ Writes any project file. .ts files are compiled and loaded like write_script; .s
 | `path` | string | yes |  |
 | `content` | string | yes |  |
 
+## delete_file
+
+Deletes a project file (a probe script, an unused scene or asset). Scripts are unloaded; nodes still using one are listed. Can't delete loom.project.json or the main scene.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | e.g. "res://scripts/Probe.ts" |
+
+## search_assets
+
+Finds free (CC0) game art in the built-in Kenney library: platformer, top-down, space, puzzle, characters, effects, UI and icons, in pixel or vector style. No arguments: the packs. With query and/or pack: matching files, best first, plus an image with numbered thumbnails so you can pick by look. Animation sequences (walk_a, walk_b) come back as one result with all frames. Grid-tile packs (tile_0042) have no meaningful names: search by pack and look at the image.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `query` | string |  | Words, e.g. "player walk", "coin", "grass platform", "spaceship", "explosion", "button" |
+| `pack` | string |  | Limit to one pack, e.g. "pixel-platformer" |
+| `style` | "pixel" \| "vector" \| "sketch" |  | Keep a game's art consistent: pick one style |
+| `limit` | integer 1..200 |  | Default 24 (the image shows them all) |
+| `preview` | boolean |  | Image of the results (default true) |
+
+_Read-only._
+
+## import_asset
+
+Copies library assets (ids from search_assets) into the project under res://assets/&lt;pack>/ and credits the pack in CREDITS.md. Give name + animations to pack animation frames into one sheet with a SpriteFrames file, ready for AnimatedSprite2D.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ids` | string[] |  | Files to copy, e.g. ["new-platformer-pack:Sprites/Tiles/terrain_grass_block.png"] |
+| `name` | string |  | Sheet name for animations, e.g. "player" -> res://assets/&lt;pack>/player.png + player.frames.json |
+| `animations` | object |  | e.g. {"walk": {"frames": ["pack:a_walk_a.png", "pack:a_walk_b.png"], "fps": 8}, "idle": ["pack:a_idle.png"]} |
+| `dir` | string |  | Destination folder (default res://assets/&lt;pack>) |
+
+## create_image_from_svg
+
+Draws an image from SVG markup and saves it as a PNG (returned as an image so you can check it). Good for clean vector shapes: UI, icons, simple characters, backgrounds, gradients. Give the &lt;svg> a width and height (or a viewBox plus width).
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | PNG to write, e.g. "res://assets/ship.png" |
+| `svg` | string | yes | Full SVG, e.g. &lt;svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">&lt;circle cx="32" cy="32" r="28" fill="#ffcd75"/>&lt;/svg> |
+| `width` | integer 1..4096 |  | Render width in px (height follows the aspect ratio) |
+
+## create_pixel_sprite
+
+Makes pixel art from text grids: each row is a string, each character one pixel, "." transparent. Colors come only from the palette: a built-in one (pico8, sweetie16, endesga32, gameboy; characters 0-9 then a-v pick colors by index) or your own map {"k": "#1a1c2c", ...}. Several frames make a strip plus a .frames.json (with animations if given) for AnimatedSprite2D. Returns the image.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | PNG to write, e.g. "res://assets/slime.png" |
+| `frames` | string[][] | yes | Frames, each a list of equal-length rows, e.g. [["..00..", ".0220.", "022220", ".0000."]] |
+| `palette` | string \| object | yes | "pico8" \| "sweetie16" \| "endesga32" \| "gameboy", or {"char": "#rrggbb"} |
+| `scale` | integer 1..16 |  | Upscale factor (default 1; prefer display.pixelArt and node scale) |
+| `animations` | object |  | By frame index, e.g. {"walk": {"frames": [0, 1], "fps": 6}} |
+
+## create_sound
+
+Makes a retro sound effect (sfxr-style synth) and saves it as a WAV: preset pickup, laser, explosion, powerup, hit, jump, blip or click; seed picks a variation (same seed, same sound); params tweak it (frequency, slide, attack, sustain, decay, punch, waveType, volume, ...). Play it with an AudioStreamPlayer.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | WAV to write, e.g. "res://assets/sfx/coin.wav" |
+| `preset` | "pickup" \| "laser" \| "explosion" \| "powerup" \| "hit" \| "jump" \| "blip" \| "click" |  |  |
+| `seed` | integer |  | Variation (default 1) |
+| `params` | object |  | sfxr params to override, e.g. {"frequency": 0.5, "sustain": 0.1, "volume": 0.4}. Ranges 0..1 (slides -1..1); waveType "square" \| "sawtooth" \| "sine" \| "noise". |
+
+## create_sprite_frames
+
+Makes a SpriteFrames file (.frames.json) from a PNG: cut it into frames with grid (uniform cells), atlas (a Starling/Kenney XML or TexturePacker JSON file next to the sheet) or frames (named [x, y, w, h]), and define animations. AnimatedSprite2D plays it (spriteFrames prop); Sprite2D can show one frame (texture "res://x.frames.json#name"). Check the result with preview_asset.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | File to write, e.g. "res://assets/hero.frames.json" |
+| `image` | string | yes | The PNG, e.g. "res://assets/hero.png" |
+| `grid` | object |  | Uniform cells, e.g. {"frameSize": [16, 16]} (Kenney "packed" sheets) or {"frameSize": [16, 16], "spacing": [1, 1]}. Cells are named "0", "1", ... row by row. |
+| `atlas` | string |  | Atlas description, e.g. "res://assets/sheet.xml". Frame names come from it, without ".png". |
+| `frames` | object |  | Named rectangles, e.g. {"idle": [0, 0, 32, 32]} |
+| `animations` | object |  | e.g. {"run": {"frames": [4, 5, 6, 7], "fps": 10}, "walk": {"prefix": "character_walk"}, "die": {"frames": [8, 9], "loop": false}}. fps defaults to 8, loop to true. |
+
+## preview_asset
+
+Shows an image file so you can see what an asset looks like before using it: a PNG (scaled up for pixel art), a SpriteFrames file (the sheet with every frame outlined, plus its frame names and animations), one frame, or one animation as a strip. No browser needed.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | A .png or .frames.json file, e.g. "res://assets/hero.frames.json" |
+| `frame` | string |  | SpriteFrames only: one frame by name or grid index |
+| `animation` | string |  | SpriteFrames only: an animation's frames left to right |
+| `maxSize` | integer |  | Target size of the longest side in px (default 256) |
+
+_Read-only._
+
 ## new_scene
 
 Creates a scene file with a single root node and opens it. The project's main scene (what runs first) is set to it if there is none yet, or if main is true.
@@ -112,7 +214,7 @@ Exports the game as a static website: the player, saved scenes, precompiled scri
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
-| `outDir` | string |  | Absolute folder to write to (default <project>/export/web). It is replaced. |
+| `outDir` | string |  | Absolute folder to write to (default: export/web in the project). It is replaced. |
 
 ## open_scene
 
@@ -142,12 +244,13 @@ Adds a node. props are JSON values validated against the type (see list_node_typ
 | `name` | string |  |  |
 | `props` | object |  | e.g. {"position": [100, 200]} |
 | `script` | string |  | e.g. "res://scripts/Player.ts" (must extend the same type) |
+| `groups` | string[] |  | Groups to put it in, e.g. ["enemies"] |
 | `index` | integer |  | Position among siblings (default: last) |
-| `children` | any[] |  | Nodes to create under it, each {type, name?, props?, script?, children?}. e.g. [{"type":"CollisionShape2D","props":{"size":[40,400]}},{"type":"ColorRect","props":{"size":[40,400]}}] |
+| `children` | any[] |  | Nodes to create under it, each {type, name?, props?, script?, groups?, children?}. e.g. [{"type":"CollisionShape2D","props":{"size":[40,400]}},{"type":"ColorRect","props":{"size":[40,400]}}] |
 
 ## set_prop
 
-Sets one prop (prop + value) or several at once (props). On nodes inside an instance this stores an override. With source "game" it changes the running game instead (no undo, not saved): props, script fields like coins, globalPosition or linearVelocity. Use that to set up test situations (e.g. put the player above an enemy) without editing the scene.
+Sets one prop (prop + value) or several at once (props). On nodes inside an instance this stores an override. With source "game" it changes the running game instead (no undo, not saved): props, script fields like coins (JSON arrays/objects for array/object fields, e.g. a deck), globalPosition or linearVelocity. Use that to set up test situations (e.g. put the player above an enemy) without editing the scene.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -195,6 +298,7 @@ Adds an instance of another scene file (like a prefab). props override the insta
 | `scene` | string | yes | e.g. "res://scenes/Enemy.scene.json" |
 | `name` | string |  |  |
 | `props` | object |  |  |
+| `groups` | string[] |  | Groups for the instance on top of the scene's own, e.g. ["coins"] |
 | `index` | integer |  |  |
 
 ## attach_script
@@ -286,12 +390,18 @@ Advances the running game by N physics frames (60 per second). Returns new log l
 
 ## send_input
 
-Presses (pressed: true, default) or releases an input action in the running game. It stays held until released. Takes effect on the next step.
+Input for the running game, applied on the next step. Actions: {"action": "jump"} presses (held until {"action": "jump", "pressed": false}). Pointer (mouse): {"pointer": "click", "at": "Hud/Start"} clicks a node's center; "at" can also be [x, y] in world coordinates (or screen pixels with space "screen"). pointer is click (press, release next frame), press, release, move or drag (with "to" and frames). The reply says how many frames to step.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
-| `action` | string | yes | e.g. "jump", "move_right" |
-| `pressed` | boolean |  |  |
+| `action` | string |  | e.g. "jump", "move_right" |
+| `pressed` | boolean |  | For action: true (default) presses, false releases |
+| `pointer` | "click" \| "press" \| "release" \| "move" \| "drag" |  |  |
+| `at` | string \| any[] |  | Node path (its center) or [x, y] |
+| `to` | string \| any[] |  | Where a drag ends |
+| `space` | "world" \| "screen" |  | How to read [x, y]: "world" (default, through the camera) or "screen" (viewport pixels, e.g. for CanvasLayer UI) |
+| `button` | "left" \| "middle" \| "right" |  | Default "left" |
+| `frames` | integer 1.. |  | Frames a drag takes (default 10) |
 
 ## get_logs
 
@@ -303,6 +413,16 @@ Log entries (print output, warnings, script errors with node paths). Each entry 
 | `level` | "info" \| "warn" \| "error" |  |  |
 
 _Read-only._
+
+## user_data
+
+The game's saved user:// files (what scripts write with saveData). action "list" (default), "read" or "delete" a path, "write" content to a path (stage a save to test loading), or "clear" everything to test a first run. Kept across play/stop; stored in the project's .loom/user folder.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `action` | "list" \| "read" \| "write" \| "delete" \| "clear" |  |  |
+| `path` | string |  | e.g. "user://save.json" |
+| `content` | string |  | For write: the file's text (JSON for saveData files) |
 
 ## screenshot
 
@@ -324,19 +444,29 @@ Loom is a 2D game engine. Games are trees of nodes (Godot-style) saved as .scene
 Workflow: get_status -> new_scene/open_scene -> add_node/set_prop/write_script/attach_script/connect_signal -> save_scene -> play -> send_input/step(frames, watch) -> get_tree(source:"game") / screenshot -> stop -> fix -> repeat.
 
 Key facts:
-- Paths: "/Level/Player" (absolute, starts with the scene root's name) or "Player" (relative to the scene root). "." is the root.
+- Paths: "/Level/Player" (absolute, starts with the scene root's name) or "Player" (relative to the scene root). "." or the root's name ("Level") is the root.
 - Y points down, units are pixels, rotation is radians. Gravity defaults to (0, 980).
 - Props are a node's saved configuration. JSON values: numbers, strings, booleans, vectors as [x, y], colors as "#rrggbb".
 - Physics bodies need CollisionShape2D children (shape "rectangle" | "circle" | "capsule", size/radius/height).
+- collisionLayer/collisionMask differ from Godot: two objects collide only if EACH one's layer is in the other's mask. Leave both at 1 unless you need filtering.
 - CharacterBody2D: set velocity, call this.moveAndSlide() in physicsProcess; isOnFloor(), getFloorCollider(), getPlatformVelocity(), getRealVelocity(), getSlideCollision(i).
-- Moving platforms: AnimatableBody2D, moved by setting position in its physicsProcess; characters standing on it ride along. Conveyors: StaticBody2D.constantLinearVelocity.
 - Bouncy walls: StaticBody2D and RigidBody2D have bounce (0..1, larger of the two wins) and friction (smaller wins).
+- Groups tag nodes: pass groups: ["enemies"] to add_node (also on each children entry) or instance_scene. Tools reject arguments they don't take, and the error lists the valid ones.
 - Stomping: moveAndSlide zeroes velocity on landing, before Area signals fire, so don't test velocity.y in bodyEntered. In the player, after moveAndSlide: for each getSlideCollision(i), if getCollider() is an enemy and getNormal().y < -0.7, it's a stomp. Or compare positions (player's bottom above the enemy's top).
-- ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
+- Bouncing balls/bullets: CharacterBody2D, const c = this.moveAndCollide(this.velocity.mul(delta)); if (c) this.velocity = this.velocity.bounce(c.getNormal()). c.getCollider(), c.getRemainder(). Takes a motion in pixels, not a velocity. What hit a RigidBody2D: set its contactMonitor prop true, then bodyEntered/bodyExited(body) signals and getCollidingBodies().
+- Moving platforms: AnimatableBody2D, moved by setting position in its physicsProcess; characters standing on it ride along. Conveyors: StaticBody2D.constantLinearVelocity.
 - HUDs and menus go under a CanvasLayer node: its children draw in screen space (0,0 = top-left) and ignore the camera.
-- Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition) instead of editing the scene. step's watch takes "Path.member" too ("Hud/Score.text").
+- Mouse: Button nodes (under a CanvasLayer for menus) emit pressed on click. Scripts read getGlobalMousePosition()/getLocalMousePosition(), Input.isMouseButtonPressed(0), or mouse events in input(event). Test with send_input {"pointer": "click", "at": "Hud/Start"} then step 2 frames.
+- Spawning: build the prefab as its own saved scene, then in a script: const Bullet = load("res://scenes/Bullet.scene.json") (top level is fine); const b = Bullet.instantiate<Area2D>(); b.position = ...; this.addChild(b). Restart: this.getTree().reloadCurrentScene(). Switch: this.getTree().changeSceneToFile(path). Scene changes happen at the end of the frame.
+- Tweens: const t = this.createTween(); t.tweenProperty(this, "position", new Vector2(300, 100), 0.4).setTrans("sine").setEase("out"); t.tweenCallback(() => ...). Sequential by default, t.parallel() runs the next one alongside, t.setLoops() repeats forever, "modulate:a" tweens one component.
+- Saving: saveData("user://save.json", plainData) / loadData<T>(path) (null if none), imported from "@loom/runtime". Plain JSON only (store a Vector2 as [x, y]). Saves survive stop/play; inspect or stage them with user_data.
+- ColorRect draws a solid rectangle (centered by default): use it for art-free prototypes.
+- Art: Sprite2D (texture) and AnimatedSprite2D (spriteFrames, animation, autoplay; play("run")). Find free art with search_assets (look at the numbered thumbnails, keep one style), copy it in with import_asset (it packs animation frames into a .frames.json). Turn other sprite sheets into a .frames.json with create_sprite_frames, and look at images and sheets with preview_asset before using them. One frame of a sheet on a Sprite2D: texture "res://x.frames.json#3". Nothing in the library fits? create_pixel_sprite (palette-constrained pixel art), create_image_from_svg (vector shapes) and create_sound (retro sfx presets) make assets.
+- Sound: AudioStreamPlayer (stream "res://assets/jump.ogg", play(), volumeDb, loop, finished). Headless runs are silent; step lists "Sounds played:" so you can check a sound fires.
+- Without a Camera2D the view's top-left is world (0,0); the display is 1152x648 by default. Later siblings draw on top; set zIndex (higher on top) to put the player above spawned enemies.
+- Testing a mechanic at a spot: play, then set_prop with source "game" (e.g. Player globalPosition, or a script field holding an array/object like a deck) instead of editing the scene. delete_file removes probe scripts afterwards. step's watch takes "Path.member" too ("Hud/Score.text", "Main.deck.length", ".score" for the root).
 - The human may have the Loom editor open (get_status says so): your edits show up live there, and they can edit too. When they say "this" or "the selected node", get_status shows the editor selection. Their unsaved edits are part of the scene you see.
-- The game only advances when you call step (play defaults to manual stepping), so runs are deterministic.
+- The game only advances when you call step (play defaults to manual stepping), so runs are deterministic. Randomness: randf(), randfRange(a, b), randiRange(a, b) (import them) or this.getTree().rng; never Math.random.
 - Input actions come from loom.project.json: move_left, move_right, move_up, move_down, jump, ui_accept, ...
 
 Script format (one exported class per file, extending a node type; file scripts/Player.ts -> class Player):
@@ -354,5 +484,5 @@ Script format (one exported class per file, extending a node type; file scripts/
     }
     onHit = (body: Node2D) => { if (body.isInGroup("enemies")) this.died.emit("enemy"); };
   }
-Lifecycle: enterTree (top-down), ready (bottom-up, children first), physicsProcess(delta) at 60 Hz, process(delta) per frame, exitTree. queueFree() deletes at end of frame. print(...) writes to get_logs. Use list_node_types for every type's props and signals.
+Lifecycle: enterTree (top-down), ready (bottom-up, children first), physicsProcess(delta) at 60 Hz, process(delta) per frame (both parents before children, in tree order), exitTree. queueFree() deletes at end of frame. print(...) writes to get_logs; import it from "@loom/runtime" like every other API. Use list_node_types for every node type's props and signals, and get_script_api for Vector2, Color, SceneTree, Input, tree.rng and the free functions: look a signature up there instead of guessing.
 ```
