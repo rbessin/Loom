@@ -281,4 +281,137 @@ describe("physics", () => {
     tree.step(60);
     expect(stomped).toBe("Enemy");
   });
+
+  test("moveAndCollide stops at the first obstacle and reports travel, remainder and collider", async () => {
+    const { tree, level } = await world();
+    const b = box(new CharacterBody2D(), 20, 20) as CharacterBody2D;
+    b.position.set(0, 300);
+    level.addChild(b);
+    tree.changeSceneToNode(level);
+    tree.step(1);
+    // Floor top is at 380, body bottom at 310: 70px of free motion out of 100.
+    const probe = b.moveAndCollide(new Vector2(0, 100), true);
+    expect(probe).not.toBeNull();
+    expect(b.position.y).toBe(300);
+    const c = b.moveAndCollide(new Vector2(0, 100))!;
+    expect(c.getCollider()?.name).toBe("Floor");
+    expect(c.getNormal().y).toBeCloseTo(-1, 3);
+    expect(c.getAngle()).toBeCloseTo(0, 3);
+    expect(c.getTravel().y).toBeCloseTo(70, 0);
+    expect(c.getTravel().add(c.getRemainder()).y).toBeCloseTo(100, 6);
+    expect(b.position.y).toBeCloseTo(370, 0);
+    expect(c.getPosition().y).toBeCloseTo(380, 0);
+    // Moving away from the surface it rests on is free.
+    expect(b.moveAndCollide(new Vector2(0, -50))).toBeNull();
+    expect(b.position.y).toBeCloseTo(320, 0);
+    expect(b.moveAndCollide(new Vector2(25, 0))).toBeNull();
+    // Normals and contact points are in world space on rotated obstacles too.
+    const ramp = box(new StaticBody2D(), 200, 20);
+    ramp.position.set(600, 300);
+    ramp.rotation = Math.PI / 4;
+    level.addChild(ramp);
+    tree.step(1);
+    b.position.set(600, 100);
+    const r = b.moveAndCollide(new Vector2(0, 300))!;
+    expect(r.getCollider()).toBe(ramp);
+    expect(r.getNormal().x).toBeCloseTo(Math.SQRT1_2, 3);
+    expect(r.getNormal().y).toBeCloseTo(-Math.SQRT1_2, 3);
+    expect(r.getAngle()).toBeCloseTo(Math.PI / 4, 3);
+    expect(r.getPosition().distanceTo(new Vector2(600, 300))).toBeLessThan(30);
+  });
+
+  test("moveAndCollide + bounce keeps a ball inside walls at constant speed", async () => {
+    const { tree, level } = await world();
+    for (const [x, y, w, h] of [
+      [0, 0, 2000, 40],
+      [-300, 200, 40, 400],
+      [300, 200, 40, 400],
+    ] as const) {
+      const wall = box(new StaticBody2D(), w, h);
+      wall.position.set(x, y);
+      level.addChild(wall);
+    }
+    let hits = 0;
+    class Ball extends CharacterBody2D {
+      override physicsProcess(dt: number) {
+        const c = this.moveAndCollide(this.velocity.mul(dt));
+        if (c) {
+          hits++;
+          this.velocity = this.velocity.bounce(c.getNormal());
+        }
+      }
+    }
+    const ball = new Ball();
+    ball.velocity.set(700, 500);
+    const sh = new CollisionShape2D();
+    sh.shape = "circle";
+    sh.radius = 8;
+    ball.addChild(sh);
+    ball.position.set(0, 200);
+    level.addChild(ball);
+    tree.changeSceneToNode(level);
+    tree.step(600);
+    expect(hits).toBeGreaterThan(10);
+    expect(ball.position.x).toBeGreaterThan(-280);
+    expect(ball.position.x).toBeLessThan(280);
+    expect(ball.position.y).toBeGreaterThan(20);
+    expect(ball.position.y).toBeLessThan(380);
+    expect(ball.velocity.length()).toBeCloseTo(new Vector2(700, 500).length(), 6);
+  });
+
+  test("RigidBody2D contactMonitor emits bodyEntered/bodyExited once per body and fills getCollidingBodies", async () => {
+    const { tree, level } = await world();
+    const events: string[] = [];
+    const crate = box(new RigidBody2D(), 40, 40) as RigidBody2D;
+    crate.contactMonitor = true;
+    crate.position.set(0, 300);
+    crate.bodyEntered.connect((b) => events.push(`+${b.name}`));
+    crate.bodyExited.connect((b) => events.push(`-${b.name}`));
+    const quiet = box(new RigidBody2D(), 40, 40) as RigidBody2D;
+    quiet.position.set(200, 300);
+    let quietEvents = 0;
+    quiet.bodyEntered.connect(() => quietEvents++);
+    const zone = box(new Area2D(), 400, 400);
+    zone.position.set(0, 300);
+    level.addChild(crate);
+    level.addChild(quiet);
+    level.addChild(zone);
+    tree.changeSceneToNode(level);
+    tree.step(90);
+    expect(events).toEqual(["+Floor"]);
+    expect(crate.getCollidingBodies().map((b) => b.name)).toEqual(["Floor"]);
+    expect(quietEvents).toBe(0);
+    expect(quiet.getCollidingBodies()).toEqual([]);
+    crate.applyCentralImpulse(new Vector2(0, -600));
+    tree.step(10);
+    expect(events).toEqual(["+Floor", "-Floor"]);
+    expect(crate.getCollidingBodies()).toEqual([]);
+    tree.step(90);
+    expect(events).toEqual(["+Floor", "-Floor", "+Floor"]);
+    level.getNode("Floor").queueFree();
+    tree.step(2);
+    expect(events).toEqual(["+Floor", "-Floor", "+Floor", "-Floor"]);
+  });
+
+  test("contact signals fire for a ball hitting a character paddle", async () => {
+    const { tree, level } = await world();
+    tree.physics!.gravity = new Vector2(0, 0);
+    const paddle = box(new CharacterBody2D(), 100, 20);
+    paddle.name = "Paddle";
+    paddle.position.set(0, 300);
+    level.addChild(paddle);
+    const ball = box(new RigidBody2D(), 16, 16) as RigidBody2D;
+    ball.contactMonitor = true;
+    ball.gravityScale = 0;
+    ball.bounce = 1;
+    ball.initialVelocity.set(0, 400);
+    ball.position.set(0, 100);
+    const hit: string[] = [];
+    ball.bodyEntered.connect((b) => hit.push(b.name));
+    level.addChild(ball);
+    tree.changeSceneToNode(level);
+    tree.step(60);
+    expect(hit[0]).toBe("Paddle");
+    expect(ball.linearVelocity.y).toBeLessThan(-300);
+  });
 });

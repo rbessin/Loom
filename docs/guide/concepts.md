@@ -20,7 +20,7 @@ my-game/
 
 A game is a tree of **nodes**. Each node has a type (`Sprite2D`, `CharacterBody2D`, `Timer`, ...), a name unique among its siblings, children, and props. The [reference](../reference/README.md) lists every type.
 
-Nodes are addressed by **path**: `/Level/Player/Hitbox` from the root, or relative from a node: `Hitbox`, `../Enemy`. In MCP tools, a path without a leading `/` is relative to the scene root, and `.` is the root itself. A node with `uniqueName: true` can be found from anywhere in its scene as `%Name`.
+Nodes are addressed by **path**: `/Level/Player/Hitbox` from the root, or relative from a node: `Hitbox`, `../Enemy`. In MCP tools, a path without a leading `/` is relative to the scene root, and `.` (or the root's own name, such as `Level`) is the root itself. A node with `uniqueName: true` can be found from anywhere in its scene as `%Name`.
 
 Composition means children: a player is a `CharacterBody2D` with a `CollisionShape2D` (its shape), a `Sprite2D` or `ColorRect` (its look), maybe an `Area2D` (a hurtbox) and a `Camera2D`.
 
@@ -81,7 +81,7 @@ Saving a script compiles and type-checks it, and nodes using it hot-reload with 
 | `input(event)`, `unhandledInput(event)` | Input events. Most games poll `Input` in `physicsProcess` instead. |
 | `exitTree()` | The node is being removed. |
 
-Useful calls on any node: `this.$<T>("Path")` (or `getNode`) finds a node and throws an error naming the closest match if it's missing; `getNodeOrNull` returns `null` instead. `queueFree()` deletes a node at the end of the frame. `getTree()` gives the `SceneTree` (groups, `rng`, `paused`, time). `print(...)` writes to the log that `get_logs` and the editor's Output panel show.
+Useful calls on any node: `this.$<T>("Path")` (or `getNode`) finds a node and throws an error naming the closest match if it's missing; `getNodeOrNull` returns `null` instead. `queueFree()` deletes a node at the end of the frame. `getTree()` gives the `SceneTree` (groups, `rng`, `paused`, time, `changeSceneToFile`, `reloadCurrentScene`). `load("res://scenes/X.scene.json").instantiate()` builds a copy of a scene to `addChild`. `print(...)` writes to the log that `get_logs` and the editor's Output panel show. `createTween()` animates props over time (see [tweens](../recipes/tweens.md)).
 
 ## Signals
 
@@ -104,11 +104,11 @@ onHit = (body: Node2D) => { /* ... */ };
 
 Or connect in the scene (the editor, or the `connect_signal` tool) to a method of the target's script by name. Those connections are saved with the scene. Connections are removed automatically when either node is freed.
 
-Built-in signals: `Area2D.bodyEntered` / `bodyExited` / `areaEntered` / `areaExited`, `Timer.timeout`, and `treeEntered` / `treeExiting` on every node.
+Built-in signals: `Area2D.bodyEntered` / `bodyExited` / `areaEntered` / `areaExited`, `RigidBody2D.bodyEntered` / `bodyExited` (with `contactMonitor` on), `Timer.timeout`, and `treeEntered` / `treeExiting` on every node.
 
 ## Groups
 
-A **group** is a tag. `addToGroup("enemies")` in code or `add_to_group` / the Inspector in the editor (saved with the scene). Then `isInGroup("enemies")`, `getTree().getNodesInGroup("enemies")`, or `getTree().callGroup("enemies", "freeze")` to call a method on all of them. Groups replace a global event bus: there isn't one.
+A **group** is a tag. `addToGroup("enemies")` in code, or `groups` in `add_node` / `instance_scene`, `add_to_group`, or the Inspector in the editor (saved with the scene). Then `isInGroup("enemies")`, `getTree().getNodesInGroup("enemies")`, or `getTree().callGroup("enemies", "freeze")` to call a method on all of them. Groups replace a global event bus: there isn't one.
 
 ## Physics
 
@@ -118,8 +118,8 @@ Physics uses Rapier. Bodies and areas need a `CollisionShape2D` child (rectangle
 | --- | --- |
 | `StaticBody2D` | Floors, walls. `constantLinearVelocity` makes a conveyor. |
 | `AnimatableBody2D` | Things you move from code that others stand on: moving platforms, doors. |
-| `RigidBody2D` | Things physics moves: crates, balls. `applyCentralImpulse`, `linearVelocity`. |
-| `CharacterBody2D` | Players and enemies: set `velocity`, call `moveAndSlide()`. Then `isOnFloor()`, `isOnWall()`, `getSlideCollision(i)`. |
+| `RigidBody2D` | Things physics moves: crates, balls. `applyCentralImpulse`, `linearVelocity`. `contactMonitor` + `bodyEntered` to know what hit it. |
+| `CharacterBody2D` | Players and enemies: set `velocity`, call `moveAndSlide()`. Then `isOnFloor()`, `isOnWall()`, `getSlideCollision(i)`. Or `moveAndCollide(motion)` to stop at the first hit (bouncing balls, bullets). |
 | `Area2D` | Detecting overlaps (pickups, hurtboxes, triggers): `bodyEntered`, `getOverlappingBodies()`. Doesn't block. |
 
 `CharacterBody2D` isn't affected by gravity on its own: add it in your script (`velocity.y += gravity * delta`). Project gravity (`physics.gravity` in `loom.project.json`, default `[0, 980]`) applies to rigid bodies.
@@ -140,7 +140,7 @@ Actions are named in `loom.project.json`:
 "input": { "jump": ["Space", "ArrowUp", "KeyW"], "shoot": ["KeyJ", "Mouse0"] }
 ```
 
-Keys use `KeyboardEvent.code` names (`KeyA`, `Space`, `ArrowLeft`); `Mouse0`, `Mouse1`, `Mouse2` are mouse buttons. Read them with `Input.isActionPressed("jump")`, `isActionJustPressed`, `isActionJustReleased`, `Input.getAxis("move_left", "move_right")` (-1..1) or `Input.getVector(...)`. New projects have `move_left`, `move_right`, `move_up`, `move_down`, `jump`, and the `ui_*` actions.
+Keys use `KeyboardEvent.code` names (`KeyA`, `Space`, `ArrowLeft`); `Mouse0`, `Mouse1`, `Mouse2` are mouse buttons. For the pointer itself, use `getGlobalMousePosition()` / `getLocalMousePosition()` on a node, `Input.isMouseButtonPressed(0)`, mouse events in `input(event)`, or a `Button` node (see [mouse and buttons](../recipes/mouse-and-buttons.md)). Read them with `Input.isActionPressed("jump")`, `isActionJustPressed`, `isActionJustReleased`, `Input.getAxis("move_left", "move_right")` (-1..1) or `Input.getVector(...)`. New projects have `move_left`, `move_right`, `move_up`, `move_down`, `jump`, and the `ui_*` actions.
 
 ## Determinism
 

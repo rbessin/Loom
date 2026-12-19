@@ -19,6 +19,8 @@ test("every host method has an effect, and set_prop's depends on its source", ()
   expect(methodEffect("step")).toBe("game");
   expect(methodEffect("open_scene")).toBe("open");
   expect(methodEffect("get_tree")).toBe("read");
+  expect(methodEffect("user_data")).toBe("read");
+  expect(methodEffect("user_data", { action: "write", path: "user://a.json", content: "{}" })).toBe("setup");
   expect(isHostMethod("add_node")).toBe(true);
   expect(isHostMethod("toString")).toBe(false);
 });

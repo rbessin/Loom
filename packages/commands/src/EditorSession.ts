@@ -13,14 +13,21 @@ import {
   Node2D,
   NodeRegistry,
   replaceNode,
+  ResourceLibrary,
+  AnimatedSprite2D,
+  isSpriteFramesPath,
+  splitFrameRef,
   SCENE_FORMAT,
   SCENE_VERSION,
   SceneTree,
   serializeScene,
   Transform2D,
   validateName,
+  UserStorage,
   Vector2,
+  worldToScreen,
   walk,
+  type AudioBackend,
   type ConnectionData,
   type PhysicsServer2D,
   type ProjectConfig,
@@ -53,13 +60,24 @@ export interface EditorSessionOptions {
   modules: Record<string, unknown>;
   /** Creates a physics server for play mode. */
   createPhysics: (gravity: Vector2) => Promise<PhysicsServer2D>;
+  /** Sound output for the running game (default: plays nothing). */
+  audio?: AudioBackend;
   /** Renderer shared by the edited scene and the running game (null when headless). */
   renderer?: Renderer | null;
   project?: ProjectConfig;
   logger?: Logger;
+  /** user:// files the game saves (saveData). Kept across plays; hosts persist it. Default: in memory. */
+  userStorage?: UserStorage;
 }
 
 export type Source = "scene" | "game";
+
+export const POINTER_KINDS = ["click", "press", "release", "move", "drag"] as const;
+export type PointerKind = (typeof POINTER_KINDS)[number];
+export const POINTER_BUTTONS = ["left", "middle", "right"] as const;
+export type PointerButton = (typeof POINTER_BUTTONS)[number];
+/** A node path (aims at its center) or an [x, y] position. */
+export type PointerTarget = string | [number, number];
 
 /**
  * The editing state of one open scene plus the running game, independent of any UI.
@@ -72,7 +90,19 @@ export interface NodeSpec {
   name?: string;
   props?: Record<string, unknown>;
   script?: string;
+  groups?: string[];
   children?: NodeSpec[];
+}
+
+const NODE_SPEC_KEYS = ["type", "name", "props", "script", "groups", "children"];
+
+/** Checks a list of group names from an agent or the editor; returns it sorted and deduplicated. */
+export function checkGroups(groups: unknown, where: string): string[] {
+  if (groups === undefined) return [];
+  if (!Array.isArray(groups) || groups.some((g) => typeof g !== "string" || g.trim() === "")) {
+    throw new LoomError(`"groups" of ${where} must be a list of group names, e.g. ["enemies"], got ${JSON.stringify(groups)}.`);
+  }
+  return [...new Set(groups as string[])].sort();
 }
 
 export class EditorSession {
@@ -90,9 +120,18 @@ export class EditorSession {
   private renderer: Renderer | null;
 
   constructor(options: EditorSessionOptions) {
-    this.host = new ScriptHost({ modules: options.modules, ...(options.project ? { project: options.project } : {}), ...(options.logger ? { logger: options.logger } : {}) });
+    this.host = new ScriptHost({
+      modules: options.modules,
+      ...(options.project ? { project: options.project } : {}),
+      ...(options.logger ? { logger: options.logger } : {}),
+      ...(options.userStorage ? { userStorage: options.userStorage } : {}),
+    });
     this.renderer = options.renderer ?? null;
-    this.runner = new GameRunner(this.host, { createPhysics: options.createPhysics, renderer: this.renderer });
+    this.runner = new GameRunner(this.host, {
+      createPhysics: options.createPhysics,
+      renderer: this.renderer,
+      ...(options.audio ? { audio: options.audio } : {}),
+    });
     this.stack = new CommandStack(this);
     this.editTree = this.makeEditTree();
   }
@@ -114,12 +153,21 @@ export class EditorSession {
   get scriptErrors(): Map<string, string> {
     return this.host.scriptErrors;
   }
+  /** Loaded resource files (SpriteFrames), shared by the edited scene and the game. */
+  get resources(): ResourceLibrary {
+    return this.host.resources;
+  }
+  /** The game's user:// files (saves). Survives stop/play. */
+  get userStorage(): UserStorage {
+    return this.host.userStorage;
+  }
 
   private makeEditTree(): SceneTree {
     return new SceneTree({
       editMode: true,
       renderer: this.renderer,
       logger: this.logger,
+      resources: this.resources,
       viewportSize: new Vector2(this.project.display.width, this.project.display.height),
     });
   }
@@ -199,27 +247,50 @@ export class EditorSession {
 
   // ------------------------------------------------------------------ scripts
 
-  /** Loads compiled script code and hot-swaps nodes in the edited scene that use it. */
-  loadScript(path: string, compiledCjs: string): { className: string; base: string; replaced: number; live: number } {
-    {
-      const { ctor, oldCtor } = this.host.loadScript(path, compiledCjs);
-      let replaced = 0;
-      if (this.hasScene) {
-        const targets: Node[] = [];
-        walk(this.sceneRoot, (n) => {
-          if (n._scriptPath === path) targets.push(n);
-        });
-        for (const n of targets) {
-          replaceNode(n, this.registry.createScripted(path), this.registry);
-          replaced++;
-        }
-        if (replaced) this.editTree.emitChange({ type: "reset" });
+  /**
+   * Loads compiled script code and hot-swaps nodes in the edited scene that use it. Scripts that
+   * import it (directly or not) are reloaded too, so they don't keep the old class; `reloaded`
+   * lists them, and `failed` lists any that no longer load.
+   */
+  loadScript(
+    path: string,
+    compiledCjs: string,
+  ): { className: string; base: string; replaced: number; live: number; reloaded: string[]; failed: string[] } {
+    const r = this.loadOneScript(path, compiledCjs);
+    const reloaded: string[] = [];
+    const failed: string[] = [];
+    for (const dep of this.host.importersOf(path)) {
+      const code = this.host.scriptCode(dep)!;
+      try {
+        const d = this.loadOneScript(dep, code);
+        reloaded.push(dep);
+        r.replaced += d.replaced;
+        r.live += d.live;
+      } catch (e) {
+        failed.push(`${dep}: ${(e as Error).message}`);
       }
-      // The running game keeps its state: swap the class of live nodes in place.
-      const live = oldCtor ? this.runner.hotSwap(path, oldCtor) : 0;
-      const info = this.registry.infoForClass(ctor);
-      return { className: info.name, base: info.base ?? "Node", replaced, live };
     }
+    return { ...r, reloaded, failed };
+  }
+
+  private loadOneScript(path: string, compiledCjs: string): { className: string; base: string; replaced: number; live: number } {
+    const { ctor, oldCtor } = this.host.loadScript(path, compiledCjs);
+    let replaced = 0;
+    if (this.hasScene) {
+      const targets: Node[] = [];
+      walk(this.sceneRoot, (n) => {
+        if (n._scriptPath === path) targets.push(n);
+      });
+      for (const n of targets) {
+        replaceNode(n, this.registry.createScripted(path), this.registry);
+        replaced++;
+      }
+      if (replaced) this.editTree.emitChange({ type: "reset" });
+    }
+    // The running game keeps its state: swap the class of live nodes in place.
+    const live = oldCtor ? this.runner.hotSwap(path, oldCtor) : 0;
+    const info = this.registry.infoForClass(ctor);
+    return { className: info.name, base: info.base ?? "Node", replaced, live };
   }
 
   /** The script file was deleted: forget it. Nodes keep running their current code until replaced. Returns paths of nodes still using it. */
@@ -290,6 +361,11 @@ export class EditorSession {
     if (!root) throw new LoomError("No scene is open. Use open_scene or new_scene first.");
     const p = path.trim();
     if (p === "" || p === "." || p === "/") return root;
+    // Agents naturally name the root: "Main" or "Main/Player" for a root called Main.
+    const first = p.split("/")[0]!;
+    if (first === root.name && !root.getNodeOrNull(first)) {
+      return p === first ? root : root.getNode(p.slice(first.length + 1));
+    }
     if (p.startsWith("/")) {
       const first = p.split("/")[1] ?? "";
       if (first !== root.name) {
@@ -434,7 +510,7 @@ export class EditorSession {
     type: string,
     name: string | undefined,
     props: Record<string, unknown> = {},
-    options: { index?: number; script?: string; children?: NodeSpec[] } = {},
+    options: { index?: number; script?: string; groups?: string[]; children?: NodeSpec[] } = {},
   ): Node {
     const parent = this.resolve(parentPath);
     this.assertEditable(parent, "add children to");
@@ -442,7 +518,7 @@ export class EditorSession {
       throw new LoomError(`Can't add children to instance ${parent.getPath()} (${parent._instanceOf}). Add them in ${parent._instanceOf} instead.`);
     }
     const nodes: SceneNodeData[] = [];
-    const rootSpec: NodeSpec = { type, props, ...(name === undefined ? {} : { name }), ...(options.script ? { script: options.script } : {}), ...(options.children ? { children: options.children } : {}) };
+    const rootSpec: NodeSpec = { type, props, ...(name === undefined ? {} : { name }), ...(options.script ? { script: options.script } : {}), ...(options.groups ? { groups: options.groups } : {}), ...(options.children ? { children: options.children } : {}) };
     const id = this.buildNodeData(rootSpec, null, parent.getPath(), nodes);
     const snapshot: SceneFile = { format: SCENE_FORMAT, version: SCENE_VERSION, nodes, connections: [] };
     const label = nodes.length > 1 ? `Add ${nodes[0]!.name} (${type}) with ${nodes.length - 1} child node(s)` : `Add ${nodes[0]!.name} (${type})`;
@@ -454,6 +530,15 @@ export class EditorSession {
   private buildNodeData(spec: NodeSpec, parentId: string | null, parentPath: string, out: SceneNodeData[], siblingNames?: Set<string>): string {
     if (!spec || typeof spec !== "object" || typeof spec.type !== "string") {
       throw new LoomError(`Each child needs a "type" (e.g. {"type": "CollisionShape2D", "props": {"size": [32, 32]}}) under ${parentPath}.`);
+    }
+    for (const key of Object.keys(spec)) {
+      if (NODE_SPEC_KEYS.includes(key)) continue;
+      const where = `the node spec for ${spec.name ?? spec.type} under ${parentPath}`;
+      const isProp = this.registry.has(spec.type) && this.registry.info(spec.type).props.some((d) => d.name === key);
+      const hint = isProp
+        ? ` "${key}" is a prop of ${spec.type}: put it inside "props", e.g. "props": {"${key}": ...}.`
+        : didYouMean(key, NODE_SPEC_KEYS);
+      throw new LoomError(`Unknown key "${key}" in ${where}.${hint} A node spec takes: ${NODE_SPEC_KEYS.join(", ")}.`);
     }
     const native = this.checkType(spec.type);
     const probe = spec.script ? this.registry.createScripted(spec.script) : this.registry.create(native);
@@ -475,6 +560,7 @@ export class EditorSession {
       siblingNames.add(nodeName);
     }
     const path = `${parentPath}/${nodeName}`;
+    const groups = checkGroups(spec.groups, path);
     let encoded: Record<string, unknown>;
     try {
       encoded = this.validateProps(probe, spec.props ?? {}, path);
@@ -488,6 +574,7 @@ export class EditorSession {
       type: native,
       ...(parentId ? { parent: parentId } : {}),
       ...(spec.script ? { script: spec.script } : {}),
+      ...(groups.length ? { groups } : {}),
       ...(Object.keys(encoded).length ? { props: encoded } : {}),
     });
     if (spec.children !== undefined && !Array.isArray(spec.children)) throw new LoomError(`"children" of ${path} must be a list of node specs.`);
@@ -496,7 +583,7 @@ export class EditorSession {
     return id;
   }
 
-  instanceScene(parentPath: string, scenePath: string, name?: string, overrides: Record<string, unknown> = {}, index?: number): Node {
+  instanceScene(parentPath: string, scenePath: string, name?: string, overrides: Record<string, unknown> = {}, index?: number, groups?: string[]): Node {
     const parent = this.resolve(parentPath);
     this.assertEditable(parent, "add children to");
     const file = this.sceneContext(true).loadScene(scenePath);
@@ -504,13 +591,22 @@ export class EditorSession {
     const id = newId();
     const nodeName = name ?? file.nodes[0]!.name;
     validateName(nodeName);
+    const extraGroups = checkGroups(groups, `${parent.getPath()}/${nodeName}`);
     const probe = instantiateScene(file, this.sceneContext(true), scenePath).root;
     const encoded = this.validateProps(probe, overrides, `${parent.getPath()}/${nodeName}`);
     probe.free();
     const snapshot: SceneFile = {
       format: SCENE_FORMAT,
       version: SCENE_VERSION,
-      nodes: [{ id, name: nodeName, instance: scenePath, ...(Object.keys(encoded).length ? { overrides: { ".": encoded } } : {}) }],
+      nodes: [
+        {
+          id,
+          name: nodeName,
+          instance: scenePath,
+          ...(extraGroups.length ? { groups: extraGroups } : {}),
+          ...(Object.keys(encoded).length ? { overrides: { ".": encoded } } : {}),
+        },
+      ],
       connections: [],
     };
     this.execute(new AddNodeCommand(parent.id, snapshot, index, `Instance ${scenePath}`));
@@ -535,6 +631,48 @@ export class EditorSession {
     this.execute(new SetPropCommand(node.id, prop, old, json));
   }
 
+  /**
+   * Problems with a node's SpriteFrames references (missing file, frame or animation), for tool
+   * output. Scenes still load with them; the renderer just draws nothing.
+   */
+  resourceWarnings(path: string): string[] {
+    const node = this.resolve(path);
+    const out: string[] = [];
+    const where = node.getPath();
+    const check = (fn: () => unknown) => {
+      try {
+        fn();
+      } catch (e) {
+        out.push(`${where}: ${(e as Error).message}`);
+      }
+    };
+    for (const def of this.registry.infoForNode(node).props) {
+      if (def.type !== "resource") continue;
+      const v = (node as unknown as Record<string, unknown>)[def.name];
+      if (typeof v !== "string") continue;
+      const { path: file, frame } = splitFrameRef(v);
+      if (def.hints.resource === "SpriteFrames" || (def.hints.resource === "Texture" && frame !== null)) {
+        if (def.hints.resource === "SpriteFrames" && frame !== null) {
+          out.push(`${where}.${def.name}: "${v}" names a frame; spriteFrames takes the file alone ("${file}").`);
+          continue;
+        }
+        if (!isSpriteFramesPath(file)) {
+          out.push(`${where}.${def.name}: "${file}" isn't a SpriteFrames file (they end in .frames.json).`);
+          continue;
+        }
+        check(() => {
+          const sf = this.resources.getSpriteFrames(file);
+          if (frame !== null) sf.getFrameRect(frame);
+          if (node instanceof AnimatedSprite2D && def.name === "spriteFrames") {
+            sf.getAnimation(node.animation);
+            if (node.autoplay) sf.getAnimation(node.autoplay);
+          }
+        });
+      }
+    }
+    return out;
+  }
+
   /** Sets several props on one node as a single undo step. */
   setProps(path: string, props: Record<string, unknown>): void {
     const node = this.resolve(path);
@@ -548,7 +686,8 @@ export class EditorSession {
 
   /**
    * Changes the running game directly (no undo, not saved; gone on stop). Accepts props and script
-   * fields (numbers, strings, booleans, [x, y] for vectors). For setting up test situations.
+   * fields: numbers, strings, booleans, [x, y] for vectors, and JSON arrays/objects for fields that
+   * hold plain arrays or objects (a deck of cards, a hand). For setting up test situations.
    */
   setGameValues(path: string, values: Record<string, unknown>): string[] {
     if (!this.runner.isPlaying) throw new LoomError(`The game isn't running. Call play first, or leave out source "game" to edit the scene.`);
@@ -562,10 +701,7 @@ export class EditorSession {
       } else if (key === "globalPosition" && node instanceof Node2D && Array.isArray(value)) {
         node.globalPosition = new Vector2(Number(value[0]), Number(value[1]));
       } else if (key in target && typeof target[key] !== "function" && !key.startsWith("_")) {
-        const cur = target[key];
-        if (cur instanceof Vector2 && Array.isArray(value)) target[key] = new Vector2(Number(value[0]), Number(value[1]));
-        else if (cur === null || ["number", "string", "boolean"].includes(typeof cur)) target[key] = value;
-        else throw new LoomError(`${node.getPath()}.${key} holds a ${cur?.constructor?.name ?? typeof cur}; only numbers, strings, booleans and vectors can be set from outside.`);
+        target[key] = gameFieldValue(target[key], value, `${node.getPath()}.${key}`);
       } else if ("linearVelocity" in node && key === "linearVelocity" && Array.isArray(value)) {
         (node as unknown as { linearVelocity: Vector2 }).linearVelocity = new Vector2(Number(value[0]), Number(value[1]));
       } else {
@@ -577,21 +713,40 @@ export class EditorSession {
     return out;
   }
 
-  /** Reads "Path.member" from the running game (props, script fields, getters, zero-argument is/get/has methods). */
+  /**
+   * Reads "Path.member" from the running game. Members chain ("Main.deck.length", "Hud/Score.text");
+   * no-argument is/get/has methods are called. The scene root's own name works as a path.
+   */
   readGameValue(spec: string): unknown {
-    const dot = spec.lastIndexOf(".");
+    const slash = spec.lastIndexOf("/");
+    const dot = spec.indexOf(".", slash + 1);
+    if (dot < 0) throw new LoomError(`"${spec}" names no member. Use "Path.member", e.g. "Player.velocity" or ".score" for the scene root.`);
     const path = spec.slice(0, dot);
-    const key = spec.slice(dot + 1);
+    const keys = spec.slice(dot + 1).split(".");
     const node = this.resolve(path, "game");
-    const n = node as unknown as Record<string, unknown>;
-    if (!(key in n)) {
-      const names = Object.keys(n).concat(this.registry.infoForNode(node).props.map((d) => d.name)).filter((k) => !k.startsWith("_"));
-      throw new LoomError(`${node.getPath()} has no "${key}".${didYouMean(key, names)}`);
-    }
-    let v = n[key];
-    if (typeof v === "function") {
-      if ((v as (...a: unknown[]) => unknown).length > 0 || !/^(is|get|has)[A-Z]/.test(key)) throw new LoomError(`${node.getPath()}.${key} is a method; watch only reads values and is*/get*/has* methods without arguments.`);
-      v = (v as () => unknown).call(node);
+    let v: unknown = node;
+    let where = node.getPath();
+    for (const key of keys) {
+      if (v === null || v === undefined || (typeof v !== "object" && typeof v !== "string")) {
+        throw new LoomError(`${where} is ${v === null ? "null" : typeof v}, so it has no "${key}".`);
+      }
+      const o = v as Record<string, unknown>;
+      if (!(key in Object(o))) {
+        if (Array.isArray(v)) {
+          throw new LoomError(`${where} is an array of ${v.length}; read "length" or an index 0..${Math.max(0, v.length - 1)}, not "${key}".`);
+        }
+        const names = v === node ? Object.keys(o).concat(this.registry.infoForNode(node).props.map((d) => d.name)) : Object.keys(o);
+        throw new LoomError(`${where} has no "${key}".${didYouMean(key, names.filter((k) => !k.startsWith("_")))}`);
+      }
+      let next = o[key];
+      if (typeof next === "function") {
+        if ((next as (...a: unknown[]) => unknown).length > 0 || !/^(is|get|has)[A-Z]/.test(key)) {
+          throw new LoomError(`${where}.${key} is a method; watch only reads values and is*/get*/has* methods without arguments.`);
+        }
+        next = (next as () => unknown).call(v);
+      }
+      v = next;
+      where = `${where}.${key}`;
     }
     if (v instanceof Node) return v.getPath();
     if (v instanceof Vector2) return [round(v.x), round(v.y)];
@@ -767,6 +922,7 @@ export class EditorSession {
    * only advances via `step()`, which makes runs deterministic for agents and tests.
    */
   async play(options: { manual?: boolean; scene?: string } = {}): Promise<SceneTree> {
+    this.stopGame();
     const file = options.scene ? this.sceneContext(false).loadScene(options.scene) : this.serialize();
     return this.runner.play(file, options.scene ?? this.scenePath ?? "(unsaved scene)", options.manual ?? false);
   }
@@ -797,6 +953,91 @@ export class EditorSession {
     this.runner.sendInput(action, pressed);
   }
 
+  /**
+   * Sends pointer (mouse) input to the running game. `at` and `to` are a node path (its center) or an
+   * [x, y] position in `space` ("world": through the current camera; "screen": viewport pixels).
+   * Returns a description of what was queued, with the screen positions and frames it takes.
+   */
+  sendPointer(kind: PointerKind, at: PointerTarget, options: { to?: PointerTarget; space?: "world" | "screen"; button?: PointerButton; frames?: number } = {}): string {
+    const tree = this.runner.tree;
+    if (!tree) throw new LoomError("The game isn't running. Call play first.");
+    if (!POINTER_KINDS.includes(kind)) throw new LoomError(`Unknown pointer kind "${String(kind)}".${didYouMean(String(kind), POINTER_KINDS)} Use one of: ${POINTER_KINDS.join(", ")}.`);
+    const button = options.button ?? "left";
+    const b = POINTER_BUTTONS.indexOf(button);
+    if (b < 0) throw new LoomError(`Unknown mouse button "${String(button)}". Use one of: ${POINTER_BUTTONS.join(", ")}.`);
+    const space = options.space ?? "world";
+    if (space !== "world" && space !== "screen") throw new LoomError(`space must be "world" or "screen", got ${JSON.stringify(space)}.`);
+    const input = tree.input;
+    const from = this.pointerScreen(at, space, "at");
+    const notes: string[] = [];
+    const describe = (p: Vector2, target: PointerTarget) =>
+      `${typeof target === "string" ? `${this.resolve(target, "game").getPath()} ` : ""}screen (${round(p.x)}, ${round(p.y)})`;
+    const offscreen = (p: Vector2) => {
+      if (p.x < 0 || p.y < 0 || p.x > tree.viewportSize.x || p.y > tree.viewportSize.y) {
+        notes.push(`(${round(p.x)}, ${round(p.y)}) is outside the ${tree.viewportSize.x}x${tree.viewportSize.y} viewport; the game still receives it.`);
+      }
+    };
+    offscreen(from);
+    let frames = 1;
+    let what: string;
+    switch (kind) {
+      case "move":
+        input.pushMouseMotion(from.x, from.y);
+        what = `Moved the pointer to ${describe(from, at)}`;
+        break;
+      case "press":
+        input.pushMouseMotion(from.x, from.y);
+        input.pushMouseButton(b, true, from.x, from.y);
+        what = `Pressed ${button} at ${describe(from, at)} (held until a release)`;
+        break;
+      case "release":
+        input.pushMouseMotion(from.x, from.y);
+        input.pushMouseButton(b, false, from.x, from.y);
+        what = `Released ${button} at ${describe(from, at)}`;
+        break;
+      case "click":
+        input.pushMouseMotion(from.x, from.y);
+        input.pushMouseButton(b, true, from.x, from.y);
+        input.pushMouseButton(b, false, from.x, from.y, 1);
+        frames = 2;
+        what = `Clicked ${button} at ${describe(from, at)} (press on the next frame, release on the one after)`;
+        break;
+      case "drag": {
+        if (options.to === undefined) throw new LoomError(`A drag needs "to": where to release, e.g. "to": [400, 300] or a node path.`);
+        const to = this.pointerScreen(options.to, space, "to");
+        offscreen(to);
+        const n = options.frames ?? 10;
+        if (!Number.isInteger(n) || n < 1) throw new LoomError(`frames must be a whole number of at least 1 (how many frames the drag takes), got ${n}.`);
+        input.pushMouseMotion(from.x, from.y);
+        input.pushMouseButton(b, true, from.x, from.y);
+        for (let i = 1; i <= n; i++) input.pushMouseMotion(from.x + ((to.x - from.x) * i) / n, from.y + ((to.y - from.y) * i) / n, i);
+        input.pushMouseButton(b, false, to.x, to.y, n);
+        frames = n + 1;
+        what = `Dragged ${button} from ${describe(from, at)} to ${describe(to, options.to)} over ${n} frames`;
+        break;
+      }
+    }
+    return [`${what}. Step at least ${frames} frame${frames > 1 ? "s" : ""} to apply it.`, ...notes].join(" ");
+  }
+
+  private pointerScreen(target: PointerTarget, space: "world" | "screen", arg: string): Vector2 {
+    if (typeof target === "string") {
+      const node = this.resolve(target, "game");
+      if (!(node instanceof Node2D)) {
+        throw new LoomError(`${node.getPath()} is a ${node.nativeTypeName}, which has no position. Point at a 2D node (Node2D, Button, ColorRect, a body...) or pass [x, y].`);
+      }
+      // Aim at the middle of things drawn from their top-left corner.
+      const n = node as unknown as { size?: unknown; centered?: unknown };
+      const center = n.size instanceof Vector2 && n.centered === false ? node.toGlobal(new Vector2(n.size.x / 2, n.size.y / 2)) : node.globalPosition;
+      return node.canvasToScreen(center);
+    }
+    if (!Array.isArray(target) || target.length !== 2 || !target.every((v) => typeof v === "number" && Number.isFinite(v))) {
+      throw new LoomError(`"${arg}" must be a node path (e.g. "Hud/Start") or a position [x, y], got ${JSON.stringify(target)}.`);
+    }
+    const p = new Vector2(target[0], target[1]);
+    return space === "world" ? worldToScreen(this.runner.tree!, p) : p;
+  }
+
   getLogs(since = 0, level?: LogLevel): string {
     const entries = this.logger.getEntries(since, level);
     if (!entries.length) return `No log entries${since ? ` after #${since}` : ""}.`;
@@ -825,4 +1066,28 @@ function listMethods(node: Node): string[] {
     for (const k of Object.getOwnPropertyNames(p)) if (k !== "constructor" && typeof p[k] === "function") out.add(k);
   }
   return [...out].filter((m) => !m.startsWith("_"));
+}
+
+/** Converts a JSON value for a script field in the running game, shaped like the field's current value. */
+function gameFieldValue(cur: unknown, value: unknown, where: string): unknown {
+  const vec = (v: unknown, at: string): Vector2 => {
+    if (!Array.isArray(v) || v.length !== 2 || typeof v[0] !== "number" || typeof v[1] !== "number") {
+      throw new LoomError(`${at} is a Vector2; pass [x, y] (got ${JSON.stringify(v)}).`);
+    }
+    return new Vector2(v[0], v[1]);
+  };
+  if (cur instanceof Vector2) return vec(value, where);
+  if (cur === null || cur === undefined || ["number", "string", "boolean"].includes(typeof cur)) return value;
+  const plain = (o: object) => Array.isArray(o) || Object.getPrototypeOf(o) === Object.prototype || Object.getPrototypeOf(o) === null;
+  if (typeof cur === "object" && plain(cur)) {
+    if (Array.isArray(cur) !== Array.isArray(value) || value === null || typeof value !== "object") {
+      throw new LoomError(`${where} holds ${Array.isArray(cur) ? "an array" : "an object"}; pass JSON of the same kind (got ${JSON.stringify(value)}).`);
+    }
+    const copy = JSON.parse(JSON.stringify(value)) as unknown;
+    // Arrays of vectors stay vectors: [[x, y], ...].
+    if (Array.isArray(cur) && Array.isArray(copy) && cur[0] instanceof Vector2) return copy.map((v, i) => vec(v, `${where}[${i}]`));
+    return copy;
+  }
+  const kind = (cur as object).constructor?.name ?? typeof cur;
+  throw new LoomError(`${where} holds a ${kind}; only numbers, strings, booleans, vectors and plain arrays/objects can be set from outside. Set the plain fields it is made of instead.`);
 }

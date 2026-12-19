@@ -202,3 +202,27 @@ test("a tab whose edit crosses another edit is resynced to the bridge's order", 
   );
   tab.ws.close();
 });
+
+test("user_data reads the saves of the engine that runs the game, and the game keeps them when it moves", async () => {
+  const tab = await connectTab();
+  // Like the player: the game's saves go to the bridge, which writes them to .loom/user.
+  tab.session.userStorage.onChange((p, text) => void tab.request("write_user_file", { path: p, text }));
+  await tab.synced();
+  await until(async () => (await bridge.status()).includes("Active engine: browser"), "the tab to run the game");
+
+  tab.session.userStorage.write("user://best.json", '{"score":7}');
+  const onDisk = path.join(dir, "project/.loom/user/best.json");
+  await until(() => {
+    try {
+      return readFileSync(onDisk, "utf8") === '{"score":7}';
+    } catch {
+      return false;
+    }
+  }, "the save on disk");
+  expect((await bridge.call("user_data", { action: "read", path: "user://best.json" })).text).toBe('{"score":7}');
+
+  tab.ws.close();
+  await until(async () => (await bridge.status()).includes("Active engine: headless"), "the headless engine to take over");
+  expect((await bridge.call("user_data", { action: "read", path: "user://best.json" })).text).toBe('{"score":7}');
+  await bridge.call("user_data", { action: "clear" });
+});

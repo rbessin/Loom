@@ -17,6 +17,8 @@ const session = new EditorSession({
   renderer: new NullRenderer(),
 });
 const handle = createRpcHandler(session, { kind: "headless" });
+// Saves made by the game: the bridge persists them to the project's .loom/user folder.
+session.userStorage.onChange((path, text) => port.postMessage({ type: "user_file", path, text }));
 
 port.on("message", (req: RpcRequest) => {
   void handle(req).then((res) => port.postMessage(res));

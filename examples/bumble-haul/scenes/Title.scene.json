@@ -1,0 +1,184 @@
+{
+  "connections": [],
+  "format": "loom.scene",
+  "nodes": [
+    {
+      "id": "djvWdUC3",
+      "name": "Title",
+      "script": "res://scripts/Title.ts",
+      "type": "Node2D"
+    },
+    {
+      "id": "oABR1WZ7",
+      "name": "Click",
+      "parent": "djvWdUC3",
+      "props": {
+        "stream": "res://assets/sfx/click.wav",
+        "volumeDb": -6
+      },
+      "type": "AudioStreamPlayer"
+    },
+    {
+      "id": "ISeiRPEg",
+      "name": "Ui",
+      "parent": "djvWdUC3",
+      "type": "CanvasLayer"
+    },
+    {
+      "id": "KB5eHXRZ",
+      "name": "Sky",
+      "parent": "ISeiRPEg",
+      "props": {
+        "color": "#cfeefcff",
+        "position": [576, 324],
+        "size": [1152, 648]
+      },
+      "type": "ColorRect"
+    },
+    {
+      "id": "4t1Z1jQp",
+      "name": "Hills",
+      "parent": "ISeiRPEg",
+      "props": {
+        "position": [576, 72],
+        "scale": [4.5, 4.5],
+        "texture": "res://assets/new-platformer-pack/background_color_hills.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "43nOtmFb",
+      "name": "Hive",
+      "parent": "ISeiRPEg",
+      "props": {
+        "position": [230, 470],
+        "scale": [1.4, 1.4],
+        "texture": "res://assets/art/hive.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "WZSZ0WQ6",
+      "name": "FlowerA",
+      "parent": "ISeiRPEg",
+      "props": {
+        "position": [900, 520],
+        "scale": [1.3, 1.3],
+        "texture": "res://assets/art/flower_pink.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "RjFC85vM",
+      "name": "FlowerB",
+      "parent": "ISeiRPEg",
+      "props": {
+        "position": [990, 545],
+        "texture": "res://assets/art/flower_blue.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "viLORMnF",
+      "name": "FlowerC",
+      "parent": "ISeiRPEg",
+      "props": {
+        "position": [820, 560],
+        "scale": [0.9, 0.9],
+        "texture": "res://assets/art/flower_white.png"
+      },
+      "type": "Sprite2D"
+    },
+    {
+      "id": "jrb2QRpY",
+      "name": "Logo",
+      "parent": "ISeiRPEg",
+      "props": {
+        "position": [576, 170]
+      },
+      "type": "Node2D"
+    },
+    {
+      "id": "9kSFf0n8",
+      "name": "Bg",
+      "parent": "jrb2QRpY",
+      "props": {
+        "color": "#3a2410dd",
+        "cornerRadius": 32,
+        "size": [620, 150]
+      },
+      "type": "ColorRect"
+    },
+    {
+      "id": "V5DdauGv",
+      "name": "Name",
+      "parent": "jrb2QRpY",
+      "props": {
+        "color": "#ffd23fff",
+        "fontSize": 68,
+        "horizontalAlignment": "center",
+        "position": [0, -50],
+        "text": "BUMBLE HAUL"
+      },
+      "type": "Label"
+    },
+    {
+      "id": "Gy7MxAs2",
+      "name": "Tag",
+      "parent": "jrb2QRpY",
+      "props": {
+        "color": "#fff3d6ff",
+        "fontSize": 22,
+        "horizontalAlignment": "center",
+        "position": [0, 28],
+        "text": "Fill the hive before the wasps get you"
+      },
+      "type": "Label"
+    },
+    {
+      "id": "lKA9n96f",
+      "name": "Bee",
+      "parent": "ISeiRPEg",
+      "props": {
+        "animation": "fly",
+        "autoplay": "fly",
+        "flipH": true,
+        "position": [576, 330],
+        "scale": [1.5, 1.5],
+        "spriteFrames": "res://assets/new-platformer-pack/bee.frames.json"
+      },
+      "type": "AnimatedSprite2D"
+    },
+    {
+      "id": "AbsMUwPQ",
+      "name": "Start",
+      "parent": "ISeiRPEg",
+      "props": {
+        "color": "#f2a516ff",
+        "cornerRadius": 16,
+        "fontSize": 30,
+        "hoverColor": "#ffc23dff",
+        "position": [576, 440],
+        "pressedColor": "#c98410ff",
+        "size": [240, 68],
+        "text": "Start",
+        "textColor": "#3a2410ff"
+      },
+      "type": "Button"
+    },
+    {
+      "id": "SJ5sxa3D",
+      "name": "Keys",
+      "parent": "ISeiRPEg",
+      "props": {
+        "color": "#3a2410ff",
+        "fontSize": 18,
+        "horizontalAlignment": "center",
+        "position": [576, 500],
+        "text": "Arrows / WASD to fly  ·  Enter to start"
+      },
+      "type": "Label"
+    }
+  ],
+  "version": 1
+}

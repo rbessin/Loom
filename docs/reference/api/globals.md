@@ -8,12 +8,18 @@ Import these from `"@loom/runtime"` like everything else.
 
 - `prop(value: undefined, ctx: FieldDecoratorContext): void` / `prop(hints: PropHints): (value: undefined, ctx: FieldDecoratorContext) => void` — Declares a prop: part of a node's configuration (as opposed to runtime state). Props are saved in scene files, can be overridden per instance, appear in the node type's schema (editor inspector, MCP `list_node_types`) and survive hot reload.
 - `signal<Args extends unknown[] = []>(): Signal<Args>` — Create a typed signal field: `died = signal<[cause: string]>()`.
+- `load(resPath: string): PackedScene` — Returns a PackedScene for a scene file in the project (Godot's `load`/`preload`). Safe to call at the top of a script module: the file is looked up when you instantiate it. Inside a running game, a path that doesn't exist throws right away with the closest match.
 - `print(...args: unknown[]): void` — Print to the running scene's log (MCP `get_logs`) and the console.
 - `pushWarning(...args: unknown[]): void`
 - `pushError(...args: unknown[]): void`
 - `randf(): number` — Random helpers backed by the running tree's seeded RNG (deterministic).
 - `randfRange(min: number, max: number): number`
 - `randiRange(min: number, max: number): number`
+- `saveData(path: string, data: unknown): void` — Saves plain data (numbers, strings, booleans, null, arrays, plain objects) as JSON to a user:// file. Survives stopping the game and reloading the page; each game export has its own storage.
+- `loadData<T = unknown>(path: string): T | null` — Loads what saveData wrote, or null if there's no such file.
+- `hasData(path: string): boolean` — Whether a user:// file exists.
+- `deleteData(path: string): boolean` — Deletes a user:// file; returns whether it existed.
+- `listData(): string[]` — Every user:// path this game has saved.
 - `walk(node: Node, fn: (n: Node) => void): void`
 - `getCurrentTree(): SceneTree | null` — The tree whose hooks are running right now (used by print() and Input).
 

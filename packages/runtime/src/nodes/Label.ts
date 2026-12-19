@@ -11,4 +11,8 @@ export class Label extends Node2D {
   @prop color = new Color(1, 1, 1, 1);
   @prop({ enum: ["left", "center", "right"] }) horizontalAlignment: "left" | "center" | "right" = "left";
   @prop({ resource: "Font" }) font: string | null = null;
+  /** Width in pixels of an outline around the glyphs (Godot's outline_size); 0 draws none. Keeps text readable on busy backgrounds. */
+  @prop({ type: "int", min: 0 }) outlineSize = 0;
+  /** Color of the outline (Godot's font_outline_color). */
+  @prop outlineColor = new Color(0, 0, 0, 1);
 }

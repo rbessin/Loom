@@ -1,4 +1,4 @@
-import { LoomError, parseSceneFile, PROJECT_FILE } from "@loom/runtime";
+import { audioLength, isAudioPath, isSpriteFramesPath, LoomError, parseSceneFile, parseSpriteFrames, PROJECT_FILE } from "@loom/runtime";
 import { isExportedAsset, type GameManifest } from "./manifest";
 
 /**
@@ -95,7 +95,10 @@ export interface ExportSummary {
   bytes: number;
 }
 
-/** Reads the saved project into a GameManifest: settings, parsed scenes and compiled scripts. Throws if it can't be exported. */
+/**
+ * Reads the saved project into a GameManifest: settings, parsed scenes, resource files
+ * (SpriteFrames), sound lengths and compiled scripts. Throws if it can't be exported.
+ */
 export async function buildGameManifest(
   fs: ProjectFs,
   compile: ScriptCompiler,
@@ -126,8 +129,19 @@ export async function buildGameManifest(
 
   const scenes: Record<string, unknown> = {};
   for (const p of scenePaths) scenes[p] = parseSceneFile(await fs.readText(p), p);
-  const scripts: Record<string, string> = {};
+  const resources: Record<string, unknown> = {};
   const errors: string[] = [];
+  for (const p of all.map((f) => f.path).filter(isSpriteFramesPath)) {
+    try {
+      resources[p] = parseSpriteFrames(await fs.readText(p), p).file;
+    } catch (e) {
+      errors.push(`${p}: ${(e as Error).message}`);
+    }
+  }
+  if (errors.length) throw new LoomError(`Can't export because resource files are invalid:\n${errors.join("\n")}`);
+  const audio: Record<string, number | null> = {};
+  for (const p of all.map((f) => f.path).filter(isAudioPath)) audio[p] = audioLength(await fs.readBytes(p));
+  const scripts: Record<string, string> = {};
   for (const p of all.map((f) => f.path).filter(isScriptPath)) {
     try {
       scripts[p] = await compile(p, await fs.readText(p));
@@ -136,7 +150,7 @@ export async function buildGameManifest(
     }
   }
   if (errors.length) throw new LoomError(`Can't export because scripts don't compile:\n${errors.join("\n")}`);
-  return { format: "loom.game", version: 1, project: config, scenes, scripts };
+  return { format: "loom.game", version: 1, project: config, scenes, scripts, resources, audio };
 }
 
 /**

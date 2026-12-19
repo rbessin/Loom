@@ -2,11 +2,12 @@ import {
   hotSwapLiveNode,
   InputMap,
   InputState,
-  instantiateScene,
   LoomError,
+  PackedScene,
   SceneTree,
   Vector2,
   walk,
+  type AudioBackend,
   type Node,
   type PhysicsServer2D,
   type Renderer,
@@ -19,6 +20,8 @@ export interface GameRunnerOptions {
   createPhysics: (gravity: Vector2) => Promise<PhysicsServer2D>;
   /** Renderer for the running game (null when headless). */
   renderer?: Renderer | null;
+  /** Sound output for the running game (default: plays nothing). */
+  audio?: AudioBackend;
 }
 
 /**
@@ -61,15 +64,23 @@ export class GameRunner {
       renderer: this.options.renderer ?? null,
       input: new InputState(InputMap.fromJSON(project.input)),
       logger: this.host.logger,
+      resources: this.host.resources,
+      ...(this.options.audio ? { audio: this.options.audio } : {}),
       seed: project.seed,
+      storage: this.host.userStorage,
       physicsTicksPerSecond: project.physics.ticksPerSecond,
       viewportSize: new Vector2(project.display.width, project.display.height),
+      scenes: this.host.sceneContext(false),
     });
-    const { root, warnings } = instantiateScene(file, this.host.sceneContext(false), startedFrom);
-    for (const w of warnings) this.host.logger.warn(w, "play");
+    // The file is passed along so reloadCurrentScene() restarts from what was played, saved or not.
+    try {
+      tree._setCurrentScenePacked(new PackedScene(startedFrom, file));
+    } catch (e) {
+      tree.dispose();
+      throw e;
+    }
     this.game = { tree, manual, startedFrom };
     this.host.logger.info(`Game started from ${startedFrom}${manual ? " (manual stepping)" : ""}.`, "play");
-    tree.changeSceneToNode(root);
     return tree;
   }
 
