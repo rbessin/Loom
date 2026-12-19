@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { audioLength, didYouMean, isAudioPath, isSpriteFramesPath, listOrNone, parseSceneFile, parseSpriteFrames, PROJECT_FILE, stableStringify, type SceneFile } from "@loom/runtime";
 import type { RpcResult } from "@loom/commands";
 import { WebSocketServer } from "ws";
-import { BrowserHost, HeadlessHost, type Host } from "./hosts";
+import { BrowserHost, HeadlessHost, InProcessHost, type HeadlessEngine, type Host } from "./hosts";
 import { exportWeb } from "./export";
 import { AssetLibrary, packStrip, type AssetFetcher } from "./library";
 import { peak, pixelSprite, renderSfx, SFX_DEFAULTS, SFX_PRESETS, sfxPreset, svgToPng, wavFile, type SfxParams, type SfxPreset } from "./procedural";
@@ -25,6 +25,12 @@ export interface BridgeOptions {
   watch?: boolean;
   /** How long the headless engine may take for one call before it counts as hung and restarts (ms). Default 20000. */
   engineTimeoutMs?: number;
+  /**
+   * Where the headless engine runs. "worker" (default): a worker thread, restarted when a script
+   * hangs. "inProcess": on this thread, so callers can reach `host.session` directly (the
+   * benchmark grader); a script stuck in an endless loop then freezes the process.
+   */
+  engine?: "worker" | "inProcess";
   /** Downloads asset library files (tests pass a local one). */
   assetFetcher?: AssetFetcher;
 }
@@ -56,7 +62,7 @@ const MIME: Record<string, string> = {
  */
 export class Bridge {
   readonly project: Project;
-  private readonly headless: HeadlessHost;
+  private readonly headless: HeadlessEngine;
   private browser: BrowserHost | null = null;
   private server: Server | null = null;
   private wss: WebSocketServer | null = null;
@@ -86,9 +92,12 @@ export class Bridge {
 
   constructor(private readonly options: BridgeOptions) {
     this.project = new Project(options.projectDir);
-    this.headless = new HeadlessHost(options.engineTimeoutMs === undefined ? {} : { timeoutMs: options.engineTimeoutMs });
+    this.headless =
+      options.engine === "inProcess"
+        ? new InProcessHost()
+        : new HeadlessHost(options.engineTimeoutMs === undefined ? {} : { timeoutMs: options.engineTimeoutMs });
     this.headless.onRestart = (method) => this.onHeadlessRestart(method);
-    // The headless engine's saves (sent over from its worker) go straight to the project's .loom/user folder.
+    // The headless engine's saves go straight to the project's .loom/user folder.
     this.headless.onUserFile = (p, t) => this.persistUserFile(p, t);
     this.library = new AssetLibrary(options.assetFetcher);
     this.project.onWrite = (p) => this.notifyFilesChanged(p);

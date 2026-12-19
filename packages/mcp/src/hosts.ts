@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
-import type { RpcResponse, RpcResult } from "@loom/commands";
+import * as Loom from "@loom/runtime";
+import { NullRenderer, RapierPhysicsServer2D } from "@loom/runtime";
+import { createRpcHandler, EditorSession, type RpcResponse, type RpcResult } from "@loom/commands";
 import type { WebSocket } from "ws";
 
 /** Something that runs an EditorSession and answers RPC calls: a worker thread (headless) or a browser tab. */
@@ -15,6 +17,51 @@ export interface Host {
 }
 
 export class HostCallError extends Error {}
+
+/** What the bridge needs from its headless engine, whichever thread it runs on. */
+export interface HeadlessEngine extends Host {
+  readonly kind: "headless";
+  /** Called after a hung engine was replaced by an empty one; `method` is the call that hung. */
+  onRestart: ((method: string) => void) | null;
+  /** Called when the game writes (text) or deletes (null) a user:// file. */
+  onUserFile: ((path: string, text: string | null) => void) | null;
+  close(): void;
+}
+
+/**
+ * Runs the engine on the calling thread with the null renderer. A hung script freezes the caller,
+ * so the bridge uses this only when asked (`engine: "inProcess"`), for tools such as the benchmark
+ * grader that inspect the live game tree through `session`.
+ */
+export class InProcessHost implements HeadlessEngine {
+  readonly kind = "headless" as const;
+  readonly label = "headless (in the MCP process, no rendering)";
+  readonly session: EditorSession;
+  onRestart: ((method: string) => void) | null = null;
+  onUserFile: ((path: string, text: string | null) => void) | null = null;
+  private handler: ReturnType<typeof createRpcHandler>;
+  private nextId = 1;
+
+  constructor() {
+    this.session = new EditorSession({
+      modules: { "@loom/runtime": Loom },
+      createPhysics: (g) => RapierPhysicsServer2D.create(g),
+      renderer: new NullRenderer(),
+    });
+    this.session.userStorage.onChange((p, t) => this.onUserFile?.(p, t));
+    this.handler = createRpcHandler(this.session, { kind: "headless" });
+  }
+
+  async call(method: string, params: Record<string, unknown> = {}): Promise<RpcResult> {
+    const r = await this.handler({ id: this.nextId++, method, params });
+    if (!r.ok) throw new HostCallError(r.error);
+    return r.result;
+  }
+
+  close(): void {
+    this.session.stopGame();
+  }
+}
 
 export interface HeadlessHostOptions {
   /** A call that takes longer than this is treated as a hung script: the worker is restarted. Default 20 s. */
@@ -56,7 +103,7 @@ function workerScript(): Promise<string> {
  * longer than `timeoutMs` terminates the worker, starts a fresh one and calls `onRestart`, which
  * the bridge uses to load the project and scene into it again.
  */
-export class HeadlessHost implements Host {
+export class HeadlessHost implements HeadlessEngine {
   readonly kind = "headless" as const;
   readonly label = "headless (in a worker of the MCP process, no rendering)";
   readonly timeoutMs: number;
